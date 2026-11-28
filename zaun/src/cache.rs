@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use zaun_community_protocol::command::object::{Channel, CommunityProfile, Member, Role};
+use zaun_community_protocol::command::object::{
+    Channel, CommunityProfile, Member, Role, VoiceParticipant,
+};
 use zaun_community_protocol::command::session::HostAttachments;
 use zaun_community_protocol::command::sync::SnapshotItem;
 use zaun_community_protocol::event::Event;
@@ -76,6 +78,19 @@ impl Community {
 
     fn position(&self, id: &ChannelId) -> u32 {
         self.channels.get(id).map_or(0, |c| c.position)
+    }
+
+    /// Puts a participant in a voice channel's roster, without its key material.
+    fn voice_set(&mut self, channel: ChannelId, p: &VoiceParticipant) {
+        let Some(c) = self.channels.get_mut(&channel) else {
+            return;
+        };
+        let list = c.voice_participants.get_or_insert_with(Vec::new);
+        list.retain(|q| q.member_id != p.member_id);
+        let mut p = p.clone();
+        p.key_package = None;
+        p.member_public_key = None;
+        list.push(p);
     }
 
     /// Takes one snapshot item.
@@ -168,11 +183,19 @@ impl Community {
             | Event::SignalTyping(_)
             | Event::SignalPresence(_)
             | Event::AttachmentUpdated(_)
-            | Event::VoiceJoined(_)
-            | Event::VoiceLeft(_)
-            | Event::VoiceUpdated(_)
             | Event::VoiceSignal(_)
             | Event::VoiceKeys(_) => {}
+            Event::VoiceJoined(j) => self.voice_set(j.channel_id, &j.participant),
+            Event::VoiceUpdated(u) => self.voice_set(u.channel_id, &u.participant),
+            Event::VoiceLeft(l) => {
+                if let Some(list) = self
+                    .channels
+                    .get_mut(&l.channel_id)
+                    .and_then(|c| c.voice_participants.as_mut())
+                {
+                    list.retain(|p| p.voice_session != l.voice_session);
+                }
+            }
         }
     }
 }

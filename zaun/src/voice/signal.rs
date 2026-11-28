@@ -1,0 +1,58 @@
+//! What one participant's media connection says to another through `voice.signal`: the SDP
+//! offer or answer (candidates included), as small JSON the host relays without reading.
+
+use serde::{Deserialize, Serialize};
+use zaun_community_protocol::limits::VOICE_SIGNAL_MAX;
+
+/// One signalling message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub(crate) enum Signal {
+    /// The newcomer's offer to a participant already in the channel.
+    Offer {
+        /// The SDP, its candidates included.
+        sdp: String,
+    },
+    /// The answer to an offer.
+    Answer {
+        /// The SDP, its candidates included.
+        sdp: String,
+    },
+    /// A candidate found after the description (`a=candidate:` value).
+    Candidate {
+        /// The candidate line without `a=`.
+        c: String,
+    },
+}
+
+impl Signal {
+    /// The bytes for `voice.signal`, or `None` above the host's size limit.
+    pub(crate) fn encode(&self) -> Option<Vec<u8>> {
+        let bytes = serde_json::to_vec(self).ok()?;
+        (bytes.len() <= VOICE_SIGNAL_MAX).then_some(bytes)
+    }
+
+    /// Reads a peer's signal; anything else is `None`.
+    pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signals_round_trip_and_oversized_ones_are_not_sent() {
+        let s = Signal::Offer {
+            sdp: "v=0\r\n".into(),
+        };
+        let bytes = s.encode().unwrap();
+        assert_eq!(Signal::decode(&bytes), Some(s));
+        assert_eq!(Signal::decode(b"{\"t\":\"nonsense\"}"), None);
+        let big = Signal::Answer {
+            sdp: "x".repeat(VOICE_SIGNAL_MAX),
+        };
+        assert_eq!(big.encode(), None);
+    }
+}

@@ -212,6 +212,7 @@ impl Driver {
         }
         fail_waiters(link.waiters, || Error::Closed);
         if let Some(community) = link.community {
+            crate::voice::end(&self.voice, community);
             self.emit(crate::Event::Disconnected(community));
         }
     }
