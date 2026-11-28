@@ -108,7 +108,7 @@ impl ZaunClient {
     /// The communities kept in the store, connected or not: after a restart, the ones this
     /// client is still a member of.
     pub fn saved(&self) -> Vec<String> {
-        Store::new(Sx(self.shared.sx.handle()))
+        Store::new(self.shared.port.clone())
             .load_all()
             .iter()
             .map(|s| s.community_id.to_b64())
@@ -465,7 +465,7 @@ impl ZaunClient {
         self.in_community(community, "community.leave", json!({}))
     }
 
-    /// Creates a channel: `kind` is `"text"`, `"voice"` or `"category"`.
+    /// Creates a channel: `kind` is `"text"`, `"announcement"`, `"voice"` or `"category"`.
     #[wasm_bindgen(js_name = createChannel, unchecked_return_type = "Promise<any>")]
     pub fn create_channel(
         &self,
@@ -474,7 +474,8 @@ impl ZaunClient {
         kind: &str,
         parent: Option<String>,
     ) -> js_sys::Promise {
-        let body = json!({ "kind": kind, "name": name, "parent_id": parent });
+        // The protocol writes a kind as `{"t": "text"}`.
+        let body = json!({ "kind": { "t": kind }, "name": name, "parent_id": parent });
         self.in_community(community, "channel.create", body)
     }
 
@@ -527,16 +528,15 @@ impl ZaunClient {
         let m: MemberId = id(member, "member")?;
         let me = (self.shared.cache.lock().ok()).and_then(|cache| cache.get(&c).map(|x| x.me));
         let hash = if me == Some(m) {
-            let store = Store::new(Sx(self.shared.sx.handle()));
+            let store = Store::new(self.shared.port.clone());
             store
                 .load_key(&c, "member.key")
                 .ok()
                 .map(|k| crate::pins::key_hash(&k.public_key()))
         } else {
-            self.shared
-                .driver
-                .borrow()
+            (self.shared.driver.try_borrow().ok())
                 .as_ref()
+                .and_then(|d| d.as_ref())
                 .and_then(|d| d.pins.lock().ok()?.get(&c)?.get(&m).copied())
         };
         Ok(hash.map_or(JsValue::NULL, |h| crate::pins::fingerprint(&h).into()))
@@ -579,7 +579,7 @@ impl ZaunClient {
             Ok(k) => k,
             Err(_) => return rejected(&failure("bad_argument", "hostKey is not a host key")),
         };
-        let Ok(root) = Store::new(Sx(self.shared.sx.handle())).load_key(&c, "root.key") else {
+        let Ok(root) = Store::new(self.shared.port.clone()).load_key(&c, "root.key") else {
             return rejected(&failure(
                 "protocol",
                 "this client does not hold the root key",
@@ -672,10 +672,11 @@ impl ZaunClient {
             pins: crate::pins::Book::default(),
             voice: crate::voice::Routes::default(),
         };
-        let store = Store::new(Sx(sx.handle()));
+        let port = Sx(sx.handle(), Rc::default());
+        let store = Store::new(port.clone());
         let join_ms = u64::try_from(timeouts.1).unwrap_or(120_000);
-        let driver = Driver::new(Sx(sx.handle()), store, shares, out, join_ms);
-        let shared = Rc::new(Shared::new(sx.handle(), driver, cache, events, timeouts));
+        let driver = Driver::new(port.clone(), store, shares, out, join_ms);
+        let shared = Rc::new(Shared::new(port, driver, cache, events, timeouts));
         let weak = Rc::downgrade(&shared);
         sx.listen(Box::new(move |heard| {
             if let Some(shared) = weak.upgrade() {
@@ -746,9 +747,12 @@ impl ZaunClient {
         }
     }
 
-    /// Writes every community's cursors now, so a save right after has them.
+    /// Writes every community's cursors now, so a save right after has them. Inside a run
+    /// (a handler of an event it caused) they are a second old at most, and saved next tick.
     fn flush_state(&self) {
-        if let Some(d) = self.shared.driver.borrow_mut().as_mut() {
+        if let Ok(mut d) = self.shared.driver.try_borrow_mut()
+            && let Some(d) = d.as_mut()
+        {
             d.save_all(true);
         }
     }

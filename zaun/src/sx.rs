@@ -25,6 +25,10 @@ mod imp {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod imp {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
     use simplex_client::ChatRef;
     use simplex_client::types::Request;
 
@@ -32,13 +36,17 @@ pub(crate) mod imp {
 
     pub(crate) type WallClock = simplex_client::wasm::JsClock;
 
-    /// The SimpleX runtime's client in this module. Requests run on its next turn; what they
-    /// cause arrives as what it hears.
-    pub(crate) struct Sx(pub(crate) simplex_client::wasm::Client);
+    /// The SimpleX runtime's client in this module, and the requests the driver made for it.
+    /// They wait in `outbox` until the driver is no longer borrowed: handing one over can run
+    /// JS handlers at once, and those may call the client back.
+    pub(crate) struct Sx(
+        pub(crate) simplex_client::wasm::Client,
+        pub(crate) Rc<RefCell<VecDeque<Request>>>,
+    );
 
     impl Clone for Sx {
         fn clone(&self) -> Self {
-            Self(self.0.handle())
+            Self(self.0.handle(), Rc::clone(&self.1))
         }
     }
 
@@ -56,8 +64,11 @@ pub(crate) mod imp {
     pub(crate) type SxError = SimplexClosed;
 
     impl Sx {
+        /// Queues `request`; the run sends it once the driver is done.
+        #[allow(clippy::unnecessary_wraps, reason = "the native client's signature")]
         pub(crate) fn request(&self, request: Request) -> Result<(), SxError> {
-            self.0.send(request).map_err(|_| SimplexClosed)
+            self.1.borrow_mut().push_back(request);
+            Ok(())
         }
 
         pub(crate) fn connect(&self, link: &str) -> Result<(), SxError> {

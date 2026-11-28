@@ -128,3 +128,94 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
     assert!(node.wait().unwrap().success());
     owner.close();
 }
+
+#[test]
+#[ignore = "needs a local smp-server (ZAUN_LIVE_SMP), Node.js and the built JS package"]
+fn a_node_owner_over_wasm_creates_a_community_and_a_native_member_joins() {
+    let Some(smp) = local_smp() else { return };
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("pkg/node/zaun_client.js");
+    assert!(pkg.exists(), "run scripts/build-zaun-js.sh first");
+    let dir = tempfile::tempdir().unwrap();
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = serde_json::to_value(host_key.public_key()).unwrap();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.creation = CreationPolicy::Open;
+    let host = Host::start(config).unwrap();
+
+    let mut node = Command::new("node")
+        .arg("tests/js/live_owner.mjs")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("ZAUN_LIVE_SMP", &smp)
+        .env("ZAUN_LIVE_HOST_ADDRESS", host.address())
+        .env("ZAUN_LIVE_HOST_KEY", host_public.as_str().unwrap())
+        .env("ZAUN_LIVE_DIR", dir.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = BufReader::new(node.stdout.take().unwrap()).lines();
+    let mut next = || {
+        let line = said.next().expect("node ended early").unwrap();
+        if !line.starts_with("invite ") {
+            println!("node: {line}");
+        }
+        line
+    };
+
+    let created = next();
+    let id = created.strip_prefix("created ").unwrap().to_owned();
+    let channel = next();
+    let lounge = channel.strip_prefix("channel ").unwrap().to_owned();
+    assert_eq!(next(), "role helpers");
+    let invite = next();
+    let link = invite.strip_prefix("invite ").unwrap();
+
+    let member = Client::builder(dir.path().join("member"))
+        .name("Member")
+        .key("zaun-client-live-test-only")
+        .relay(&smp)
+        .log(std::io::sink())
+        .start()
+        .unwrap();
+    let joined = member.join(link, "Native member").unwrap();
+    assert_eq!(joined.to_b64(), id);
+    wait(&member, 60, "Ready", |e| {
+        matches!(e, Event::Ready(c) if c == joined).then_some(())
+    });
+    let c = member.community(&joined).unwrap();
+    let lounge = *c
+        .channels
+        .keys()
+        .find(|k| k.to_b64() == lounge)
+        .expect("the member sees the channel Node made");
+    assert!(c.roles.values().any(|r| r.name == "helpers"));
+    let sent = member.send_message(joined, lounge, "hi owner").unwrap();
+    wait(&member, 30, "the Node owner's reply", |e| match e {
+        Event::Message(m) if m.reply_to == Some(sent.message_id) => {
+            (m.content == "hi member").then_some(())
+        }
+        _ => None,
+    });
+    assert_eq!(next(), "replied");
+    assert_eq!(next(), format!("saved {id}"));
+    let back = next();
+    let back = back.strip_prefix("sent ").unwrap().to_owned();
+    let m = wait(
+        &member,
+        30,
+        "the owner's post after its restart",
+        |e| match e {
+            Event::Message(m) if m.id.to_b64() == back => Some(m),
+            _ => None,
+        },
+    );
+    assert_eq!(m.content, "owner back");
+    assert!(node.wait().unwrap().success());
+    member.close();
+    host.stop();
+}

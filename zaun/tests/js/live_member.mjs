@@ -43,9 +43,16 @@ const start = (more) => ZaunClient.start({ name: "Node", key, relays: [smp], com
 
 // Join, post, hear the owner's reply.
 let zaun = await start({});
+// Saving from inside a `change` handler, which can run in the middle of the client's own work.
+let saves = 0;
+zaun.on("change", () => {
+  zaun.save();
+  saves += 1;
+});
 const ready = event(zaun, "ready", () => true, 60000, "ready");
 const community = await zaun.join(link, "Node member");
 await ready;
+if (saves === 0) throw new Error("no change event while joining");
 say(`joined ${community}`);
 const snapshot = zaun.save();
 

@@ -39,6 +39,11 @@ pub(super) struct Waiting {
 /// One per client. The timer and the SimpleX layer hold it weakly.
 pub(super) struct Shared {
     pub(super) sx: simplex_client::wasm::Client,
+    /// The driver's port: the same client, and the requests it queued for it.
+    pub(super) port: crate::sx::Sx,
+    /// Closed: no driver call is taken any more. Read without borrowing the driver, so a
+    /// handler running inside a SimpleX run can ask.
+    closed: Cell<bool>,
     /// `None` once closed.
     pub(super) driver: RefCell<Option<Driver>>,
     pub(super) cache: crate::driver::Shared,
@@ -69,14 +74,16 @@ pub(super) fn wall_ms() -> i64 {
 
 impl Shared {
     pub(super) fn new(
-        sx: simplex_client::wasm::Client,
+        port: crate::sx::Sx,
         driver: Driver,
         cache: crate::driver::Shared,
         events: Receiver<Event>,
         (timeout_ms, join_timeout_ms): (i64, i64),
     ) -> Self {
         Self {
-            sx,
+            sx: port.0.handle(),
+            port,
+            closed: Cell::new(false),
             driver: RefCell::new(Some(driver)),
             cache,
             events,
@@ -107,7 +114,7 @@ impl Shared {
         wait_ms: i64,
         what: &'static str,
     ) -> js_sys::Promise {
-        if self.driver.borrow().is_none() {
+        if self.closed.get() {
             return js_sys::Promise::reject(&error(&Error::Closed));
         }
         let (tx, rx) = crossbeam_channel::bounded::<crate::Result<T>>(1);
@@ -164,6 +171,7 @@ impl Shared {
                 d.tick();
                 d.flush();
             }
+            self.send_out();
             if exited {
                 self.stop();
             }
@@ -178,6 +186,19 @@ impl Shared {
         }
         self.busy.set(false);
         self.arm();
+    }
+
+    /// Hands SimpleX what the driver queued, in order, with the driver released: a send may
+    /// run JS handlers right away, and they may call this client.
+    fn send_out(&self) {
+        loop {
+            let next = self.port.1.borrow_mut().pop_front();
+            let Some(r) = next else { return };
+            if self.sx.send(r).is_err() {
+                self.port.1.borrow_mut().clear();
+                return;
+            }
+        }
     }
 
     fn settle(&self) {
@@ -247,10 +268,14 @@ impl Shared {
 
     /// Saves, ends every session, and fails every waiting call with `closed`.
     pub(super) fn stop(&self) {
+        if self.closed.replace(true) {
+            return;
+        }
         let driver = self.driver.borrow_mut().take();
         if let Some(mut d) = driver {
             d.save_all(true);
         }
+        self.send_out();
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.stop();
         }
