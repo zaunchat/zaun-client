@@ -19,6 +19,8 @@ thiserror = "2.0"
 zeroize = "1"
 # Voice media (WebRTC, sans-IO, on our own threads) with pure-Rust crypto (DTLS through dimpl).
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+# TURN (RFC 8656), sans-IO like str0m: relayed candidates, so peers never learn this device's address.
+turn-client-proto = { version = "=0.8.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"

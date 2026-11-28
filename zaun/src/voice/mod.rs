@@ -5,6 +5,11 @@
 //! SFrame under a key that only reaches the other participants inside X-Wing (post-quantum
 //! hybrid) wrappings, signed with this member's key; WebRTC's own DTLS-SRTP runs underneath.
 //!
+//! Media is relayed by default: the stay takes an allocation on the host's TURN server and
+//! offers only that relayed address, so other participants never learn this device's IP
+//! address. A direct (peer-to-peer) path is an option the application turns on
+//! ([`VoiceOptions::allow_direct`]); a host without a TURN server offers nothing else.
+//!
 //! The application brings the sound: it encodes Opus frames (20 ms, 48 kHz) and hands them
 //! to [`VoiceSession::send_audio`], and plays the frames [`VoiceEvent::Audio`] delivers.
 //!
@@ -29,6 +34,7 @@ mod keys;
 mod media;
 mod pinning;
 mod policy;
+mod relay;
 mod signal;
 mod worker;
 
@@ -94,14 +100,19 @@ pub(crate) fn end(routes: &Routes, community: CommunityId) {
 }
 
 /// How a voice session connects.
+///
+/// By default media goes through the host's TURN relay (`turn:` over UDP), and peers see only
+/// the relay's address. The relay sees this device's address and the encrypted frames.
 #[derive(Debug, Clone, Default)]
 pub struct VoiceOptions {
-    /// Accept peer-to-peer media when the host has no relay. The other participants then
-    /// learn this device's IP address, so ask the user first. Off by default: such a join is
-    /// refused.
+    /// Also offer peers a direct path to this device's own address, when the host allows it
+    /// (`ice_policy` `all` or `direct`). The other participants then learn this device's IP
+    /// address, so ask the user first. Off by default: media is relayed, and a join to a host
+    /// without a relay is refused.
     pub allow_direct: bool,
-    /// The address to offer peers for direct connections; `None` takes the address of the
-    /// default route.
+    /// The address the stay's socket binds to; `None` takes the address that reaches the
+    /// TURN server (or, without one, the default route). It is offered to peers only with
+    /// [`allow_direct`](Self::allow_direct).
     pub host_ip: Option<IpAddr>,
     /// Join muted.
     pub self_mute: bool,
@@ -142,7 +153,8 @@ pub enum VoiceEvent {
         /// The member whose key changed.
         member: MemberId,
     },
-    /// The session ended: left, moved or disconnected by a moderator, or the host went away.
+    /// The session ended: left, moved or disconnected by a moderator, the host went away, or
+    /// the media relay ended the allocation (never replaced by a direct path).
     /// When moved, rejoin in `moved_to` with [`Client::join_voice`].
     Ended {
         /// Why, when the host said.
@@ -272,13 +284,15 @@ impl Drop for VoiceSession {
 
 impl Client {
     /// Joins voice channel `channel` (`voice.join`) and connects to everyone in it. The media
-    /// is end-to-end encrypted (ADR-0018); see [`VoiceOptions`] for when a direct connection,
-    /// which shows this device's IP address to the other participants, is accepted.
+    /// is end-to-end encrypted (ADR-0018) and relayed through the host's TURN server; see
+    /// [`VoiceOptions`] for when a direct connection, which shows this device's IP address to
+    /// the other participants, is used. With a relay, this returns once the allocation is up
+    /// (a few round trips; at most about 8 s).
     ///
     /// # Errors
-    /// [`Error::UnknownCommunity`]; [`Error::Voice`] when already in voice in this community or
-    /// the host's media policy is not acceptable (then this client leaves again); the host's
-    /// refusal (no `CONNECT`, full, timed out).
+    /// [`Error::UnknownCommunity`]; [`Error::Voice`] when already in voice in this community,
+    /// the host's media policy is not acceptable, or its TURN relay cannot be used (then this
+    /// client leaves again); the host's refusal (no `CONNECT`, full, timed out).
     pub fn join_voice(
         &self,
         community: CommunityId,
@@ -323,22 +337,41 @@ impl Client {
                 return Err(e);
             }
         };
-        let paths = match policy::decide(joined.ice_policy, options.allow_direct) {
+        let refuse = |text: &str| {
+            unroute();
+            let _ = self.command(community, None, Leave {});
+            Err(Error::Voice(text.into()))
+        };
+        let mut paths = match policy::decide(joined.ice_policy, options.allow_direct) {
             Ok(p) => p,
-            Err(refusal) => {
-                unroute();
-                let _ = self.command(community, None, Leave {});
-                return Err(Error::Voice(refusal.text().into()));
+            Err(refusal) => return refuse(refusal.text()),
+        };
+        let mut notice = None;
+        let turn = if paths.relay {
+            match relay::servers(&joined.ice_servers) {
+                Ok(servers) => servers,
+                // The application accepted a direct path, and the host allows one.
+                Err(why) if paths.host => {
+                    paths = policy::Paths::DIRECT;
+                    notice = Some(format!("{}; using the direct path only", why.text()));
+                    Vec::new()
+                }
+                Err(why) => return refuse(why.text()),
             }
+        } else {
+            Vec::new()
         };
         let (out, events) = bounded(EVENT_QUEUE);
         let (cmds, cmd_rx) = unbounded();
         let can_send = Arc::new(AtomicBool::new(false));
+        let (ready, started) = bounded(1);
         let start = media::Start {
             me,
             joined: joined.clone(),
             keys,
             paths,
+            turn,
+            notice,
             host_ip: options.host_ip,
             self_mute: options.self_mute,
             self_deaf: options.self_deaf,
@@ -354,6 +387,7 @@ impl Client {
             out.clone(),
             cmds,
             Arc::clone(&can_send),
+            ready,
         ) {
             Ok(mut t) => {
                 match worker::spawn(self.clone(), community, cmd_rx, out) {
@@ -373,7 +407,7 @@ impl Client {
                 return Err(Error::Voice(e));
             }
         };
-        Ok(VoiceSession {
+        let session = VoiceSession {
             community,
             channel: joined.channel_id,
             session: joined.voice_session,
@@ -383,7 +417,19 @@ impl Client {
             client: self.clone(),
             threads,
             left: false,
-        })
+        };
+        let wait = media::ALLOCATE_WITHIN + Duration::from_secs(2);
+        match started.recv_timeout(wait) {
+            Ok(Ok(())) => Ok(session),
+            Ok(Err(text)) => {
+                let _ = session.leave();
+                Err(Error::Voice(text))
+            }
+            Err(_) => {
+                let _ = session.leave();
+                Err(Error::Voice("the media thread did not start".into()))
+            }
+        }
     }
 
     /// Server-mutes, server-deafens, moves or disconnects a member in voice
