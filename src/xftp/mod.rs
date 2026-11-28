@@ -1,6 +1,8 @@
 //! The XFTP file transfer client: protocol 1 to 4 over HTTP/2 over our TLS, descriptions and file encryption.
 //! Ported from simplexmq FileTransfer/*.hs (AGPL-3.0-only).
 
+#[cfg(feature = "native")]
+mod add;
 mod address;
 mod call;
 mod chunk_open;
@@ -53,6 +55,8 @@ mod upload_descr;
 mod upload_prepare;
 mod version;
 
+#[cfg(feature = "native")]
+pub use add::add_recipients;
 pub use address::XftpServer;
 pub use call::{decode_answer, encode_call, post};
 pub use chunk_open::{fetched_len, open_fetched};
@@ -64,7 +68,7 @@ pub use chunks::{
 #[cfg(feature = "native")]
 pub use client::{Ctl, XftpClient};
 pub use commands::{Command, FileInfo};
-pub use config::ClientConfig;
+pub use config::{ClientConfig, MAX_ADDED};
 #[cfg(feature = "native")]
 pub use connect::{TcpXftpClient, connect};
 #[cfg(feature = "native")]

@@ -21,6 +21,11 @@ mod receive;
 #[cfg(any(feature = "wasm", test))]
 mod runner;
 mod send;
+mod shared;
+mod shared_add;
+mod shared_drop;
+mod shared_send;
+mod shared_upload;
 mod state;
 mod store;
 mod tagged;
@@ -75,7 +80,12 @@ pub struct Files {
     /// The tag of a tagged file send while it uploads. Eviction: an entry leaves when the
     /// upload's result arrives or the file is cancelled; none survives a restart.
     pub(crate) tags: HashMap<FileKey, FileTag>,
+    /// The file put up once that each running shared job (`FileKey::shared`) is for, by
+    /// number. Eviction: an entry leaves when its job's result arrives or the upload is
+    /// dropped; none survives a restart.
+    pub(crate) shared: HashMap<i64, String>,
     next_job: u64,
+    next_shared: i64,
 }
 
 /// A tagged file send waiting for its upload, and the recipients its offer already failed.
@@ -95,7 +105,9 @@ impl Default for Files {
             store: Box::new(DiskFiles),
             active: HashMap::new(),
             tags: HashMap::new(),
+            shared: HashMap::new(),
             next_job: 0,
+            next_shared: 0,
         }
     }
 }
@@ -121,6 +133,19 @@ impl Files {
             return true;
         }
         false
+    }
+
+    /// A new number for a job of the file put up once as `name`.
+    pub(crate) fn shared_job(&mut self, name: &str) -> i64 {
+        self.next_shared += 1;
+        self.shared.insert(self.next_shared, name.to_owned());
+        self.next_shared
+    }
+
+    /// Whether a job of a file put up once runs under `id`.
+    #[must_use]
+    pub(crate) fn runs(&self, id: i64) -> bool {
+        self.active.contains_key(&FileKey::shared(id))
     }
 
     #[must_use]

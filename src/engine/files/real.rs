@@ -6,9 +6,13 @@ use std::thread;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use super::outcome::{Throttle, recipients_for, upload_done};
-use super::transfers::{DownloadReq, FileDone, Transfers, UploadReq};
+use super::transfers::{AddFailed, AddReq, DownloadReq, FileDone, Transfers, UploadReq};
 use crate::engine::jobs::JobDone;
-use crate::xftp::{DownloadParams, UploadParams, Uploaded, download, upload};
+use crate::xftp::description::{FileDescription, encode_description};
+use crate::xftp::{
+    DownloadParams, UploadParams, Uploaded, XftpError, XftpErrorType, add_recipients, delete_file,
+    download, upload,
+};
 
 /// Threads that move files; the rest of the transfers wait in the queue.
 const WORKERS: usize = 2;
@@ -70,6 +74,14 @@ impl Transfers for XftpTransfers {
         }
     }
 
+    fn add_recipients(&mut self, req: AddReq, tx: Sender<JobDone>) {
+        self.add(req, tx);
+    }
+
+    fn delete_remote(&mut self, sender: FileDescription) {
+        self.delete(sender);
+    }
+
     fn download(&mut self, req: DownloadReq, tx: Sender<JobDone>) {
         let (key, job) = (req.key, req.job);
         let failed = tx.clone();
@@ -84,6 +96,49 @@ impl Transfers for XftpTransfers {
                 result: Err(e),
             })); // the engine is gone
         }
+    }
+}
+
+impl XftpTransfers {
+    fn add(&mut self, req: AddReq, tx: Sender<JobDone>) {
+        let (key, job) = (req.key, req.job);
+        let failed = tx.clone();
+        let work: Work = Box::new(move || {
+            let result = add_recipients(&req.sender, req.count, &req.cancel)
+                .map(|fds| fds.iter().map(encode_description).collect())
+                .map_err(|e| AddFailed {
+                    gone: matches!(
+                        e,
+                        XftpError::Server(XftpErrorType::NoFile | XftpErrorType::Auth)
+                    ),
+                    detail: e.to_string(),
+                });
+            let _ = tx.send(JobDone::File(FileDone::RecipientsAdded {
+                key,
+                job,
+                result,
+            })); // the engine is gone
+        });
+        if let Err(detail) = self.submit(work) {
+            let result = Err(AddFailed {
+                gone: false,
+                detail,
+            });
+            let _ = failed.send(JobDone::File(FileDone::RecipientsAdded {
+                key,
+                job,
+                result,
+            })); // the engine is gone
+        }
+    }
+
+    fn delete(&mut self, sender: FileDescription) {
+        let work: Work = Box::new(move || {
+            let never = std::sync::atomic::AtomicBool::new(false);
+            // Best effort: what the servers keep anyway goes when it expires.
+            let _ = delete_file(&sender, &never);
+        });
+        let _ = self.submit(work); // no threads: the servers drop it when it expires
     }
 }
 

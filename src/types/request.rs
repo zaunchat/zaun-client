@@ -49,6 +49,32 @@ pub enum Request {
         duration: Option<u32>,
         text: String,
     },
+    /// Puts a file from the data folder on the file servers once, under the caller's `name`
+    /// (1 to 128 bytes), to send to many friends with `SendUploaded`. A usable upload of that
+    /// name and file is kept and nothing goes up again; one that failed, expires within two
+    /// hours or was another file is made again. Told as `Event::Upload`.
+    UploadFile {
+        name: String,
+        path: PathBuf,
+    },
+    /// An ordinary file message to a friend from upload `name`, as `SendFile` sends one: the
+    /// friend gets a recipient description of their own, and more recipients are added on
+    /// the servers when the spare ones run out, so the file's bytes go up once. Sent before
+    /// the upload is ready, it waits for it.
+    SendUploaded {
+        chat: ChatRef,
+        name: String,
+        kind: FileKind,
+        #[serde(with = "bytes::opt", default)]
+        preview: Option<Vec<u8>>,
+        duration: Option<u32>,
+        text: String,
+    },
+    /// Takes upload `name` off the file servers and forgets it; messages still waiting for it
+    /// fail.
+    DeleteUpload {
+        name: String,
+    },
     ReceiveFile {
         chat: ChatRef,
         item: i64,

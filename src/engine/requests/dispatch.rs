@@ -62,6 +62,24 @@ impl<A: AgentPort> Engine<A> {
                 };
                 self.send_file(chat, &path, kind, meta)
             }
+            Request::UploadFile { name, path } => self.upload_file(&name, &path),
+            Request::SendUploaded {
+                chat,
+                name,
+                kind,
+                preview,
+                duration,
+                text,
+            } => {
+                let meta = FileMeta {
+                    preview: preview.as_deref(),
+                    duration,
+                    text: &text,
+                    forward: false,
+                };
+                self.send_uploaded(chat, &name, kind, meta)
+            }
+            Request::DeleteUpload { name } => self.delete_upload(&name),
             Request::ReceiveFile { chat, item } => self.receive_file(chat, item),
             Request::CancelFile { chat, item } => self.cancel_file(chat, item),
             Request::OpenFile { chat, item } => self.open_file(chat, item),
