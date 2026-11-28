@@ -15,6 +15,7 @@ pub struct ClientBuilder {
     pub(crate) simplex: simplex_client::ClientBuilder,
     pub(crate) timeout: Duration,
     pub(crate) join_timeout: Duration,
+    pub(crate) transfer_timeout: Duration,
 }
 
 impl ClientBuilder {
@@ -24,6 +25,7 @@ impl ClientBuilder {
             dir,
             timeout: Duration::from_secs(60),
             join_timeout: Duration::from_secs(120),
+            transfer_timeout: Duration::from_secs(600),
         }
     }
 
@@ -66,6 +68,13 @@ impl ClientBuilder {
     #[must_use]
     pub const fn join_timeout(mut self, timeout: Duration) -> Self {
         self.join_timeout = timeout;
+        self
+    }
+
+    /// How long an attachment upload or download may take (10 minutes by default).
+    #[must_use]
+    pub const fn transfer_timeout(mut self, timeout: Duration) -> Self {
+        self.transfer_timeout = timeout;
         self
     }
 

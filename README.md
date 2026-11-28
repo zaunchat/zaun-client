@@ -58,10 +58,11 @@ file holds no secrets, so a restarted client reconnects on its own.
 |---|---|
 | Communities | `join`, `create_community`, `leave`, `communities`, `community` (the cache) |
 | Messages | `send_message`, `reply`, `edit_message`, `delete_message`, `react`, `unreact`, `history` |
+| Attachments | `upload`, `send_with_attachments`, `download` |
 | Structure | `create_channel`, `delete_channel`, `create_role`, `delete_role`, `create_invite` |
 | Members | `fetch_members`, `set_roles`, `kick`, `ban`, `timeout` |
 | Permissions | `community.can(member, channel, bits)` and `community.permissions(...)` |
-| Anything else | `command(...)` sends any of the protocol's 60 commands, typed |
+| Anything else | `command(...)` sends any of the protocol's 62 commands, typed |
 
 Events arrive from `events()` (blocking) or `next_event(timeout)`:
 
@@ -70,6 +71,22 @@ Events arrive from `events()` (blocking) or `next_event(timeout)`:
 - `Update`: any other change.
 - `Removed`: you were kicked, banned, or you left.
 - `Disconnected`, `Offline` and `Warning`: connection problems and things safely ignored.
+
+**Attachments** travel as SimpleX files over the same post-quantum connection; XFTP
+encrypts each one with a fresh key that only travels inside that connection. `upload`
+returns once the host has checked and stored the file, and `download` checks the size and
+SHA3-256 before it saves anything:
+
+```rust
+let photo = zaun.upload(community, channel, "cat.png")?;
+zaun.send_with_attachments(community, channel, "my cat", &[photo])?;
+
+// on the other side, from an Event::Message
+let saved = zaun.download(m.community, m.channel, &m.attachments[0], "./downloads")?;
+```
+
+With your own SMP relay, add an XFTP relay too (`.relay("xftp://…")`), or there is no file
+server to carry the bytes.
 
 **Permissions are a preview.** `can` uses the same resolver as the host, applied to the
 cache. Use it to hide buttons a member can't use. The host always has the final say: the cache
@@ -100,13 +117,15 @@ in pure Rust.
 ## Tests
 
 ```sh
-cargo test -p zaun-client                 # unit tests: cache, permissions, store, budget
+cargo test -p zaun-client                 # unit tests: cache, permissions, store, files
 export ZAUN_LIVE_SMP=smp://<fp>@127.0.0.1:<port>   # a local smp-server only
 cargo test -p zaun-client --test live -- --ignored
 ```
 
-The live test starts a real `zaun-host` and two clients on a local relay. It runs through
-create, invite, join, post, reply, history, roles, a restart and a kick.
+The live tests start a real `zaun-host` and two clients on a local relay. They run through
+create, invite, join, post, reply, history, roles, a restart and a kick, and, with a local
+`xftp-server` (`ZAUN_LIVE_XFTP=xftp://<fp>@127.0.0.1:<port>`), an attachment uploaded,
+posted, downloaded byte for byte and removed with its message.
 
 ## Status
 
@@ -115,7 +134,7 @@ This is the first version, and the API may still change.
 Not done yet:
 
 - joining two communities that live on the same host;
-- attachments and voice;
+- voice;
 - keeping the host's anti-rollback state across restarts.
 
 Unofficial and unaudited: it is not affiliated with SimpleX Chat Ltd, and it has not had a

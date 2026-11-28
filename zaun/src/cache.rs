@@ -161,7 +161,8 @@ impl Community {
             | Event::ReportCreated(_)
             | Event::ReportUpdated(_)
             | Event::SignalTyping(_)
-            | Event::SignalPresence(_) => {}
+            | Event::SignalPresence(_)
+            | Event::AttachmentUpdated(_) => {}
         }
     }
 }

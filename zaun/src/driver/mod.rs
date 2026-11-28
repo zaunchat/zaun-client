@@ -2,6 +2,7 @@
 
 mod answers;
 mod connect;
+mod files;
 mod inbound;
 mod restore;
 mod run;

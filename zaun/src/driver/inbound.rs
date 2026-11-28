@@ -28,6 +28,9 @@ impl Driver {
                 reason: removed.reason,
             });
         }
+        if let Catalogue::AttachmentUpdated(a) = &event {
+            self.upload_settled(a);
+        }
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
@@ -43,6 +46,7 @@ impl Driver {
                     author: m.author_id,
                     content: m.content,
                     reply_to: m.reply_to,
+                    attachments: m.attachments,
                     timestamp: envelope.timestamp,
                 })
             }

@@ -1,6 +1,6 @@
 //! The [`Client`] handle: typed community commands, the cache and the event stream.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -42,6 +42,8 @@ struct Inner {
     driver: Mutex<Option<JoinHandle<()>>>,
     timeout: Duration,
     join_timeout: Duration,
+    pub(crate) dir: PathBuf,
+    pub(crate) transfer_timeout: Duration,
 }
 
 impl Drop for Inner {
@@ -104,6 +106,8 @@ impl Client {
                 driver: Mutex::new(Some(handle)),
                 timeout: b.timeout,
                 join_timeout: b.join_timeout,
+                dir: b.dir.clone(),
+                transfer_timeout: b.transfer_timeout,
             }),
         })
     }
@@ -159,7 +163,7 @@ impl Client {
         f(&mut self.lock())
     }
 
-    fn ask<T>(
+    pub(crate) fn ask<T>(
         &self,
         make: impl FnOnce(Sender<Result<T>>) -> Request,
         wait: Duration,
@@ -174,6 +178,18 @@ impl Client {
             crossbeam_channel::RecvTimeoutError::Timeout => Error::Timeout(what),
             crossbeam_channel::RecvTimeoutError::Disconnected => Error::Closed,
         })?
+    }
+
+    pub(crate) fn inner_dir(&self) -> PathBuf {
+        self.inner.dir.clone()
+    }
+
+    pub(crate) fn transfer_timeout(&self) -> Duration {
+        self.inner.transfer_timeout
+    }
+
+    pub(crate) fn send_request(&self, request: Request) {
+        let _ = self.inner.requests.send(request);
     }
 
     /// Joins a community with an invitation link (`zaun://join/…`) under `display_name`.

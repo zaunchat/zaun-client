@@ -36,6 +36,9 @@ pub enum Error {
     /// No answer in time.
     #[error("timed out waiting for {0}")]
     Timeout(&'static str),
+    /// A file transfer failed (an attachment upload or download).
+    #[error("attachment: {0}")]
+    Transfer(&'static str),
     /// The local store could not be read or written.
     #[error("store: {0}")]
     Store(String),

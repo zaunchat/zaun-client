@@ -1,0 +1,160 @@
+//! Attachments: upload a file, post it, download one (specification §8.5).
+//!
+//! The bytes travel as an ordinary SimpleX file over the same post-quantum connection; XFTP
+//! encrypts each file with a fresh symmetric key that only travels inside that connection.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::json;
+use zaun_community_protocol::command::attachment;
+use zaun_community_protocol::command::message;
+use zaun_community_protocol::command::object::Attachment;
+use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId};
+
+use crate::client::Client;
+use crate::driver::Request;
+use crate::error::{Error, Result};
+use crate::files;
+
+impl Client {
+    /// Uploads the file at `path` to `channel` under its own name and a media type guessed
+    /// from its extension. Returns once the host has stored it; post it with
+    /// [`send_with_attachments`](Self::send_with_attachments) within 24 hours.
+    ///
+    /// # Errors
+    /// The host refused (no `ATTACH_FILES`, too large, quota full, no file server), the
+    /// transfer failed or timed out, or the file could not be read.
+    pub fn upload(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        path: impl AsRef<Path>,
+    ) -> Result<AttachmentId> {
+        let path = path.as_ref();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map_or_else(|| "attachment".to_owned(), files::safe_name);
+        let mime = files::guess_mime(&name);
+        self.upload_as(community, channel, path, &name, mime)
+    }
+
+    /// [`upload`](Self::upload) with the name and media type given.
+    ///
+    /// # Errors
+    /// As [`upload`](Self::upload).
+    pub fn upload_as(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        path: impl AsRef<Path>,
+        name: &str,
+        mime: &str,
+    ) -> Result<AttachmentId> {
+        let (staged, size, hash) = files::stage(&self.inner_dir(), path.as_ref())?;
+        let declared = self.command(
+            community,
+            Some(channel),
+            attachment::Upload {
+                name: name.to_owned(),
+                size,
+                mime: mime.to_owned(),
+                sha3_256: hash.to_vec(),
+            },
+        );
+        let uploading = match declared {
+            Ok(u) => u,
+            Err(e) => {
+                files::discard(&staged);
+                return Err(e);
+            }
+        };
+        let id = uploading.attachment_id;
+        let left = uploading.expires_at.saturating_sub(self.now_ms()) + 30_000;
+        let wait = Duration::from_millis(left).min(self.transfer_timeout());
+        let result = self.ask(
+            |reply| Request::Upload {
+                community,
+                id,
+                staged,
+                reply,
+            },
+            wait,
+            "the upload",
+        );
+        if result.is_err() {
+            self.send_request(Request::Forget(id));
+        }
+        result
+    }
+
+    /// Posts `content` in `channel` with `attachments` (up to 10 of this member's stored
+    /// uploads to that channel).
+    ///
+    /// # Errors
+    /// The host refused (no `ATTACH_FILES`, an upload not stored or already posted).
+    pub fn send_with_attachments(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        content: &str,
+        attachments: &[AttachmentId],
+    ) -> Result<message::Sent> {
+        let ids: Vec<String> = attachments.iter().map(AttachmentId::to_b64).collect();
+        let body = json!({ "content": content, "attachments": ids });
+        self.command_json::<message::Send>(community, Some(channel), body)
+    }
+
+    /// Downloads `attachment` (from a message in `channel`) into the folder `dest`, checks its
+    /// size and SHA3-256, and returns where it was saved (its name made safe; prefixed with
+    /// the attachment id when that name is taken).
+    ///
+    /// # Errors
+    /// The host refused (cannot read that message, too many downloads at once), the file did
+    /// not match, or the transfer failed or timed out.
+    pub fn download(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        attachment: &Attachment,
+        dest: impl AsRef<Path>,
+    ) -> Result<PathBuf> {
+        let dest = dest.as_ref().to_owned();
+        std::fs::create_dir_all(&dest)
+            .map_err(|e| Error::Store(format!("download folder: {}", e.kind())))?;
+        let id = attachment.attachment_id;
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.send_request(Request::Expect {
+            community,
+            attachment: Box::new(attachment.clone()),
+            dest,
+            reply: tx,
+        });
+        let answer = self.command(
+            community,
+            Some(channel),
+            attachment::Download { attachment_id: id },
+        );
+        match answer {
+            Ok(a) if a.sha3_256 == attachment.sha3_256 && a.size == attachment.size => {}
+            Ok(_) => {
+                self.send_request(Request::Forget(id));
+                return Err(Error::Transfer(
+                    "the host's attachment differs from the message's",
+                ));
+            }
+            Err(e) => {
+                self.send_request(Request::Forget(id));
+                return Err(e);
+            }
+        }
+        rx.recv_timeout(self.transfer_timeout()).map_err(|e| {
+            self.send_request(Request::Forget(id));
+            match e {
+                crossbeam_channel::RecvTimeoutError::Timeout => Error::Timeout("the download"),
+                crossbeam_channel::RecvTimeoutError::Disconnected => Error::Closed,
+            }
+        })?
+    }
+}

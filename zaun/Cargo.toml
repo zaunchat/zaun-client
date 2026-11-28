@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 simplex-client = { path = "..", default-features = false, features = ["native"] }
-zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "d57b15e416318bb84a08330bfd9747ce46fabf2a" }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "3238d153e46108bf3941d465c4a114609683a911" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -20,8 +20,8 @@ zeroize = "1"
 
 [dev-dependencies]
 tempfile = "3"
-zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "d57b15e416318bb84a08330bfd9747ce46fabf2a" }
-zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "d57b15e416318bb84a08330bfd9747ce46fabf2a" }
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "3238d153e46108bf3941d465c4a114609683a911" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "3238d153e46108bf3941d465c4a114609683a911" }
 
 [lints.rust]
 unsafe_code = "forbid"

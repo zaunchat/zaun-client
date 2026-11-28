@@ -83,6 +83,19 @@ impl Driver {
                     }
                 }
             }
+            Request::Upload {
+                community,
+                id,
+                staged,
+                reply,
+            } => self.upload(community, id, staged, reply),
+            Request::Expect {
+                community,
+                attachment,
+                dest,
+                reply,
+            } => self.expect(community, *attachment, dest, reply),
+            Request::Forget(id) => self.forget(id),
             Request::Stop => {}
         }
     }

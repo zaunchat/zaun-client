@@ -32,6 +32,7 @@ mod client;
 mod driver;
 mod error;
 mod event;
+pub mod files;
 mod perms;
 mod store;
 mod wire;

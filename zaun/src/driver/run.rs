@@ -7,10 +7,11 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, TrySendError, select, unbounded};
 use simplex_client::engine::{Clock, SystemClock};
 
-use super::state::{Link, Pending, Request, Shared};
+use super::state::{DownloadWait, Link, Pending, Request, Shared, UploadWait};
 use crate::event::Event;
 use crate::store::Store;
 use crate::wire::{self, Wire};
+use zaun_community_protocol::ids::AttachmentId;
 
 const TICK: Duration = Duration::from_millis(100);
 /// How often changed cursors are written to `state.json`.
@@ -26,6 +27,8 @@ pub(crate) struct Driver {
     pub(crate) links: HashMap<i64, Link>,
     pub(crate) pending: Option<Pending>,
     pub(crate) join_timeout_ms: u64,
+    pub(crate) uploads: HashMap<AttachmentId, UploadWait>,
+    pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
     clock: SystemClock,
     last_save_ms: u64,
 }
@@ -58,6 +61,8 @@ pub(crate) fn spawn(
         links: HashMap::new(),
         pending: None,
         join_timeout_ms,
+        uploads: HashMap::new(),
+        downloads: HashMap::new(),
         clock: SystemClock,
         last_save_ms: 0,
     };
@@ -108,6 +113,19 @@ impl Driver {
             Wire::Frame(friend, text) => self.frame(friend, &text),
             Wire::Closed(friend) => self.closed(friend),
             Wire::Offline(offline) => self.emit(Event::Offline(offline)),
+            Wire::FileOffered {
+                friend,
+                item,
+                caption,
+                size,
+            } => self.file_offered(friend, item, &caption, size),
+            Wire::FileArrived { friend, item, path } => self.file_arrived(friend, item, &path),
+            Wire::FileFailed { friend, item } => self.file_failed(friend, item),
+            Wire::FileSendEnded {
+                friend,
+                caption,
+                ok,
+            } => self.file_sent(friend, &caption, ok),
             Wire::Exited | Wire::Ignored => {}
         }
     }

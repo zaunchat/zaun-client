@@ -1,7 +1,9 @@
 //! SimpleX events reduced to what a Zaun connection needs, and frames sent as application data.
 
 use simplex_client::client::SendHandle;
-use simplex_client::{ChatRef, Client, Event as SxEvent};
+use std::path::PathBuf;
+
+use simplex_client::{ChatMessage, ChatRef, Client, Event as SxEvent, FileState, MessageBody};
 pub(crate) use zaun_community_protocol::framing::app_data::{DATA_TAG, FALLBACK_TEXT, data, frame};
 
 /// A SimpleX event as the driver sees it. Ids are SimpleX friend ids.
@@ -17,6 +19,27 @@ pub(crate) enum Wire {
     Closed(i64),
     /// No relay is reachable (`true`), or one is again.
     Offline(bool),
+    /// A friend offers a file (`item` is its chat item).
+    FileOffered {
+        friend: i64,
+        item: i64,
+        caption: String,
+        size: u64,
+    },
+    /// A file this client asked to receive arrived at `path`.
+    FileArrived {
+        friend: i64,
+        item: i64,
+        path: PathBuf,
+    },
+    /// A file this client was receiving failed or was cancelled.
+    FileFailed { friend: i64, item: i64 },
+    /// A file this client sent finished uploading (`ok`), or failed.
+    FileSendEnded {
+        friend: i64,
+        caption: String,
+        ok: bool,
+    },
     /// The SimpleX client stopped.
     Exited,
     /// Anything else.
@@ -35,8 +58,61 @@ pub(crate) fn classify(event: SxEvent) -> Wire {
             tag,
             json,
         } => frame(&tag, &json).map_or(Wire::Ignored, |text| Wire::Frame(id, text.to_owned())),
+        SxEvent::Message(m) => offered(m.info()),
+        SxEvent::MessageUpdate(m) => file_update(m.info()),
         SxEvent::Offline(offline) => Wire::Offline(offline),
         SxEvent::Raw(simplex_client::types::Event::Exited { .. }) => Wire::Exited,
+        _ => Wire::Ignored,
+    }
+}
+
+/// The friend and file of a direct-chat file message.
+fn direct_file(info: &ChatMessage) -> Option<(i64, &simplex_client::Media)> {
+    let ChatRef::Direct(friend) = info.chat else {
+        return None;
+    };
+    match &info.body {
+        MessageBody::File(media) => Some((friend, media)),
+        _ => None,
+    }
+}
+
+fn offered(info: &ChatMessage) -> Wire {
+    match direct_file(info) {
+        Some((friend, media)) if !info.mine() && media.state == FileState::Offered => {
+            Wire::FileOffered {
+                friend,
+                item: info.id,
+                caption: media.caption.clone(),
+                size: media.size,
+            }
+        }
+        _ => Wire::Ignored,
+    }
+}
+
+fn file_update(info: &ChatMessage) -> Wire {
+    let Some((friend, media)) = direct_file(info) else {
+        return Wire::Ignored;
+    };
+    let item = info.id;
+    match (&media.state, info.mine()) {
+        (FileState::Sent, true) => Wire::FileSendEnded {
+            friend,
+            caption: media.caption.clone(),
+            ok: true,
+        },
+        (FileState::Failed | FileState::Cancelled, true) => Wire::FileSendEnded {
+            friend,
+            caption: media.caption.clone(),
+            ok: false,
+        },
+        (FileState::Received(path), false) => Wire::FileArrived {
+            friend,
+            item,
+            path: path.clone(),
+        },
+        (FileState::Failed | FileState::Cancelled, false) => Wire::FileFailed { friend, item },
         _ => Wire::Ignored,
     }
 }

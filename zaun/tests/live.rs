@@ -151,3 +151,109 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
     member.close();
     host.stop();
 }
+
+fn local_xftp() -> Option<String> {
+    let xftp = std::env::var("ZAUN_LIVE_XFTP").ok()?;
+    let host = xftp.rsplit_once('@').map(|(_, h)| h).unwrap_or_default();
+    assert!(
+        host.starts_with("127.0.0.1:"),
+        "live tests only use a local file server, got {host}"
+    );
+    Some(xftp)
+}
+
+fn files_client(dir: &Path, name: &str, smp: &str, xftp: &str) -> Client {
+    Client::builder(dir.join(name))
+        .name(name)
+        .key("zaun-client-live-test-only")
+        .relay(smp)
+        .relay(xftp)
+        .log(std::io::sink())
+        .transfer_timeout(Duration::from_secs(120))
+        .start()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs a local smp-server and xftp-server: set ZAUN_LIVE_SMP and ZAUN_LIVE_XFTP"]
+fn an_attachment_is_uploaded_posted_and_downloaded_through_a_real_host() {
+    let (Some(smp), Some(xftp)) = (local_smp(), local_xftp()) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.xftp_servers = vec![xftp.clone()];
+    config.creation = CreationPolicy::Open;
+    let host = Host::start(config).unwrap();
+
+    let owner = files_client(dir.path(), "owner", &smp, &xftp);
+    let id = owner
+        .create_community(host.address(), host_public, "Files", "Owner")
+        .unwrap();
+    ready(&owner, id);
+    let general = owner.community(&id).unwrap().ordered_channels()[0].channel_id;
+    let link = owner.create_invite(id, 0, None).unwrap();
+    let member = files_client(dir.path(), "member", &smp, &xftp);
+    member.join(&link, "Member").unwrap();
+    ready(&member, id);
+
+    // 300 KiB of bytes that are not all alike, so a mixed-up chunk would show.
+    let bytes: Vec<u8> = (0..300 * 1024u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    let src = dir.path().join("photo.png");
+    std::fs::write(&src, &bytes).unwrap();
+    let started = owner.now_ms();
+    let upload = owner.upload(id, general, &src).unwrap();
+    let upload_ms = owner.now_ms() - started;
+    let sent = owner
+        .send_with_attachments(id, general, "a photo", &[upload])
+        .unwrap();
+
+    let m = wait(&member, 30, "the post with the photo", |e| match e {
+        Event::Message(m) if m.id == sent.message_id => Some(m),
+        _ => None,
+    });
+    assert_eq!(m.attachments.len(), 1);
+    let a = &m.attachments[0];
+    assert_eq!(
+        (a.name.as_str(), a.mime.as_str()),
+        ("photo.png", "image/png")
+    );
+    assert_eq!(a.size, bytes.len() as u64);
+
+    let out = dir.path().join("downloads");
+    let started = member.now_ms();
+    let saved = member.download(id, general, a, &out).unwrap();
+    let download_ms = member.now_ms() - started;
+    assert_eq!(saved, out.join("photo.png"));
+    assert_eq!(std::fs::read(&saved).unwrap(), bytes);
+    eprintln!("300 KiB: upload {upload_ms} ms, download {download_ms} ms");
+
+    // History carries it too; deleting the message removes it at the host.
+    let page = member.history(id, general, None, 10).unwrap();
+    let posted = page
+        .messages
+        .iter()
+        .find(|h| h.message_id == sent.message_id)
+        .unwrap();
+    assert_eq!(posted.attachments[0].attachment_id, upload);
+    owner.delete_message(id, general, sent.message_id).unwrap();
+    let gone = member.download(id, general, a, &out);
+    assert!(
+        matches!(&gone, Err(zaun_client::Error::Refused { code, .. }) if code == "NOT_FOUND"),
+        "{gone:?}"
+    );
+
+    owner.close();
+    member.close();
+    drop(host);
+}

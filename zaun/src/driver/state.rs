@@ -1,15 +1,17 @@
 //! The driver's state: one link per host connection, the join in progress, and the requests.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::Sender;
 use zaun_community_protocol::client::member::InvitePayload;
 use zaun_community_protocol::client::owner::HostInfo;
 use zaun_community_protocol::client::{ClientError, Response, Session};
+use zaun_community_protocol::command::object::Attachment;
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::crypto::SecretKey;
-use zaun_community_protocol::ids::{ChannelId, CommunityId, RequestId};
+use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId, RequestId};
 
 use crate::cache::Community;
 use crate::error::Result;
@@ -43,8 +45,42 @@ pub(crate) enum Request {
         send: SendFn,
         reply: Sender<Result<Response>>,
     },
+    /// Send the staged file of attachment `id` (declared already) and answer once the host
+    /// stored it (`attachment.updated`).
+    Upload {
+        community: CommunityId,
+        id: AttachmentId,
+        staged: PathBuf,
+        reply: Sender<Result<AttachmentId>>,
+    },
+    /// Receive the file of `attachment` the host is about to send, into `dest`.
+    Expect {
+        community: CommunityId,
+        attachment: Box<Attachment>,
+        dest: PathBuf,
+        reply: Sender<Result<PathBuf>>,
+    },
+    /// Stop waiting for attachment `id` (its command was refused or timed out).
+    Forget(AttachmentId),
     /// Save and stop.
     Stop,
+}
+
+/// An upload sent, waiting for the host's verdict.
+pub(crate) struct UploadWait {
+    pub(crate) friend: i64,
+    pub(crate) staged: PathBuf,
+    pub(crate) reply: Sender<Result<AttachmentId>>,
+}
+
+/// A download asked for, waiting for the host's file.
+pub(crate) struct DownloadWait {
+    pub(crate) friend: i64,
+    pub(crate) attachment: Attachment,
+    pub(crate) dest: PathBuf,
+    pub(crate) reply: Sender<Result<PathBuf>>,
+    /// The chat item, once the offer arrived and this client accepted it.
+    pub(crate) item: Option<i64>,
 }
 
 /// Why a new connection is being made.
