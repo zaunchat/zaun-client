@@ -5,10 +5,64 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use zaun_community_protocol::command::object::Attachment;
+use simplex_client::types::has_file_servers;
+use simplex_client::xftp::{XftpServer, preset_servers};
+use zaun_community_protocol::command::object::{Attachment, UploadFailure};
+use zaun_community_protocol::command::session::HostAttachments;
 use zaun_community_protocol::crypto::Sha3Hasher;
 
 use crate::error::{Error, Result};
+
+/// The XFTP servers `simplex-client` uploads to for `relays`: the `xftp://` ones, else the
+/// official ones when no `smp://` relay is named, else none (its `servers_of`).
+#[must_use]
+pub(crate) fn upload_servers(relays: &[String]) -> Vec<XftpServer> {
+    let own: Vec<XftpServer> = relays
+        .iter()
+        .filter(|r| r.starts_with("xftp://"))
+        .filter_map(|r| r.parse().ok())
+        .collect();
+    if own.is_empty() && has_file_servers(relays) {
+        preset_servers()
+    } else {
+        own
+    }
+}
+
+/// Refuses an upload the host would never receive: larger than it takes, or bound for a
+/// file server it does not download from. Each chunk goes to any of `ours`, so every one of
+/// them must be in the host's list (compared as file descriptions name them: no password).
+pub(crate) fn check_upload(ours: &[XftpServer], host: &HostAttachments, size: u64) -> Result<()> {
+    if size > host.max_bytes {
+        return Err(Error::Transfer("the file is larger than the host takes"));
+    }
+    let theirs: Vec<XftpServer> = host
+        .file_servers
+        .iter()
+        .filter_map(|s| s.parse::<XftpServer>().ok())
+        .map(|s| s.without_auth())
+        .collect();
+    if ours.is_empty() || !ours.iter().all(|s| theirs.contains(&s.without_auth())) {
+        return Err(Error::Transfer(
+            "this client uploads to file servers the host does not download from",
+        ));
+    }
+    Ok(())
+}
+
+/// What an upload's `failure` means for the uploader.
+#[must_use]
+pub(crate) const fn failure_text(failure: Option<UploadFailure>) -> &'static str {
+    match failure {
+        Some(UploadFailure::FileServer) => {
+            "the host does not download from the file server the upload went to"
+        }
+        Some(UploadFailure::Transfer) => "the host could not fetch the file",
+        Some(UploadFailure::Mismatch) => "the host received different bytes than declared",
+        Some(UploadFailure::NotReceived) => "the file did not reach the host in time",
+        None => "the host did not keep the file",
+    }
+}
 
 /// The staging folder under the client's directory.
 pub(crate) const UPLOADS: &str = "zaun-uploads";
@@ -137,6 +191,49 @@ pub fn guess_mime(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const XFTP_A: &str = "xftp://LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI=@a.example.org:5443";
+    const XFTP_B: &str = "xftp://hpq7_4gGJiilmz5Rf-CswuU5kZGkm_zOIooSw6yALRg=@b.example.org";
+    const SMP: &str = "smp://hpq7_4gGJiilmz5Rf-CswuU5kZGkm_zOIooSw6yALRg=@smp.example.org";
+
+    fn host(servers: &[&str]) -> HostAttachments {
+        HostAttachments {
+            max_bytes: 100,
+            file_servers: servers.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn uploads_go_to_the_named_file_servers_else_the_presets_else_none() {
+        assert_eq!(upload_servers(&[]), preset_servers());
+        assert_eq!(upload_servers(&[SMP.to_owned()]), []);
+        let named = upload_servers(&[SMP.to_owned(), XFTP_A.to_owned()]);
+        assert_eq!(named, [XFTP_A.parse::<XftpServer>().unwrap()]);
+    }
+
+    #[test]
+    fn an_upload_is_checked_against_the_hosts_servers_and_size() {
+        let ours = upload_servers(&[XFTP_A.to_owned()]);
+        assert!(check_upload(&ours, &host(&[XFTP_A, XFTP_B]), 100).is_ok());
+        assert!(check_upload(&ours, &host(&[XFTP_A]), 101).is_err());
+        assert!(check_upload(&ours, &host(&[XFTP_B]), 1).is_err());
+        assert!(check_upload(&[], &host(&[XFTP_A]), 1).is_err());
+        // A password on our side is for creating files; the host compares without it.
+        let with_auth =
+            "xftp://LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI=:secret@a.example.org:5443";
+        let ours = upload_servers(&[with_auth.to_owned()]);
+        assert!(check_upload(&ours, &host(&[XFTP_A]), 1).is_ok());
+        // The official servers on both sides: every preset is listed.
+        let presets: Vec<String> = preset_servers().iter().map(ToString::to_string).collect();
+        let theirs = HostAttachments {
+            max_bytes: 100,
+            file_servers: presets,
+        };
+        assert!(check_upload(&upload_servers(&[]), &theirs, 1).is_ok());
+        // Only some presets on the host's side: one of ours could be refused.
+        assert!(check_upload(&upload_servers(&[]), &host(&[XFTP_A]), 1).is_err());
+    }
+
     use zaun_community_protocol::command::object::Availability;
     use zaun_community_protocol::crypto::content_hash;
     use zaun_community_protocol::ids::AttachmentId;
@@ -149,6 +246,7 @@ mod tests {
             mime: "text/plain".into(),
             sha3_256: content_hash(bytes).to_vec(),
             availability: Availability::Stored,
+            failure: None,
         }
     }
 

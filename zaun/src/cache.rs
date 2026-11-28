@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use zaun_community_protocol::command::object::{Channel, CommunityProfile, Member, Role};
+use zaun_community_protocol::command::session::HostAttachments;
 use zaun_community_protocol::command::sync::SnapshotItem;
 use zaun_community_protocol::event::Event;
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, RoleId};
@@ -28,6 +29,9 @@ pub struct Community {
     pub roles: BTreeMap<RoleId, Role>,
     /// Members heard of, this client included once the snapshot arrived.
     pub members: BTreeMap<MemberId, Member>,
+    /// What the host takes as attachments (its largest file, the file servers it downloads
+    /// from), from its last welcome; `None` before one, or when the host did not say.
+    pub attachments: Option<HostAttachments>,
 }
 
 impl Community {
@@ -40,6 +44,7 @@ impl Community {
             channels: BTreeMap::new(),
             roles: BTreeMap::new(),
             members: BTreeMap::new(),
+            attachments: None,
         }
     }
 

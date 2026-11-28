@@ -115,6 +115,7 @@ impl Driver {
                 }
             }
             Some(Purpose::Resume) | None => {
+                self.note_host(friend);
                 self.snapshot(friend);
                 return;
             }
@@ -184,9 +185,26 @@ impl Driver {
         if let Ok(mut cache) = self.cache.lock() {
             cache.insert(community, Community::new(community, me, owner));
         }
+        self.note_host(friend);
         self.save(friend);
         self.snapshot(friend);
         Ok(community)
+    }
+
+    /// Copies what the host's last welcome said about attachments into the cache.
+    fn note_host(&self, friend: i64) {
+        let Some(link) = self.links.get(&friend) else {
+            return;
+        };
+        let Some(community) = link.community else {
+            return;
+        };
+        let offer = link.session.welcome().and_then(|w| w.attachments.clone());
+        if let Ok(mut cache) = self.cache.lock()
+            && let Some(c) = cache.get_mut(&community)
+        {
+            c.attachments = offer;
+        }
     }
 
     /// Asks for the community, roles and channels parts; `Ready` follows the last page.

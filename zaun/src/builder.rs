@@ -16,6 +16,8 @@ pub struct ClientBuilder {
     pub(crate) timeout: Duration,
     pub(crate) join_timeout: Duration,
     pub(crate) transfer_timeout: Duration,
+    /// Every relay given, to know which XFTP servers uploads go to.
+    pub(crate) relays: Vec<String>,
 }
 
 impl ClientBuilder {
@@ -26,6 +28,7 @@ impl ClientBuilder {
             timeout: Duration::from_secs(60),
             join_timeout: Duration::from_secs(120),
             transfer_timeout: Duration::from_secs(600),
+            relays: Vec::new(),
         }
     }
 
@@ -43,9 +46,15 @@ impl ClientBuilder {
         self
     }
 
-    /// Adds an SMP relay (`smp://…`). With none, the official SimpleX servers are used.
+    /// Adds a relay: an SMP server (`smp://…`) or an XFTP file server (`xftp://…`). With no
+    /// SMP server the official SimpleX servers are used, and with them the official file
+    /// servers unless an `xftp://` one is given. Uploads go only to these file servers, so
+    /// they must be among the ones a community's host downloads from
+    /// ([`Community::attachments`](crate::cache::Community::attachments)).
     #[must_use]
     pub fn relay(mut self, address: impl Into<String>) -> Self {
+        let address = address.into();
+        self.relays.push(address.clone());
         self.simplex = self.simplex.relay(address);
         self
     }

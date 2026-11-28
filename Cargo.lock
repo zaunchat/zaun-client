@@ -21,6 +21,7 @@ dependencies = [
  "cipher",
  "cpubits",
  "cpufeatures 0.3.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -35,6 +36,7 @@ dependencies = [
  "ctr",
  "ctutils",
  "ghash",
+ "zeroize",
 ]
 
 [[package]]
@@ -538,6 +540,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
 dependencies = [
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -595,6 +598,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "hpke"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f512e325a1a71bf3273fb9b7fc9e5d96dac136fb4a95d0e6637001b12ea3e09"
+dependencies = [
+ "aead",
+ "aes-gcm",
+ "curve25519-dalek",
+ "hkdf",
+ "hybrid-array",
+ "ml-kem",
+ "rand_core",
+ "sha2 0.11.1",
+ "sha3",
+ "shake",
+ "subtle",
+ "turboshake",
+ "x-wing",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
@@ -666,6 +692,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common 0.2.2",
+ "rand_core",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -729,6 +765,21 @@ dependencies = [
  "pkcs8",
  "shake",
  "signature",
+ "zeroize",
+]
+
+[[package]]
+name = "ml-kem"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84ca78b66f46050d49fa21693ae8adab2081d8101b65d8067316b6b70b64a0d1"
+dependencies = [
+ "hybrid-array",
+ "kem",
+ "module-lattice",
+ "rand_core",
+ "sha3",
+ "shake",
  "zeroize",
 ]
 
@@ -835,6 +886,7 @@ dependencies = [
  "cpubits",
  "cpufeatures 0.3.1",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -1341,6 +1393,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "turboshake"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f892c6904b0bd5a9241eac848347abcbbbd2b9f3892bad23ac3e6efab8d6f06a"
+dependencies = [
+ "digest 0.11.3",
+ "keccak",
+ "sponge-cursor",
+]
+
+[[package]]
 name = "twox-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1551,6 +1614,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "x-wing"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01576e56599d01d75c5efcd5b30fa5de29e776f5a225e43fbf8c92c7302d4c8b"
+dependencies = [
+ "kem",
+ "ml-kem",
+ "sha3",
+ "shake",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "x25519-dalek"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1590,7 +1667,7 @@ dependencies = [
 [[package]]
 name = "zaun-community-engine"
 version = "0.1.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=3238d153e46108bf3941d465c4a114609683a911#3238d153e46108bf3941d465c4a114609683a911"
+source = "git+https://github.com/zaunchat/zaun-community?rev=aa01f8a8946365c2821ac92b8ba51274bf878dbd#aa01f8a8946365c2821ac92b8ba51274bf878dbd"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1602,12 +1679,15 @@ dependencies = [
 [[package]]
 name = "zaun-community-protocol"
 version = "0.1.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=3238d153e46108bf3941d465c4a114609683a911#3238d153e46108bf3941d465c4a114609683a911"
+source = "git+https://github.com/zaunchat/zaun-community?rev=aa01f8a8946365c2821ac92b8ba51274bf878dbd#aa01f8a8946365c2821ac92b8ba51274bf878dbd"
 dependencies = [
+ "aes-gcm",
  "base64",
  "bitflags",
  "ed25519-dalek",
  "getrandom 0.3.4",
+ "hkdf",
+ "hpke",
  "ml-dsa",
  "serde",
  "serde_json",
@@ -1620,7 +1700,7 @@ dependencies = [
 [[package]]
 name = "zaun-host"
 version = "0.1.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=3238d153e46108bf3941d465c4a114609683a911#3238d153e46108bf3941d465c4a114609683a911"
+source = "git+https://github.com/zaunchat/zaun-community?rev=aa01f8a8946365c2821ac92b8ba51274bf878dbd#aa01f8a8946365c2821ac92b8ba51274bf878dbd"
 dependencies = [
  "crossbeam-channel",
  "rusqlite",

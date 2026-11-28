@@ -44,6 +44,8 @@ struct Inner {
     join_timeout: Duration,
     pub(crate) dir: PathBuf,
     pub(crate) transfer_timeout: Duration,
+    /// The XFTP servers this client's uploads go to.
+    pub(crate) upload_servers: Vec<simplex_client::xftp::XftpServer>,
 }
 
 impl Drop for Inner {
@@ -108,6 +110,7 @@ impl Client {
                 join_timeout: b.join_timeout,
                 dir: b.dir.clone(),
                 transfer_timeout: b.transfer_timeout,
+                upload_servers: crate::files::upload_servers(&b.relays),
             }),
         })
     }
@@ -145,6 +148,16 @@ impl Client {
     #[must_use]
     pub fn community(&self, id: &CommunityId) -> Option<Community> {
         self.lock().get(id).cloned()
+    }
+
+    /// What `community`'s host said it takes as attachments.
+    pub(crate) fn host_attachments(
+        &self,
+        community: &CommunityId,
+    ) -> Option<zaun_community_protocol::command::session::HostAttachments> {
+        self.lock()
+            .get(community)
+            .and_then(|c| c.attachments.clone())
     }
 
     fn lock(
@@ -186,6 +199,10 @@ impl Client {
 
     pub(crate) fn transfer_timeout(&self) -> Duration {
         self.inner.transfer_timeout
+    }
+
+    pub(crate) fn upload_servers(&self) -> &[simplex_client::xftp::XftpServer] {
+        &self.inner.upload_servers
     }
 
     pub(crate) fn send_request(&self, request: Request) {

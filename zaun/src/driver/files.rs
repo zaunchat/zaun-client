@@ -97,7 +97,7 @@ impl Driver {
         let result = if a.availability == Availability::Stored {
             Ok(a.attachment_id)
         } else {
-            Err(Error::Transfer("the host did not keep the file"))
+            Err(Error::Transfer(files::failure_text(a.failure)))
         };
         let _ = u.reply.send(result);
     }

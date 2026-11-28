@@ -204,6 +204,24 @@ fn an_attachment_is_uploaded_posted_and_downloaded_through_a_real_host() {
     let member = files_client(dir.path(), "member", &smp, &xftp);
     member.join(&link, "Member").unwrap();
     ready(&member, id);
+    // The welcome named the host's one file server; a client uploading elsewhere is
+    // refused before anything is declared or sent.
+    let offer = member.community(&id).unwrap().attachments.unwrap();
+    assert_eq!(offer.file_servers.len(), 1);
+    let elsewhere = "xftp://LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI=@127.0.0.1:1";
+    let stranger = files_client(dir.path(), "stranger", &smp, elsewhere);
+    stranger
+        .join(&owner.create_invite(id, 0, None).unwrap(), "Stranger")
+        .unwrap();
+    ready(&stranger, id);
+    let tiny = dir.path().join("tiny.txt");
+    std::fs::write(&tiny, b"hi").unwrap();
+    let refused = stranger.upload(id, general, &tiny);
+    assert!(
+        matches!(refused, Err(zaun_client::Error::Transfer(_))),
+        "{refused:?}"
+    );
+    stranger.close();
 
     // 300 KiB of bytes that are not all alike, so a mixed-up chunk would show.
     let bytes: Vec<u8> = (0..300 * 1024u32)

@@ -22,9 +22,15 @@ impl Client {
     /// from its extension. Returns once the host has stored it; post it with
     /// [`send_with_attachments`](Self::send_with_attachments) within 24 hours.
     ///
+    /// This client's file servers must all be ones the host downloads from
+    /// ([`Community::attachments`](crate::cache::Community::attachments)); otherwise nothing
+    /// is sent.
+    ///
     /// # Errors
-    /// The host refused (no `ATTACH_FILES`, too large, quota full, no file server), the
-    /// transfer failed or timed out, or the file could not be read.
+    /// The file is larger than the host takes or would go to a file server the host does not
+    /// download from; the host refused (no `ATTACH_FILES`, too large, quota full, no file
+    /// server); the transfer failed or timed out (with the host's reason when it gave one);
+    /// or the file could not be read.
     pub fn upload(
         &self,
         community: CommunityId,
@@ -52,7 +58,16 @@ impl Client {
         name: &str,
         mime: &str,
     ) -> Result<AttachmentId> {
-        let (staged, size, hash) = files::stage(&self.inner_dir(), path.as_ref())?;
+        let path = path.as_ref();
+        // Only when the host said what it takes: otherwise its answer decides.
+        let offer = self.host_attachments(&community);
+        if let Some(offer) = offer {
+            let size = std::fs::metadata(path)
+                .map_err(|e| Error::Store(format!("upload: {}", e.kind())))?
+                .len();
+            files::check_upload(self.upload_servers(), &offer, size)?;
+        }
+        let (staged, size, hash) = files::stage(&self.inner_dir(), path)?;
         let declared = self.command(
             community,
             Some(channel),
