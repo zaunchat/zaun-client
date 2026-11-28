@@ -36,8 +36,6 @@ use super::worker::Cmd;
 /// How long a new epoch waits before sealing, so peers can install it first (RFC 9605
 /// §4.4.1): the host relays keys in about a tenth of a second.
 const ACTIVATE_AFTER: Duration = Duration::from_millis(400);
-/// One Opus frame: 20 ms at 48 kHz.
-const FRAME_SAMPLES: u64 = 960;
 /// Signals kept for a voice session not yet known (it joins in the same breath).
 const EARLY_SIGNALS: usize = 8;
 /// Voice sessions whose early signals are kept.
@@ -60,7 +58,11 @@ pub(crate) enum Input {
     Left(VoiceLeft),
     Signal(VoiceSignal),
     Keys(VoiceKeys),
-    Audio(Vec<u8>),
+    /// One Opus packet and the samples (48 kHz) it holds.
+    Audio {
+        frame: Vec<u8>,
+        samples: u32,
+    },
     SetSelf {
         mute: Option<bool>,
         deaf: Option<bool>,
@@ -604,7 +606,7 @@ impl Media {
                     )));
                 }
             }
-            Input::Audio(frame) => self.send_frame(&frame),
+            Input::Audio { frame, samples } => self.send_frame(&frame, samples),
             Input::SetSelf { mute, deaf } => {
                 self.self_mute = mute.unwrap_or(self.self_mute);
                 self.self_deaf = deaf.unwrap_or(self.self_deaf);
@@ -758,7 +760,7 @@ impl Media {
         }
     }
 
-    fn send_frame(&mut self, frame: &[u8]) {
+    fn send_frame(&mut self, frame: &[u8], samples: u32) {
         if !self.can_send.load(Ordering::Relaxed) {
             return;
         }
@@ -767,7 +769,7 @@ impl Media {
             return;
         };
         let time = MediaTime::new(self.rtp, Frequency::FORTY_EIGHT_KHZ);
-        self.rtp = self.rtp.wrapping_add(FRAME_SAMPLES);
+        self.rtp = self.rtp.wrapping_add(u64::from(samples));
         let sealed: Arc<[u8]> = sealed.into();
         let t = now();
         let sessions: Vec<VoiceSessionId> = self

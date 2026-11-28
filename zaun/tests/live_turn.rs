@@ -21,7 +21,10 @@ use zaun_client::protocol::command::object::{IcePolicy, IceServer};
 use zaun_client::protocol::crypto::SecretKey;
 use zaun_client::protocol::ids::{CommunityId, MemberId};
 use zaun_client::protocol::model::ChannelKind;
-use zaun_client::{Client, Event, VoiceEvent, VoiceOptions, VoiceSession};
+use zaun_client::{
+    AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, Client, Event, FfmpegOptions,
+    VoiceEvent, VoiceOptions, VoiceSession,
+};
 use zaun_community_engine::{CreationPolicy, VoiceConfig};
 use zaun_host::{Host, HostConfig, Passphrase};
 
@@ -290,5 +293,200 @@ fn a_relay_that_refuses_the_credential_fails_the_join_and_never_goes_direct() {
     }
     assert_eq!(roster.map(|r| r.len()), Some(0), "still in the channel");
     owner.close();
+    host.stop();
+}
+
+/// The ffmpeg processes this test process started.
+fn ffmpeg_children() -> usize {
+    let me = std::process::id().to_string();
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("stat")).ok())
+        .filter(|stat| {
+            let Some((comm, rest)) = stat.split_once(") ") else {
+                return false;
+            };
+            let ppid = rest.split(' ').nth(1).unwrap_or("");
+            comm.ends_with("(ffmpeg") && ppid == me
+        })
+        .count()
+}
+
+/// Audio frames `to` hears from `speaker` within `within`, with when each arrived.
+fn frames_from(
+    clock: &Client,
+    to: &VoiceSession,
+    speaker: MemberId,
+    within: Duration,
+) -> Vec<(Vec<u8>, u64)> {
+    let end = clock.now_ms() + u64::try_from(within.as_millis()).unwrap();
+    let mut out = Vec::new();
+    while clock.now_ms() < end {
+        if let Some(VoiceEvent::Audio { member, frame }) = to.next_event(Duration::from_millis(20))
+            && member == speaker
+        {
+            out.push((frame, clock.now_ms()));
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "needs a local smp-server, coturn and ffmpeg: set ZAUN_LIVE_SMP, ZAUN_LIVE_TURN"]
+fn a_bot_plays_files_into_a_relayed_voice_channel() {
+    let Some(smp) = local("ZAUN_LIVE_SMP", |v| {
+        v.rsplit_once('@').map_or("", |(_, h)| h)
+    }) else {
+        return;
+    };
+    let Some(turn) = local("ZAUN_LIVE_TURN", |v| v.strip_prefix("turn:").unwrap_or("")) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // A 2 s tone as Ogg Opus, 20 ms packets.
+    let tone = dir.path().join("tone.opus");
+    let made = Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+        ])
+        .args([
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "64k",
+            "-frame_duration",
+            "20",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+        ])
+        .arg(&tone)
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.creation = CreationPolicy::Open;
+    config.voice = Some(VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![turn],
+            username: Some(TURN_USER.into()),
+            credential: Some(TURN_CREDENTIAL.into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    });
+    let host = Host::start(config).unwrap();
+    let bot = client(dir.path(), "bot", &smp);
+    let id = bot
+        .create_community(host.address(), host_public, "Music", "Bot")
+        .unwrap();
+    ready(&bot, id);
+    let lounge = bot
+        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .unwrap()
+        .channel_id;
+    let general = bot
+        .create_channel(id, "general", ChannelKind::Text, None)
+        .unwrap()
+        .channel_id;
+    let c = client(dir.path(), "c", &smp);
+    let link = bot.create_invite(id, 0, None).unwrap();
+    assert_eq!(c.join(&link, "C").unwrap(), id);
+    ready(&c, id);
+    let me_bot = bot.community(&id).unwrap().me;
+
+    // `.join()` on a voice channel; a text channel is not one.
+    assert!(bot.voice_channel(id, general).is_err());
+    assert_eq!(bot.voice_channels(id).len(), 1);
+    let channel = bot.voice_channel(id, lounge).unwrap();
+    assert_eq!(channel.name().as_deref(), Some("lounge"));
+    let vbot = channel.join().unwrap();
+    let vc = c.voice_channel(id, lounge).unwrap().join().unwrap();
+    let deadline = c.now_ms() + 30_000;
+    while c.now_ms() < deadline {
+        if let Some(VoiceEvent::Connected(m)) = vc.next_event(Duration::from_millis(50))
+            && m == me_bot
+        {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(600)); // the first epoch activates
+
+    // The Ogg Opus file is sent as it is, in real time.
+    let player = AudioPlayer::new().unwrap();
+    vbot.subscribe(&player);
+    player.play(AudioResource::file(&tone, FfmpegOptions::default()).unwrap());
+    let got = frames_from(&c, &vc, me_bot, Duration::from_secs(4));
+    let sound: Vec<_> = got
+        .iter()
+        .filter(|(f, _)| f[..] != [0xf8, 0xff, 0xfe])
+        .collect();
+    let span = sound.last().unwrap().1 - sound.first().unwrap().1;
+    println!(
+        "player: C heard {} packets of the 2 s file over {span} ms, then {} silence",
+        sound.len(),
+        got.len() - sound.len()
+    );
+    assert!((95..=101).contains(&sound.len()), "{}", sound.len());
+    assert!((1_700..=2_600).contains(&span), "{span} ms");
+    let mut ended = false;
+    while let Some(e) = player.next_event(Duration::from_millis(200)) {
+        ended |= matches!(e, AudioPlayerEvent::TrackEnd { title } if title.as_deref() == Some("tone.opus"));
+    }
+    assert!(ended);
+    assert_eq!(player.status(), AudioPlayerStatus::Idle);
+
+    // Through ffmpeg (a gain asks for it): pause holds it, unpause resumes, stop ends it and
+    // the ffmpeg process is gone.
+    let gain = FfmpegOptions {
+        volume: Some(0.5),
+        ..FfmpegOptions::default()
+    };
+    player.play(AudioResource::file(&tone, gain).unwrap());
+    assert!(!frames_from(&c, &vc, me_bot, Duration::from_millis(400)).is_empty());
+    assert_eq!(ffmpeg_children(), 1);
+    assert!(player.pause());
+    std::thread::sleep(Duration::from_millis(250)); // the few silence frames
+    let _ = frames_from(&c, &vc, me_bot, Duration::from_millis(100));
+    let paused = frames_from(&c, &vc, me_bot, Duration::from_millis(500));
+    assert!(paused.is_empty(), "{} frames while paused", paused.len());
+    assert!(player.unpause());
+    assert!(!frames_from(&c, &vc, me_bot, Duration::from_millis(400)).is_empty());
+    player.stop();
+    let mut idle = false;
+    while let Some(e) = player.next_event(Duration::from_millis(500)) {
+        idle |= matches!(
+            e,
+            AudioPlayerEvent::StateChange {
+                to: AudioPlayerStatus::Idle,
+                ..
+            }
+        );
+    }
+    assert!(idle);
+    assert_eq!(ffmpeg_children(), 0, "ffmpeg still running after stop");
+    println!("player: ffmpeg path paused, resumed and stopped; no ffmpeg left");
+
+    drop(player);
+    vc.leave().unwrap();
+    vbot.leave().unwrap();
+    bot.close();
+    c.close();
     host.stop();
 }

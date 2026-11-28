@@ -30,9 +30,12 @@
 //! # Ok(()) }
 //! ```
 
+mod channel;
 mod keys;
 mod media;
+mod ogg;
 mod pinning;
+mod player;
 mod policy;
 mod relay;
 mod signal;
@@ -57,6 +60,9 @@ use crate::store::Store;
 
 use keys::StayKeys;
 use media::Input;
+
+pub use channel::VoiceChannel;
+pub use player::{AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, FfmpegOptions};
 
 /// Events a voice session keeps for an application that reads slowly; past this, audio is
 /// dropped first (it is stale anyway).
@@ -199,12 +205,34 @@ impl VoiceSession {
         self.session
     }
 
-    /// Sends one Opus frame (20 ms) to every connected participant, sealed. Frames are
-    /// dropped while this member is muted (by itself or a moderator) or may not speak.
+    /// Sends one Opus packet to every connected participant, sealed, now: the caller keeps
+    /// the time (one packet per 20 ms for 20 ms packets). Its duration comes from its TOC
+    /// byte. Frames are dropped while this member is muted (by itself or a moderator) or may
+    /// not speak. To play files or streams in real time, [`subscribe`](Self::subscribe) to an
+    /// [`AudioPlayer`] instead.
     pub fn send_audio(&self, frame: &[u8]) {
         if self.can_send.load(Ordering::Relaxed) {
-            let _ = self.input.send(Input::Audio(frame.to_vec()));
+            let samples = ogg::packet_samples(frame).unwrap_or(960);
+            let _ = self.input.send(Input::Audio {
+                frame: frame.to_vec(),
+                samples,
+            });
         }
+    }
+
+    /// Sends what `player` plays (discord.js's `connection.subscribe(player)`), instead of
+    /// any player subscribed before. The player does not keep this session alive.
+    pub fn subscribe(&self, player: &AudioPlayer) {
+        player.subscribe(player::Sink {
+            session: self.session,
+            input: self.input.clone(),
+            can_send: Arc::clone(&self.can_send),
+        });
+    }
+
+    /// Stops sending what `player` plays.
+    pub fn unsubscribe(&self, player: &AudioPlayer) {
+        player.unsubscribe(self.session);
     }
 
     /// Whether frames given to [`send_audio`](Self::send_audio) are sent now.

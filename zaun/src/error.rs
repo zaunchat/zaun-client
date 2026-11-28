@@ -43,6 +43,10 @@ pub enum Error {
     /// media policy this client does not accept).
     #[error("voice: {0}")]
     Voice(String),
+    /// Audio could not be played: a resource that cannot be opened, ffmpeg missing or
+    /// refused, an option out of range. Names no path or URL.
+    #[error("audio: {0}")]
+    Audio(String),
     /// The local store could not be read or written.
     #[error("store: {0}")]
     Store(String),
