@@ -69,6 +69,14 @@ pub(crate) enum Input {
     Stop,
 }
 
+/// Why no allocation was taken.
+enum Allocation {
+    /// Every server failed or timed out; the text names no address or secret.
+    Failed(String),
+    /// The stay ended first.
+    Stopped,
+}
+
 /// What a stay starts with.
 pub(crate) struct Start {
     pub(crate) me: MemberId,
@@ -213,13 +221,25 @@ pub(crate) fn spawn(
         wall: start.wall,
     };
     let joined = start.joined;
-    let notice = start.notice;
+    let mut notice = start.notice;
     let thread = std::thread::Builder::new()
         .name("zaun-voice-media".into())
         .spawn(move || {
             let mut held = Vec::new();
             let started = if media.paths.relay {
-                media.allocate(&rx, &mut held)
+                match media.allocate(&rx, &mut held) {
+                    Ok(()) => Ok(()),
+                    // The application accepted a direct path, and the host allows one.
+                    Err(Allocation::Failed(text)) if media.paths.host => {
+                        media.paths = Paths::DIRECT;
+                        notice = Some(format!("{text}; using the direct path only"));
+                        Ok(())
+                    }
+                    Err(Allocation::Failed(text)) => Err(text),
+                    Err(Allocation::Stopped) => {
+                        Err("the stay ended while its relay was being set up".into())
+                    }
+                }
             } else {
                 Ok(())
             };
@@ -264,11 +284,13 @@ impl Media {
 
     /// Takes an allocation on the first TURN server that gives one. Inputs that arrive
     /// meanwhile are kept in `held` for [`run`](Self::run); nothing is offered before.
-    fn allocate(&mut self, rx: &Receiver<Input>, held: &mut Vec<Input>) -> Result<(), String> {
+    fn allocate(&mut self, rx: &Receiver<Input>, held: &mut Vec<Input>) -> Result<(), Allocation> {
         let all_by = now() + ALLOCATE_WITHIN;
         let servers = std::mem::take(&mut self.turn);
         if servers.is_empty() {
-            return Err("no TURN relay of the host is reachable over this device's network".into());
+            return Err(Allocation::Failed(
+                "no TURN relay of the host is reachable over this device's network".into(),
+            ));
         }
         for server in &servers {
             self.turn_server = Some(server.addr);
@@ -292,7 +314,7 @@ impl Media {
                     // Nothing else may reach a stay that has not offered anything yet.
                     Ok(Input::Udp { .. }) | Err(RecvTimeoutError::Timeout) => {}
                     Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                        return Err("the stay ended while its relay was being set up".into());
+                        return Err(Allocation::Stopped);
                     }
                     Ok(other) => held.push(other),
                 }
@@ -302,11 +324,11 @@ impl Media {
             }
         }
         self.turn_server = None;
-        Err(
+        Err(Allocation::Failed(
             "the host's TURN relay gave no allocation (unreachable, or it refused the \
-             credentials); media is never sent directly instead"
+             credentials)"
                 .into(),
-        )
+        ))
     }
 
     /// Runs the relay's timers and sends what it has due.

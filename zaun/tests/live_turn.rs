@@ -214,3 +214,81 @@ fn members_talk_through_a_turn_relay_and_never_directly_unless_they_opted_in() {
     c.close();
     host.stop();
 }
+
+#[test]
+#[ignore = "needs a local smp-server and coturn: set ZAUN_LIVE_SMP, ZAUN_LIVE_TURN"]
+fn a_relay_that_refuses_the_credential_fails_the_join_and_never_goes_direct() {
+    let Some(smp) = local("ZAUN_LIVE_SMP", |v| {
+        v.rsplit_once('@').map_or("", |(_, h)| h)
+    }) else {
+        return;
+    };
+    let Some(turn) = local("ZAUN_LIVE_TURN", |v| v.strip_prefix("turn:").unwrap_or("")) else {
+        return;
+    };
+    let wrong = "not-the-test-credential";
+    let dir = tempfile::tempdir().unwrap();
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.creation = CreationPolicy::Open;
+    config.voice = Some(VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![turn],
+            username: Some(TURN_USER.into()),
+            credential: Some(wrong.into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    });
+    let host = Host::start(config).unwrap();
+    let owner = client(dir.path(), "owner", &smp);
+    let id = owner
+        .create_community(host.address(), host_public, "Refused", "Owner")
+        .unwrap();
+    ready(&owner, id);
+    let lounge = owner
+        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .unwrap()
+        .channel_id;
+
+    // Even with a direct path accepted, `relay` allows none: the join fails.
+    for direct in [false, true] {
+        let t0 = owner.now_ms();
+        let text = match owner.join_voice(id, lounge, on(3, direct)) {
+            Err(zaun_client::Error::Voice(text)) => text,
+            Err(e) => panic!("expected a relay refusal, got {e}"),
+            Ok(_) => panic!("joined without a relay"),
+        };
+        println!("turn: refused in {} ms: {text}", owner.now_ms() - t0);
+        assert!(text.contains("TURN relay"), "{text}");
+        assert!(
+            !text.contains("127.0.0.1") && !text.contains(wrong),
+            "{text}"
+        );
+    }
+    // The member left again: the roster is empty.
+    let deadline = owner.now_ms() + 10_000;
+    let mut roster = None;
+    while owner.now_ms() < deadline {
+        let _ = owner.next_event(Duration::from_millis(100));
+        roster = owner
+            .community(&id)
+            .unwrap()
+            .channels
+            .get(&lounge)
+            .map(|ch| ch.voice_participants.clone().unwrap_or_default());
+        if roster.as_ref().is_some_and(Vec::is_empty) {
+            break;
+        }
+    }
+    assert_eq!(roster.map(|r| r.len()), Some(0), "still in the channel");
+    owner.close();
+    host.stop();
+}

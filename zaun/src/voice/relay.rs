@@ -6,6 +6,11 @@
 //! protocol's and protects only the allocation; the relay sees addresses and SFrame
 //! ciphertext, never media.
 //!
+//! The TURN crates log through `tracing`: at `info` they name relayed and peer addresses,
+//! and their credential types print the password in `Debug`. An application that installs a
+//! `tracing` subscriber should keep the `turn_client_proto`, `stun_proto` and `stun_types`
+//! targets at `warn` or quieter.
+//!
 //! [`Wire`] is the one place a datagram leaves the stay's socket. With no direct path it sends
 //! only to the TURN server, whatever str0m or a peer's signal asked for.
 
