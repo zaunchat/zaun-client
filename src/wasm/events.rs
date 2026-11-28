@@ -1,6 +1,7 @@
 //! The engine's events as JS hears them: `raw` for each, then what it means (`message`, `friendAdd`, …).
 use serde_json::{Value, json};
 
+use super::layer::Heard;
 use super::outcome::Outcome;
 use super::payload::Payload;
 use super::runtime::Core;
@@ -15,7 +16,13 @@ impl Core {
         if let Event::Ready(p) | Event::Profile(p) = e {
             self.profile = Some(p.clone());
         }
+        if self.layered {
+            out.heard.extend(Heard::of_event(e));
+        }
         for note in lift(e, &mut self.roster) {
+            if self.layered {
+                out.heard.extend(Heard::of_note(&note));
+            }
             if let Note::GroupAdd(g) = &note
                 && g.owner
             {

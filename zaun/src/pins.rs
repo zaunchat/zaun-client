@@ -87,6 +87,10 @@ pub(crate) fn fingerprint(hash: &KeyHash) -> String {
     out
 }
 
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "voice is native-only for now")
+)]
 /// How a stay looks up and records pins.
 pub(crate) trait Pins: Send {
     /// The member's pin, if any.

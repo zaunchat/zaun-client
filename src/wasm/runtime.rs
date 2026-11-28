@@ -44,6 +44,8 @@ pub(super) struct Core {
     /// The store revision JS last heard of through `change`.
     pub(super) seen_rev: u64,
     pub(super) next_tag: u64,
+    /// A Rust layer listens: what it hears is collected too.
+    pub(super) layered: bool,
 }
 
 impl Core {
@@ -109,6 +111,7 @@ impl Core {
             engine_due: 0,
             seen_rev: 0,
             next_tag: 0,
+            layered: false,
         })
     }
 
@@ -137,6 +140,11 @@ impl Core {
         Outcome {
             calls: Vec::new(),
             settled: self.waiters.close(),
+            heard: if self.layered {
+                vec![super::layer::Heard::Exited]
+            } else {
+                Vec::new()
+            },
         }
     }
 }

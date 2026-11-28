@@ -28,7 +28,7 @@ impl Driver {
                 self.resume_move(&saved, moving);
                 continue;
             }
-            let Some(friend) = self.sx.friend(saved.friend) else {
+            let Some(ready) = crate::sx::friend_ready(&self.sx, saved.friend) else {
                 self.emit(Event::Disconnected(saved.community_id));
                 continue;
             };
@@ -51,7 +51,7 @@ impl Driver {
             }
             let mut link = Link::new(saved.friend, s, Some(Purpose::Resume));
             link.community = Some(saved.community_id);
-            if friend.ready() {
+            if ready {
                 self.hello(&mut link);
             }
             self.links.insert(saved.friend, link);

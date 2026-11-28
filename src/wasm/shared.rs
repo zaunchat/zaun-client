@@ -21,6 +21,8 @@ pub(super) struct Shared {
     /// Eviction: emptied by every run, which each call starts.
     pub(super) requests: RefCell<VecDeque<(Request, Option<Parts>)>>,
     pub(super) handlers: RefCell<Handlers>,
+    /// Rust layers in this module (zaun-client); added once each, kept for the client's life.
+    pub(super) layers: RefCell<Vec<super::layer::Listener>>,
     pub(super) timer: RefCell<Option<Timer>>,
     /// Requests seen, for tests; `None` unless a test turns it on, emptied by each look.
     pub(super) tap: RefCell<Option<Vec<Request>>>,
@@ -36,6 +38,7 @@ impl Shared {
             inbox: RefCell::new(VecDeque::new()),
             requests: RefCell::new(VecDeque::new()),
             handlers: RefCell::new(Handlers::default()),
+            layers: RefCell::new(Vec::new()),
             timer: RefCell::new(None),
             tap: RefCell::new(None),
             busy: Cell::new(false),

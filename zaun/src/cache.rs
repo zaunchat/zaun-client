@@ -15,7 +15,7 @@ use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, RoleId};
 /// Every map is bounded by the community itself: entries leave when the host reports the
 /// channel, role or member gone. `members` holds the members this client has heard of
 /// (events, [`Client::fetch_members`](crate::Client::fetch_members)), not always all.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Community {
     /// The community.
     pub id: CommunityId,

@@ -12,7 +12,6 @@ use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
 use zaun_community_protocol::client::{Response, Session};
 use zaun_community_protocol::command::Body;
 use zaun_community_protocol::crypto::SecretKey;
-use zaun_community_protocol::envelope::ErrorBody;
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
 
@@ -67,20 +66,7 @@ impl Drop for Inner {
     }
 }
 
-/// Turns a refused or undecodable response into an [`Error`].
-pub(crate) fn refused(kind: &'static str, e: Option<ErrorBody>) -> Error {
-    match e {
-        Some(body) => Error::Refused {
-            kind,
-            code: serde_json::to_value(body.code)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_default(),
-            body: Box::new(body),
-        },
-        None => Error::Protocol(format!("{kind}: the host's answer did not decode")),
-    }
-}
+pub(crate) use crate::error::refused;
 
 impl Client {
     /// A client whose SimpleX store and community state live in `dir`.
@@ -341,6 +327,37 @@ impl Client {
             B::NAME,
         )?;
         r.decode::<B>().map_err(|e| refused(B::NAME, e))
+    }
+
+    /// Sends the command called `name` (`"channel.update"`, …) with its body as JSON (the
+    /// specification's field names) and answers the response body as JSON: [`command`]
+    /// for a program that picks commands at run time. The body is checked as that command's
+    /// type before it is sent. `session.hello` and signals are not sent this way.
+    ///
+    /// [`command`]: Self::command
+    ///
+    /// # Errors
+    /// [`Error::Protocol`] for an unknown name or a body that does not fit it; then as
+    /// [`command`](Self::command).
+    pub fn command_named(
+        &self,
+        community: CommunityId,
+        channel: Option<ChannelId>,
+        name: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let (send, kind) =
+            crate::named::named(name, body, community, channel).map_err(Error::Protocol)?;
+        let r: Response = self.ask(
+            |reply| Request::Command {
+                community,
+                send,
+                reply,
+            },
+            self.inner.timeout,
+            kind,
+        )?;
+        crate::named::answer(kind, r)
     }
 
     /// Builds a command body from JSON (the specification's field names) and sends it.

@@ -22,7 +22,7 @@ use super::connect::{fail_waiters, session};
 use super::run::Driver;
 use super::state::{Link, Purpose, Waiter};
 use crate::api::HandOff;
-use crate::client::refused;
+use crate::error::refused;
 use crate::error::{Error, Result};
 use crate::event::Event;
 use crate::store::{Saved, SavedAccepted, SavedMove};

@@ -10,5 +10,11 @@ mod restore;
 mod run;
 mod state;
 
-pub(crate) use run::{Shares, spawn};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use run::Driver;
+pub(crate) use run::Shares;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use run::TICK;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use run::spawn;
 pub(crate) use state::{Request, SendFn, Shared};

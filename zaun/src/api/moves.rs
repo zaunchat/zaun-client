@@ -3,14 +3,21 @@
 //! `community.descriptor_updated` on their own ([`Event::Moving`](crate::Event::Moving)).
 
 use serde::Serialize;
+#[cfg(not(target_arch = "wasm32"))]
 use zaun_community_protocol::client::owner::HostInfo;
+#[cfg(not(target_arch = "wasm32"))]
 use zaun_community_protocol::ids::{CommunityId, HostId};
 use zaun_community_protocol::json::SignedJson;
+#[cfg(not(target_arch = "wasm32"))]
 use zaun_community_protocol::keys::PublicKey;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::client::Client;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::driver::Request;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::error::{Error, Result};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::store::Store;
 
 /// What a hand-off signed and published: the new delegation and the descriptor naming it.
@@ -34,6 +41,7 @@ impl HandOff {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     /// As the community's owner, hands `community` to the host at `host_address` whose key is
     /// `host_key` (what `zaun-host id` and `zaun-host address` print on the new host). The
@@ -97,7 +105,7 @@ impl Client {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

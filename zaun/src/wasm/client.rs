@@ -1,0 +1,755 @@
+//! The `ZaunClient` class JS gets: start, events, the cache, typed calls, `command` for any
+//! other, save and close.
+
+use std::rc::Rc;
+
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use zaun_community_protocol::client::member::InvitePayload;
+use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
+use zaun_community_protocol::keys::PublicKey;
+
+use super::convert::{error, failure, from_js, plain, to_js};
+use super::shared::{Input, Shared};
+use super::timer::Timer;
+use crate::driver::{Driver, Request, Shares};
+use crate::error::Error;
+use crate::store::Store;
+use crate::sx::Sx;
+use crate::wire::DATA_TAG;
+
+#[wasm_bindgen(typescript_custom_section)]
+const TYPES: &str = r#"
+/** What `on`, `once` and `off` take. Ids are base64url strings; data objects use the
+ * protocol's snake_case field names. */
+export type ZaunEvent =
+  | "ready" | "message" | "update" | "removed" | "moving" | "moved" | "moveRefused"
+  | "disconnected" | "offline" | "online" | "warning" | "change";
+
+/** What a call rejects with: a lowercase `code` for a local failure (`timeout`, `closed`,
+ * `bad_link`, `unknown_community`, `protocol`, …), or the host's own code (`FORBIDDEN`,
+ * `RATE_LIMITED`, …) with the `command` it refused and the whole error `body`. */
+export type ZaunError = { code: string; detail: string; command?: string; body?: unknown };
+"#;
+
+/// A Zaun client in this tab or process: one SimpleX client underneath and a post-quantum
+/// connection per community to its host. Methods return Promises that reject with a
+/// `ZaunError`.
+#[wasm_bindgen]
+pub struct ZaunClient {
+    shared: Rc<Shared>,
+}
+
+fn id<T: DeserializeOwned>(text: &str, what: &str) -> Result<T, JsValue> {
+    serde_json::from_value(Value::String(text.to_owned()))
+        .map_err(|_| failure("bad_argument", format!("{what} is not a valid id")))
+}
+
+fn opt_id<T: DeserializeOwned>(text: Option<String>, what: &str) -> Result<Option<T>, JsValue> {
+    text.map(|t| id(&t, what)).transpose()
+}
+
+fn rejected(e: &JsValue) -> js_sys::Promise {
+    js_sys::Promise::reject(e)
+}
+
+/// A whole number of milliseconds from `options[name]`, or `default`.
+#[allow(clippy::cast_possible_truncation, reason = "whole milliseconds")]
+fn millis(options: &JsValue, name: &str, default: i64) -> i64 {
+    js_sys::Reflect::get(options, &name.into())
+        .ok()
+        .and_then(|v| v.as_f64())
+        .filter(|ms| ms.is_finite() && *ms > 0.0)
+        .map_or(default, |ms| ms as i64)
+}
+
+/// The start options as the SimpleX client takes them, with Zaun's data tag added.
+fn simplex_options(options: &JsValue) -> Result<JsValue, JsValue> {
+    if !options.is_object() {
+        return Err(failure("bad_argument", "start takes an options object"));
+    }
+    let copy = js_sys::Object::assign(&js_sys::Object::new(), options.unchecked_ref());
+    let tags = js_sys::Array::new();
+    if let Ok(given) = js_sys::Reflect::get(options, &"dataTags".into())
+        && js_sys::Array::is_array(&given)
+    {
+        for t in js_sys::Array::from(&given).iter() {
+            tags.push(&t);
+        }
+    }
+    tags.push(&DATA_TAG.into());
+    js_sys::Reflect::set(&copy, &"dataTags".into(), &tags)?;
+    Ok(copy.into())
+}
+
+#[wasm_bindgen]
+impl ZaunClient {
+    /// Starts the SimpleX client (`key`, `name`, `relays`, `tunnel`, `snapshot`, `changes`,
+    /// … as `simplex-client`'s `Client.start` takes them) and the Zaun driver over it.
+    /// `commandTimeout` (60 000 ms) bounds each command, `joinTimeout` (120 000 ms) a join or
+    /// a community creation. It resolves once the store is loaded: `saved()` then lists the
+    /// communities kept in it, which reconnect by themselves, each saying `ready`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<ZaunClient>")]
+    pub fn start(options: JsValue) -> js_sys::Promise {
+        let client = match Self::open(&options) {
+            Ok(client) => client,
+            Err(e) => return rejected(&e),
+        };
+        let shared = Rc::clone(&client.shared);
+        let js = JsValue::from(client);
+        js_sys::Promise::new(&mut |resolve, _| {
+            *shared.started.borrow_mut() = Some((resolve, js.clone()));
+        })
+    }
+
+    /// The communities kept in the store, connected or not: after a restart, the ones this
+    /// client is still a member of.
+    pub fn saved(&self) -> Vec<String> {
+        Store::new(Sx(self.shared.sx.handle()))
+            .load_all()
+            .iter()
+            .map(|s| s.community_id.to_b64())
+            .collect()
+    }
+
+    /// Calls `handler` for each `name` event: `ready` (`{community}`: connected, cache
+    /// loaded), `message`, `update` (`{community, channel, actor, type, event}`, after the
+    /// cache applied it), `removed`, `moving`, `moved`, `moveRefused`, `disconnected`,
+    /// `offline`, `online`, `warning` and `change` (the store changed: `save` or
+    /// `saveChanges` it).
+    pub fn on(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ZaunEvent")] name: &str,
+        handler: js_sys::Function,
+    ) {
+        self.add(name, handler, false);
+    }
+
+    /// Stops calling `handler` for `name`.
+    pub fn off(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ZaunEvent")] name: &str,
+        handler: &js_sys::Function,
+    ) {
+        if let Some(list) = self.shared.handlers.borrow_mut().get_mut(name) {
+            list.retain(|(f, _)| f != handler);
+        }
+        if name == "change" {
+            self.shared.sx.off("change", handler);
+        }
+    }
+
+    /// The next `name` event: `handler`, if given, runs for it once, and the promise
+    /// resolves with what it carries.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn once(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ZaunEvent")] name: &str,
+        handler: Option<js_sys::Function>,
+    ) -> js_sys::Promise {
+        if let Some(h) = handler {
+            self.add(name, h, true);
+        }
+        let mut resolve = None;
+        let p = js_sys::Promise::new(&mut |r, _| resolve = Some(r));
+        if let Some(r) = resolve {
+            self.add(name, r, true);
+        }
+        p
+    }
+
+    /// The SimpleX client underneath, for what Zaun does not wrap.
+    #[wasm_bindgen(getter)]
+    pub fn simplex(&self) -> simplex_client::wasm::Client {
+        self.shared.sx.handle()
+    }
+
+    /// The communities this client belongs to.
+    pub fn communities(&self) -> Vec<String> {
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.keys().map(CommunityId::to_b64).collect()
+    }
+
+    /// A copy of a community's cache (`id`, `me`, `is_owner`, `profile`, `channels`, `roles`,
+    /// `members`, `attachments`), or `null`.
+    pub fn community(&self, community: &str) -> Result<JsValue, JsValue> {
+        let c: CommunityId = id(community, "community")?;
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(cache.get(&c).map_or(JsValue::NULL, plain))
+    }
+
+    /// What this member may do in `community` (or in `channel`), as the cache sees it:
+    /// `{ permissions, timed_out, waiting }` with the effective permission bits as a decimal string, or `null`
+    /// for a member not in the cache. The host still decides.
+    pub fn permissions(
+        &self,
+        community: &str,
+        member: Option<String>,
+        channel: Option<String>,
+    ) -> Result<JsValue, JsValue> {
+        let c: CommunityId = id(community, "community")?;
+        let channel: Option<ChannelId> = opt_id(channel, "channel")?;
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(community) = cache.get(&c) else {
+            return Ok(JsValue::NULL);
+        };
+        let member: MemberId = match member {
+            Some(m) => id(&m, "member")?,
+            None => community.me,
+        };
+        let now = u64::try_from(super::shared::wall_ms()).unwrap_or(0);
+        Ok(community
+            .permissions(&member, channel.as_ref(), now)
+            .map_or(JsValue::NULL, |r| {
+                plain(&json!({
+                    "permissions": r.effective,
+                    "timed_out": r.timed_out,
+                    "waiting": r.waiting,
+                }))
+            }))
+    }
+
+    /// Joins a community with an invitation link (`zaun://join/…`) under `displayName`, and
+    /// resolves with its id once the host admitted this member; `ready` follows.
+    #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
+    pub fn join(&self, link: &str, display_name: &str) -> js_sys::Promise {
+        let Ok(link) = InvitePayload::parse(link.trim()) else {
+            return rejected(&error(&Error::BadLink));
+        };
+        let name = display_name.to_owned();
+        self.shared.ask(
+            |reply| Request::Join {
+                link: Box::new(link),
+                name,
+                reply,
+            },
+            |c: CommunityId| Ok(c.to_b64().into()),
+            self.shared.join_timeout_ms,
+            "the join",
+        )
+    }
+
+    /// Creates a community named `name` on the host at `hostAddress` whose public key is
+    /// `hostKey` (what `zaun-host id` prints), as its owner `displayName`. The root key is
+    /// made here and kept in the store: it is the community's identity, so save the store.
+    #[wasm_bindgen(js_name = createCommunity, unchecked_return_type = "Promise<string>")]
+    pub fn create_community(
+        &self,
+        host_address: &str,
+        host_key: &str,
+        name: &str,
+        display_name: &str,
+    ) -> js_sys::Promise {
+        let key: PublicKey = match serde_json::from_value(Value::String(host_key.to_owned())) {
+            Ok(k) => k,
+            Err(_) => return rejected(&failure("bad_argument", "hostKey is not a host key")),
+        };
+        let Ok(root) = generate_root_key() else {
+            return rejected(&failure("protocol", "no randomness"));
+        };
+        let host = HostInfo::new(key, vec![host_address.to_owned()]);
+        let (name, display_name) = (name.to_owned(), display_name.to_owned());
+        self.shared.ask(
+            |reply| Request::Create {
+                host,
+                name,
+                display_name,
+                root,
+                reply,
+            },
+            |c: CommunityId| Ok(c.to_b64().into()),
+            self.shared.join_timeout_ms,
+            "the community creation",
+        )
+    }
+
+    /// Sends any command by its name (`"channel.update"`, …) with its body as the
+    /// specification writes it, and resolves with the response body. `channel` is the
+    /// envelope's channel, for channel commands.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn command(
+        &self,
+        community: &str,
+        channel: Option<String>,
+        name: &str,
+        body: JsValue,
+    ) -> js_sys::Promise {
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, opt_id::<ChannelId>(channel, "channel")?)));
+        match target {
+            Ok((c, ch)) => self.named(c, ch, name, from_js(&body)),
+            Err(e) => rejected(&e),
+        }
+    }
+
+    /// Posts `content` in `channel`.
+    #[wasm_bindgen(js_name = sendMessage, unchecked_return_type = "Promise<any>")]
+    pub fn send_message(&self, community: &str, channel: &str, content: &str) -> js_sys::Promise {
+        self.in_channel(
+            community,
+            channel,
+            "message.send",
+            json!({ "content": content }),
+        )
+    }
+
+    /// Posts `content` in `channel` as an answer to message `to`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn reply(
+        &self,
+        community: &str,
+        channel: &str,
+        to: &str,
+        content: &str,
+    ) -> js_sys::Promise {
+        let body = json!({ "content": content, "reply_to": to });
+        self.in_channel(community, channel, "message.send", body)
+    }
+
+    /// Replaces the text of one of this member's messages.
+    #[wasm_bindgen(js_name = editMessage, unchecked_return_type = "Promise<any>")]
+    pub fn edit_message(
+        &self,
+        community: &str,
+        channel: &str,
+        message: &str,
+        content: &str,
+    ) -> js_sys::Promise {
+        let body = json!({ "message_id": message, "content": content });
+        self.in_channel(community, channel, "message.edit", body)
+    }
+
+    /// Deletes a message (one's own, or any with `MANAGE_MESSAGES`).
+    #[wasm_bindgen(js_name = deleteMessage, unchecked_return_type = "Promise<any>")]
+    pub fn delete_message(&self, community: &str, channel: &str, message: &str) -> js_sys::Promise {
+        let body = json!({ "message_id": message });
+        self.in_channel(community, channel, "message.delete", body)
+    }
+
+    /// Adds `emoji` to a message as this member.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn react(
+        &self,
+        community: &str,
+        channel: &str,
+        message: &str,
+        emoji: &str,
+    ) -> js_sys::Promise {
+        let body = json!({ "message_id": message, "emoji": emoji });
+        self.in_channel(community, channel, "message.reaction.add", body)
+    }
+
+    /// Takes this member's `emoji` off a message.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn unreact(
+        &self,
+        community: &str,
+        channel: &str,
+        message: &str,
+        emoji: &str,
+    ) -> js_sys::Promise {
+        let body = json!({ "message_id": message, "emoji": emoji });
+        self.in_channel(community, channel, "message.reaction.remove", body)
+    }
+
+    /// A page of `channel`'s messages before sequence `before` (the newest without it).
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn history(
+        &self,
+        community: &str,
+        channel: &str,
+        before: Option<f64>,
+        limit: u32,
+    ) -> js_sys::Promise {
+        let body = json!({ "before": before.map(whole), "limit": limit });
+        self.in_channel(community, channel, "message.history", body)
+    }
+
+    /// Loads every member into the cache, a page at a time; resolves with how many.
+    #[wasm_bindgen(js_name = fetchMembers, unchecked_return_type = "Promise<number>")]
+    pub fn fetch_members(&self, community: &str) -> js_sys::Promise {
+        let c: CommunityId = match id(community, "community") {
+            Ok(c) => c,
+            Err(e) => return rejected(&e),
+        };
+        let shared = Rc::clone(&self.shared);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let mut after: Option<String> = None;
+            let mut total = 0u32;
+            loop {
+                let body = json!({ "after": after, "limit": 100 });
+                let page = JsFuture::from(named(&shared, c, None, "member.list", body)).await?;
+                let page = from_js(&page);
+                let members = page["members"].as_array().cloned().unwrap_or_default();
+                total += u32::try_from(members.len()).unwrap_or(0);
+                if let Ok(mut cache) = shared.cache.lock()
+                    && let Some(community) = cache.get_mut(&c)
+                {
+                    for m in members {
+                        if let Ok(m) = serde_json::from_value::<
+                            zaun_community_protocol::command::object::Member,
+                        >(m)
+                        {
+                            community.members.insert(m.member_id, m);
+                        }
+                    }
+                }
+                match page["next"].as_str() {
+                    Some(next) => after = Some(next.to_owned()),
+                    None => return Ok(total.into()),
+                }
+            }
+        })
+    }
+
+    /// Adds and removes roles of `member`.
+    #[wasm_bindgen(js_name = setRoles, unchecked_return_type = "Promise<any>")]
+    pub fn set_roles(
+        &self,
+        community: &str,
+        member: &str,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) -> js_sys::Promise {
+        let body = json!({ "member_id": member, "add": add, "remove": remove });
+        self.in_community(community, "member.roles.update", body)
+    }
+
+    /// Removes `member`; they may join again with a new invitation.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn kick(&self, community: &str, member: &str, reason: Option<String>) -> js_sys::Promise {
+        let body = json!({ "member_id": member, "reason": reason });
+        self.in_community(community, "member.kick", body)
+    }
+
+    /// Removes `member` and keeps them out.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn ban(&self, community: &str, member: &str, reason: Option<String>) -> js_sys::Promise {
+        let body = json!({
+            "member_id": member, "reason": reason, "delete_messages_s": 0, "revoke_invites": false,
+        });
+        self.in_community(community, "member.ban", body)
+    }
+
+    /// Times `member` out until `untilMs` (ms since the epoch), or lifts it with `null`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn timeout(
+        &self,
+        community: &str,
+        member: &str,
+        until_ms: Option<f64>,
+        reason: Option<String>,
+    ) -> js_sys::Promise {
+        let body = json!({ "member_id": member, "until": until_ms.map(whole), "reason": reason });
+        self.in_community(community, "member.timeout", body)
+    }
+
+    /// Leaves `community`; `removed` follows and it is forgotten.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn leave(&self, community: &str) -> js_sys::Promise {
+        self.in_community(community, "community.leave", json!({}))
+    }
+
+    /// Creates a channel: `kind` is `"text"`, `"voice"` or `"category"`.
+    #[wasm_bindgen(js_name = createChannel, unchecked_return_type = "Promise<any>")]
+    pub fn create_channel(
+        &self,
+        community: &str,
+        name: &str,
+        kind: &str,
+        parent: Option<String>,
+    ) -> js_sys::Promise {
+        let body = json!({ "kind": kind, "name": name, "parent_id": parent });
+        self.in_community(community, "channel.create", body)
+    }
+
+    /// Deletes a channel or category.
+    #[wasm_bindgen(js_name = deleteChannel, unchecked_return_type = "Promise<any>")]
+    pub fn delete_channel(&self, community: &str, channel: &str) -> js_sys::Promise {
+        let body = json!({ "channel_id": channel });
+        self.in_channel(community, channel, "channel.delete", body)
+    }
+
+    /// Creates a role with `permissions` as a decimal string of permission bits.
+    #[wasm_bindgen(js_name = createRole, unchecked_return_type = "Promise<any>")]
+    pub fn create_role(&self, community: &str, name: &str, permissions: &str) -> js_sys::Promise {
+        let body = json!({ "name": name, "permissions": permissions });
+        self.in_community(community, "role.create", body)
+    }
+
+    /// Deletes a role.
+    #[wasm_bindgen(js_name = deleteRole, unchecked_return_type = "Promise<any>")]
+    pub fn delete_role(&self, community: &str, role: &str) -> js_sys::Promise {
+        self.in_community(community, "role.delete", json!({ "role_id": role }))
+    }
+
+    /// Makes an invitation link for `maxUses` joins (0: no limit), expiring after
+    /// `expiresInS` seconds if given. The link is a secret: give it only to who should join.
+    #[wasm_bindgen(js_name = createInvite, unchecked_return_type = "Promise<string>")]
+    pub fn create_invite(
+        &self,
+        community: &str,
+        max_uses: u32,
+        expires_in_s: Option<f64>,
+    ) -> js_sys::Promise {
+        let body = json!({ "max_uses": max_uses, "expires_in_s": expires_in_s.map(whole) });
+        let p = self.in_community(community, "invite.create", body);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let created = JsFuture::from(p).await?;
+            js_sys::Reflect::get(&created, &"link".into())
+        })
+    }
+
+    /// The fingerprint of `member`'s key in `community` (this member's own, or the one pinned
+    /// on first sight), to compare out of band; `null` when none is known.
+    #[wasm_bindgen(js_name = memberKeyFingerprint)]
+    pub fn member_key_fingerprint(
+        &self,
+        community: &str,
+        member: &str,
+    ) -> Result<JsValue, JsValue> {
+        let c: CommunityId = id(community, "community")?;
+        let m: MemberId = id(member, "member")?;
+        let me = (self.shared.cache.lock().ok()).and_then(|cache| cache.get(&c).map(|x| x.me));
+        let hash = if me == Some(m) {
+            let store = Store::new(Sx(self.shared.sx.handle()));
+            store
+                .load_key(&c, "member.key")
+                .ok()
+                .map(|k| crate::pins::key_hash(&k.public_key()))
+        } else {
+            self.shared
+                .driver
+                .borrow()
+                .as_ref()
+                .and_then(|d| d.pins.lock().ok()?.get(&c)?.get(&m).copied())
+        };
+        Ok(hash.map_or(JsValue::NULL, |h| crate::pins::fingerprint(&h).into()))
+    }
+
+    /// Follows `community` to the host the owner named, when no descriptor update arrived;
+    /// resolves with the new host's id.
+    #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
+    pub fn follow(&self, community: &str, host_address: &str, host_key: &str) -> js_sys::Promise {
+        let c: CommunityId = match id(community, "community") {
+            Ok(c) => c,
+            Err(e) => return rejected(&e),
+        };
+        let key: PublicKey = match serde_json::from_value(Value::String(host_key.to_owned())) {
+            Ok(k) => k,
+            Err(_) => return rejected(&failure("bad_argument", "hostKey is not a host key")),
+        };
+        let host = HostInfo::new(key, vec![host_address.to_owned()]);
+        self.shared.ask(
+            |reply| Request::Follow {
+                community: c,
+                host,
+                reply,
+            },
+            |h: zaun_community_protocol::ids::HostId| Ok(h.to_b64().into()),
+            self.shared.join_timeout_ms,
+            "the move to the new host",
+        )
+    }
+
+    /// As the owner, hands `community` to the host at `hostAddress` whose key is `hostKey`,
+    /// and resolves with `{descriptor, delegation}` for `zaun-host import --descriptor`.
+    #[wasm_bindgen(js_name = handOff, unchecked_return_type = "Promise<any>")]
+    pub fn hand_off(&self, community: &str, host_address: &str, host_key: &str) -> js_sys::Promise {
+        let c: CommunityId = match id(community, "community") {
+            Ok(c) => c,
+            Err(e) => return rejected(&e),
+        };
+        let key: PublicKey = match serde_json::from_value(Value::String(host_key.to_owned())) {
+            Ok(k) => k,
+            Err(_) => return rejected(&failure("bad_argument", "hostKey is not a host key")),
+        };
+        let Ok(root) = Store::new(Sx(self.shared.sx.handle())).load_key(&c, "root.key") else {
+            return rejected(&failure(
+                "protocol",
+                "this client does not hold the root key",
+            ));
+        };
+        let host = HostInfo::new(key, vec![host_address.to_owned()]);
+        self.shared.ask(
+            |reply| Request::HandOff {
+                community: c,
+                host,
+                root,
+                reply,
+            },
+            |h: crate::HandOff| Ok(plain(&h)),
+            self.shared.timeout_ms,
+            "the hand-off",
+        )
+    }
+
+    /// The whole store, Zaun's communities and keys included, sealed under the key, for
+    /// `ZaunClient.start({snapshot})` later.
+    pub fn save(&self) -> Result<Vec<u8>, JsValue> {
+        self.flush_state();
+        self.shared.sx.save()
+    }
+
+    /// Only what changed since the last `save` or `saveChanges`, sealed, as `simplex-client`'s
+    /// `saveChanges`.
+    #[wasm_bindgen(js_name = saveChanges)]
+    pub fn save_changes(&self) -> Result<Vec<u8>, JsValue> {
+        self.flush_state();
+        self.shared.sx.save_changes()
+    }
+
+    /// Saves, closes every connection and the SimpleX client; waiting calls reject with
+    /// `closed`.
+    pub fn close(&self) {
+        self.shared.stop();
+        self.shared.sx.close();
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a JS number meant as a whole count"
+)]
+fn whole(n: f64) -> u64 {
+    n.max(0.0) as u64
+}
+
+fn named(
+    shared: &Rc<Shared>,
+    community: CommunityId,
+    channel: Option<ChannelId>,
+    name: &str,
+    body: Value,
+) -> js_sys::Promise {
+    let (send, kind) = match crate::named::named(name, body, community, channel) {
+        Ok(s) => s,
+        Err(e) => return rejected(&failure("protocol", e)),
+    };
+    shared.ask(
+        |reply| Request::Command {
+            community,
+            send,
+            reply,
+        },
+        move |r| crate::named::answer(kind, r).map(|v| to_js(&v)),
+        shared.timeout_ms,
+        kind,
+    )
+}
+
+impl ZaunClient {
+    /// `start` without the Promise, for Rust callers.
+    ///
+    /// # Errors
+    /// Bad options, or a store that does not open.
+    pub fn open(options: &JsValue) -> Result<Self, JsValue> {
+        let sx = simplex_client::wasm::Client::open(&simplex_options(options)?)?;
+        let timeouts = (
+            millis(options, "commandTimeout", 60_000),
+            millis(options, "joinTimeout", 120_000),
+        );
+        let (out, events) = crossbeam_channel::bounded(4096);
+        let cache = crate::driver::Shared::default();
+        let shares = Shares {
+            cache: std::sync::Arc::clone(&cache),
+            pins: crate::pins::Book::default(),
+            voice: crate::voice::Routes::default(),
+        };
+        let store = Store::new(Sx(sx.handle()));
+        let join_ms = u64::try_from(timeouts.1).unwrap_or(120_000);
+        let driver = Driver::new(Sx(sx.handle()), store, shares, out, join_ms);
+        let shared = Rc::new(Shared::new(sx.handle(), driver, cache, events, timeouts));
+        let weak = Rc::downgrade(&shared);
+        sx.listen(Box::new(move |heard| {
+            if let Some(shared) = weak.upgrade() {
+                let input = match heard {
+                    simplex_client::wasm::Heard::Ready => Input::Restore,
+                    h => Input::Wire(crate::wire::heard(h)),
+                };
+                shared.post(input);
+            }
+        }));
+        let weak = Rc::downgrade(&shared);
+        let timer = Timer::new(move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.run();
+            }
+        });
+        timer.arm(crate::driver::TICK.as_millis().try_into().unwrap_or(100));
+        *shared.timer.borrow_mut() = Some(timer);
+        Ok(Self { shared })
+    }
+
+    fn add(&self, name: &str, handler: js_sys::Function, once: bool) {
+        if name == "change" {
+            // The store is the SimpleX client's: its `change` covers Zaun's rows too.
+            if once {
+                let _ = self.shared.sx.once("change", Some(handler));
+            } else {
+                self.shared.sx.on("change", handler);
+            }
+            return;
+        }
+        let mut handlers = self.shared.handlers.borrow_mut();
+        handlers
+            .entry(name.to_owned())
+            .or_default()
+            .push((handler, once));
+    }
+
+    fn named(
+        &self,
+        community: CommunityId,
+        channel: Option<ChannelId>,
+        name: &str,
+        body: Value,
+    ) -> js_sys::Promise {
+        named(&self.shared, community, channel, name, body)
+    }
+
+    fn in_community(&self, community: &str, name: &str, body: Value) -> js_sys::Promise {
+        match id::<CommunityId>(community, "community") {
+            Ok(c) => self.named(c, None, name, body),
+            Err(e) => rejected(&e),
+        }
+    }
+
+    fn in_channel(
+        &self,
+        community: &str,
+        channel: &str,
+        name: &str,
+        body: Value,
+    ) -> js_sys::Promise {
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
+        match target {
+            Ok((c, ch)) => self.named(c, Some(ch), name, body),
+            Err(e) => rejected(&e),
+        }
+    }
+
+    /// Writes every community's cursors now, so a save right after has them.
+    fn flush_state(&self) {
+        if let Some(d) = self.shared.driver.borrow_mut().as_mut() {
+            d.save_all(true);
+        }
+    }
+}

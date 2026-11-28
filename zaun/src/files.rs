@@ -1,5 +1,9 @@
 //! Attachment files on this side: staging an upload inside the SimpleX folder (it only sends
 //! files from there), measuring, and delivering a checked download under a safe name.
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "attachments are native-only for now")
+)]
 
 use std::fs::{self, File};
 use std::io::{self, Read};

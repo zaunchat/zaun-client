@@ -12,8 +12,8 @@ use super::connect::{fail, fail_waiters};
 use super::run::Driver;
 use super::state::{Purpose, Waiter};
 use crate::cache::Community;
-use crate::client::refused;
 use crate::error::Error;
+use crate::error::refused;
 use crate::event::Event;
 
 impl Driver {

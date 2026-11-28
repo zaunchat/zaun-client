@@ -2446,6 +2446,7 @@ name = "zaun-client"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "js-sys",
  "serde",
  "serde_json",
  "simplex-client",
@@ -2453,6 +2454,8 @@ dependencies = [
  "tempfile",
  "thiserror",
  "turn-client-proto",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "zaun-community-engine",
  "zaun-community-protocol",
  "zaun-host",

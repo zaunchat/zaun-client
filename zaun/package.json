@@ -1,0 +1,36 @@
+{
+  "name": "zaun-client",
+  "version": "0.1.0",
+  "description": "A Zaun community client over SimpleX, compiled to WebAssembly: join, post, moderate and cache communities from browsers, Node.js and Bun",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaunchat/zaun-client.git"
+  },
+  "keywords": ["zaun", "simplex", "community", "chat", "bot", "wasm"],
+  "exports": {
+    ".": {
+      "node": {
+        "types": "./pkg/node/zaun_client.d.ts",
+        "default": "./pkg/node/zaun_client.js"
+      },
+      "browser": {
+        "types": "./pkg/web/zaun_client.d.ts",
+        "default": "./pkg/web/zaun_client.js"
+      },
+      "default": {
+        "types": "./pkg/web/zaun_client.d.ts",
+        "default": "./pkg/web/zaun_client.js"
+      }
+    }
+  },
+  "types": "./pkg/web/zaun_client.d.ts",
+  "files": ["pkg/web", "pkg/node", "LICENSE"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "../scripts/build-zaun-js.sh",
+    "prepare": "../scripts/build-zaun-js.sh",
+    "test": "node --test tests/js/*.test.mjs"
+  }
+}

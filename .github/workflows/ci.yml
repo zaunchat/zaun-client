@@ -94,6 +94,31 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun test ./tests/js/
 
+  zaun-js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: cargo clippy -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
+      - run: scripts/build-zaun-js.sh
+      # Offline only: no relay is reached in CI.
+      - run: npm test
+        working-directory: zaun
+      - uses: oven-sh/setup-bun@v2
+      - run: bun test ./tests/js/offline.test.mjs
+        working-directory: zaun
+
   msrv:
     runs-on: ubuntu-latest
     env:

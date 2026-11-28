@@ -1,25 +1,33 @@
 //! The driver loop: SimpleX events, requests and a 100 ms tick, then every queued frame out.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, select, unbounded};
-use simplex_client::engine::{Clock, SystemClock};
+#[cfg(not(target_arch = "wasm32"))]
+use crossbeam_channel::{Receiver, select, unbounded};
+use crossbeam_channel::{Sender, TrySendError};
+use simplex_client::engine::Clock;
 
 use super::moves::Move;
-use super::state::{DownloadWait, Link, Pending, Request, Shared, UploadWait};
+#[cfg(not(target_arch = "wasm32"))]
+use super::state::Request;
+use super::state::{DownloadWait, Link, Pending, Shared, UploadWait};
 use crate::event::Event;
 use crate::store::Store;
-use crate::wire::{self, Wire};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::wire;
+use crate::wire::Wire;
 use zaun_community_protocol::ids::{AttachmentId, CommunityId};
 
-const TICK: Duration = Duration::from_millis(100);
+/// How often session timers are polled while anything is connected or connecting.
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 /// How often changed cursors are written to `state.json`.
 const SAVE_EVERY_MS: u64 = 1_000;
 
 pub(crate) struct Driver {
-    pub(crate) sx: simplex_client::Client,
+    pub(crate) sx: crate::sx::Sx,
     pub(crate) store: Store,
     pub(crate) cache: Shared,
     /// Pinned member key hashes; the driver alone writes them, into `state.json`.
@@ -36,7 +44,7 @@ pub(crate) struct Driver {
     pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
     /// Communities following their owner to a new host.
     pub(crate) moves: HashMap<CommunityId, Move>,
-    clock: SystemClock,
+    clock: crate::sx::WallClock,
     last_save_ms: u64,
 }
 
@@ -47,7 +55,47 @@ pub(crate) struct Shares {
     pub(crate) voice: crate::voice::Routes,
 }
 
+impl Driver {
+    pub(crate) fn new(
+        sx: crate::sx::Sx,
+        store: Store,
+        shares: Shares,
+        out: Sender<Event>,
+        join_timeout_ms: u64,
+    ) -> Self {
+        let Shares { cache, pins, voice } = shares;
+        Self {
+            sx,
+            store,
+            cache,
+            pins,
+            voice,
+            out,
+            links: HashMap::new(),
+            pending: None,
+            join_timeout_ms,
+            uploads: HashMap::new(),
+            downloads: HashMap::new(),
+            moves: HashMap::new(),
+            clock: crate::sx::WallClock::default(),
+            last_save_ms: 0,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    /// Whether anything waits on the session timers: a connection, a join or creation under
+    /// way, a move, or a transfer.
+    pub(crate) fn active(&self) -> bool {
+        !self.links.is_empty()
+            || self.pending.is_some()
+            || !self.moves.is_empty()
+            || !self.uploads.is_empty()
+            || !self.downloads.is_empty()
+    }
+}
+
 /// Starts the driver thread and the SimpleX event reader.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn(
     sx: simplex_client::Client,
     store: Store,
@@ -67,23 +115,7 @@ pub(crate) fn spawn(
                 }
             }
         })?;
-    let Shares { cache, pins, voice } = shares;
-    let mut driver = Driver {
-        sx,
-        store,
-        cache,
-        pins,
-        voice,
-        out,
-        links: HashMap::new(),
-        pending: None,
-        join_timeout_ms,
-        uploads: HashMap::new(),
-        downloads: HashMap::new(),
-        moves: HashMap::new(),
-        clock: SystemClock,
-        last_save_ms: 0,
-    };
+    let mut driver = Driver::new(sx, store, shares, out, join_timeout_ms);
     std::thread::Builder::new()
         .name("zaun-client".into())
         .spawn(move || {
@@ -105,6 +137,7 @@ impl Driver {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn run(&mut self, wire: &Receiver<Wire>, requests: &Receiver<Request>) {
         loop {
             select! {
@@ -124,7 +157,7 @@ impl Driver {
         self.save_all(true);
     }
 
-    fn on_wire(&mut self, event: Wire) {
+    pub(crate) fn on_wire(&mut self, event: Wire) {
         match event {
             Wire::Opened(friend, pq) => self.opened(friend, pq),
             Wire::Changed(friend, pq) => self.changed(friend, pq),
@@ -159,7 +192,7 @@ impl Driver {
         }
     }
 
-    fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         let now = self.now();
         let friends: Vec<i64> = self.links.keys().copied().collect();
         for friend in friends {
@@ -177,10 +210,10 @@ impl Driver {
     }
 
     /// Sends every queued frame, in order per connection.
-    fn flush(&mut self) {
+    pub(crate) fn flush(&mut self) {
         for link in self.links.values_mut() {
             for text in link.session.drain_transmit() {
-                if wire::send_frame(&self.sx, link.friend, &text).is_err() {
+                if crate::sx::send_frame(&self.sx, link.friend, &text).is_err() {
                     // The session retries unanswered requests; a refused send is one of them.
                 }
             }

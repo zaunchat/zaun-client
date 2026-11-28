@@ -1,9 +1,8 @@
 //! SimpleX events reduced to what a Zaun connection needs, and frames sent as application data.
 
-use simplex_client::client::SendHandle;
 use std::path::PathBuf;
 
-use simplex_client::{ChatMessage, ChatRef, Client, Event as SxEvent, FileState, MessageBody};
+use simplex_client::{ChatMessage, ChatRef, FileState, MessageBody};
 pub(crate) use zaun_community_protocol::framing::app_data::{DATA_TAG, FALLBACK_TEXT, data, frame};
 
 /// A SimpleX event as the driver sees it. Ids are SimpleX friend ids.
@@ -47,7 +46,9 @@ pub(crate) enum Wire {
 }
 
 /// Reduces one SimpleX event.
-pub(crate) fn classify(event: SxEvent) -> Wire {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn classify(event: simplex_client::Event) -> Wire {
+    use simplex_client::Event as SxEvent;
     match event {
         SxEvent::FriendAdd(f) => Wire::Opened(f.id(), f.info().pq),
         SxEvent::FriendUpdate(f) => Wire::Changed(f.id(), f.info().pq),
@@ -63,6 +64,28 @@ pub(crate) fn classify(event: SxEvent) -> Wire {
         SxEvent::Offline(offline) => Wire::Offline(offline),
         SxEvent::Raw(simplex_client::types::Event::Exited { .. }) => Wire::Exited,
         _ => Wire::Ignored,
+    }
+}
+
+/// Reduces one thing the WebAssembly runtime heard, as [`classify`] reduces an event.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
+    use simplex_client::wasm::Heard;
+    match h {
+        Heard::FriendAdd(f) => Wire::Opened(f.id, f.pq),
+        Heard::FriendUpdate(f) => Wire::Changed(f.id, f.pq),
+        Heard::FriendRemove(f) => Wire::Closed(f.id),
+        Heard::Data {
+            chat: ChatRef::Direct(id),
+            member: None,
+            tag,
+            json,
+        } => frame(&tag, &json).map_or(Wire::Ignored, |text| Wire::Frame(id, text.to_owned())),
+        Heard::Message(m) => offered(&m),
+        Heard::MessageUpdate(m) => file_update(&m),
+        Heard::Offline(offline) => Wire::Offline(offline),
+        Heard::Exited => Wire::Exited,
+        Heard::Data { .. } | Heard::Ready => Wire::Ignored,
     }
 }
 
@@ -115,13 +138,4 @@ fn file_update(info: &ChatMessage) -> Wire {
         (FileState::Failed | FileState::Cancelled, false) => Wire::FileFailed { friend, item },
         _ => Wire::Ignored,
     }
-}
-
-/// Sends one frame to `friend` as application data, which keeps no chat item on either side.
-pub(crate) fn send_frame(
-    client: &Client,
-    friend: i64,
-    text: &str,
-) -> simplex_client::Result<SendHandle> {
-    client.send_data(ChatRef::Direct(friend), DATA_TAG, data(text), FALLBACK_TEXT)
 }

@@ -7,7 +7,12 @@ use zaun_community_protocol::envelope::ErrorBody;
 pub enum Error {
     /// The SimpleX client failed or refused.
     #[error("simplex: {0}")]
+    #[cfg(not(target_arch = "wasm32"))]
     Simplex(#[from] simplex_client::Error),
+    /// The SimpleX client failed or refused.
+    #[error("simplex: {0}")]
+    #[cfg(target_arch = "wasm32")]
+    Simplex(#[from] crate::sx::SimplexClosed),
     /// The host refused the command with this protocol error.
     #[error("the host refused {kind}: {code}")]
     Refused {
@@ -57,3 +62,18 @@ pub enum Error {
 
 /// `Result` with [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Turns a refused or undecodable response into an [`Error`].
+pub(crate) fn refused(kind: &'static str, e: Option<ErrorBody>) -> Error {
+    match e {
+        Some(body) => Error::Refused {
+            kind,
+            code: serde_json::to_value(body.code)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            body: Box::new(body),
+        },
+        None => Error::Protocol(format!("{kind}: the host's answer did not decode")),
+    }
+}

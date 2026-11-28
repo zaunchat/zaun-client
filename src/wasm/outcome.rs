@@ -25,6 +25,8 @@ pub(super) struct Outcome {
     /// Handler name and argument, in the order the events happened.
     pub(super) calls: Vec<(&'static str, Payload)>,
     pub(super) settled: Vec<Settled>,
+    /// What the layers hear, after the handlers.
+    pub(super) heard: Vec<super::layer::Heard>,
 }
 
 impl Outcome {
@@ -42,6 +44,7 @@ impl Outcome {
         Self {
             calls: Vec::new(),
             settled: settled.collect(),
+            heard: Vec::new(),
         }
     }
 
@@ -82,5 +85,6 @@ impl Outcome {
                 call(&list, name, &arg.into_js(shared));
             }
         }
+        shared.tell_layers(self.heard);
     }
 }
