@@ -62,6 +62,7 @@ file holds no secrets, so a restarted client reconnects on its own.
 | Structure | `create_channel`, `delete_channel`, `create_role`, `delete_role`, `create_invite` |
 | Members | `fetch_members`, `set_roles`, `kick`, `ban`, `timeout` |
 | Moving hosts | `hand_off` (owner), `follow`; members follow a hand-off by themselves |
+| Voice | `join_voice` (a `VoiceSession`: `send_audio`, `set_self`, `leave`), `moderate_voice` |
 | Permissions | `community.can(member, channel, bits)` and `community.permissions(...)` |
 | Anything else | `command(...)` sends any of the protocol's 69 commands, typed |
 
@@ -90,6 +91,23 @@ let saved = zaun.download(m.community, m.channel, &m.attachments[0], "./download
 
 With your own SMP relay, add an XFTP relay too (`.relay("xftp://…")`), or there is no file
 server to carry the bytes.
+
+**Voice** is a mesh of WebRTC connections (str0m), one per other participant, and every
+frame is end-to-end encrypted on top of WebRTC's own encryption. Each sender seals its Opus
+frames with SFrame (RFC 9605) under a key that only reaches the others wrapped with X-Wing,
+a post-quantum hybrid, and signed with its member key. Keys change whenever someone joins or
+leaves. The host relays signalling and keys and never sees audio. Your app encodes and plays
+the Opus frames; zaun-client does not touch sound devices:
+
+```rust
+let voice = zaun.join_voice(community, lounge, VoiceOptions { allow_direct: true, ..Default::default() })?;
+voice.send_audio(&opus_frame);                       // 20 ms frames
+if let Some(VoiceEvent::Audio { member, frame }) = voice.next_event(timeout) { play(member, &frame) }
+```
+
+Direct connections show your IP address to the other participants, so a join is refused
+unless you set `allow_direct`. Hosts that list a TURN relay ask for relayed media, which this
+client can't do yet.
 
 **Permissions are a preview.** `can` uses the same resolver as the host, applied to the
 cache. Use it to hide buttons a member can't use. The host always has the final say: the cache
@@ -123,6 +141,7 @@ in pure Rust.
 cargo test -p zaun-client                 # unit tests: cache, permissions, store, files
 export ZAUN_LIVE_SMP=smp://<fp>@127.0.0.1:<port>   # a local smp-server only
 cargo test -p zaun-client --test live -- --ignored
+cargo test -p zaun-client --test live_voice -- --ignored   # three members in a voice channel
 ```
 
 The live tests start a real `zaun-host` and two clients on a local relay. They run through
@@ -137,7 +156,7 @@ This is the first version, and the API may still change.
 Not done yet:
 
 - joining two communities that live on the same host;
-- voice.
+- voice through TURN relays (direct connections only for now).
 
 Unofficial and unaudited: it is not affiliated with SimpleX Chat Ltd, and it has not had a
 security review.
