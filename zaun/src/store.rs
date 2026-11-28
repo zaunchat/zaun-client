@@ -1,6 +1,7 @@
 //! What survives a restart, under `<dir>/zaun/<community>/`: the member key and, for an owner,
 //! the community root key (both mode 0600, never overwritten), and `state.json`, which holds no
-//! secret: the host, the SimpleX friend id, the binding and the stream cursors.
+//! secret: the host, the SimpleX friend id, the binding, the stream cursors and the pinned
+//! member key hashes.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -15,6 +16,7 @@ use zaun_community_protocol::signed::{AcceptedState, DelegationRef};
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
+use crate::pins::PinMap;
 
 /// One community's saved state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +33,9 @@ pub(crate) struct Saved {
     /// A move to a new host not finished yet; a restart carries on with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) moving: Option<SavedMove>,
+    /// Each member's key hash as first seen (trust on first sight); see [`crate::pins`].
+    #[serde(default, skip_serializing_if = "PinMap::is_empty")]
+    pub(crate) pins: PinMap,
 }
 
 /// [`AcceptedState`] as saved: hashes and counters, nothing secret.
@@ -197,6 +202,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pins::{Seen, seen};
 
     fn saved(community: CommunityId) -> Saved {
         Saved {
@@ -208,6 +214,7 @@ mod tests {
             channel_seqs: vec![(ChannelId::from_bytes([1; 16]), 12)],
             accepted: None,
             moving: None,
+            pins: PinMap::new(),
         }
     }
 
@@ -297,5 +304,36 @@ mod tests {
         fs::write(dir.join("state.json"), serde_json::to_vec(&v).unwrap()).unwrap();
         let old = store.load_all().pop().unwrap();
         assert_eq!((old.accepted, old.moving), (None, None));
+    }
+
+    #[test]
+    fn pins_survive_a_reload_and_a_file_from_before_pins_still_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        let community = CommunityId::from_bytes([5; 32]);
+        let mut s = saved(community);
+        s.pins.insert(MemberId::from_bytes([1; 16]), [0xab; 32]);
+        s.pins.insert(MemberId::from_bytes([2; 16]), [0xcd; 32]);
+        store.save(&s).unwrap();
+        assert_eq!(store.load_all(), vec![s.clone()]);
+        // A fresh store on the same directory, as after a restart.
+        let back = Store::new(tmp.path()).load_all().pop().unwrap();
+        assert_eq!(back.pins, s.pins);
+        let m = MemberId::from_bytes([1; 16]);
+        assert_eq!(seen(&back.pins, &m, &[0xab; 32]), Seen::Same);
+        assert_eq!(seen(&back.pins, &m, &[0xcd; 32]), Seen::Changed);
+
+        // A state.json written before pins existed has no `pins` field.
+        let path = tmp
+            .path()
+            .join("zaun")
+            .join(community.to_b64())
+            .join("state.json");
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(v.as_object_mut().unwrap().remove("pins").is_some());
+        fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let old = store.load_all().pop().unwrap();
+        assert!(old.pins.is_empty());
+        assert_eq!(old.member_seq, s.member_seq);
     }
 }

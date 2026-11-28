@@ -34,6 +34,7 @@ mod error;
 mod event;
 pub mod files;
 mod perms;
+mod pins;
 mod store;
 mod voice;
 mod wire;

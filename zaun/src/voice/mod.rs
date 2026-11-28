@@ -27,6 +27,7 @@
 
 mod keys;
 mod media;
+mod pinning;
 mod policy;
 mod signal;
 mod worker;
@@ -133,6 +134,14 @@ pub enum VoiceEvent {
     },
     /// This member's keys moved to a new epoch (someone joined or left).
     Rekeyed(u32),
+    /// The host listed another key for `member` than the one this client saw first, so the
+    /// participant was skipped: no media and no keys go to it. Either the member replaced its
+    /// key, or the host is putting itself in the member's place; compare
+    /// [`Client::member_key_fingerprint`] with the member out of band.
+    KeyChanged {
+        /// The member whose key changed.
+        member: MemberId,
+    },
     /// The session ended: left, moved or disconnected by a moderator, or the host went away.
     /// When moved, rejoin in `moved_to` with [`Client::join_voice`].
     Ended {
@@ -281,7 +290,8 @@ impl Client {
             .map(|c| c.me)
             .ok_or(Error::UnknownCommunity)?;
         let member_key = Store::new(&self.inner_dir()).load_key(&community, "member.key")?;
-        let keys = StayKeys::new(member_key, community, channel, me, self.now_ms())
+        let pins = Box::new(pinning::HostPins::new(self.clone(), community));
+        let keys = StayKeys::new(member_key, community, channel, me, self.now_ms(), pins)
             .map_err(|e| Error::Voice(format!("voice keys: {e}")))?;
         let (input, inbox) = unbounded();
         {

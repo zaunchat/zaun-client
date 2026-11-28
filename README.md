@@ -109,6 +109,8 @@ Direct connections show your IP address to the other participants, so a join is 
 unless you set `allow_direct`. Hosts that list a TURN relay ask for relayed media, which this
 client can't do yet.
 
+A member's key is pinned the first time the client sees it; if a host later lists another key for that member, the participant is skipped with `VoiceEvent::KeyChanged`, and `member_key_fingerprint` gives people something to compare out of band.
+
 **Permissions are a preview.** `can` uses the same resolver as the host, applied to the
 cache. Use it to hide buttons a member can't use. The host always has the final say: the cache
 doesn't see lockdowns or newcomer rules.

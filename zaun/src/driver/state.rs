@@ -11,12 +11,15 @@ use zaun_community_protocol::client::{ClientError, Response, Session};
 use zaun_community_protocol::command::object::Attachment;
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::crypto::SecretKey;
-use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId, HostId, RequestId};
+use zaun_community_protocol::ids::{
+    AttachmentId, ChannelId, CommunityId, HostId, MemberId, RequestId,
+};
 use zaun_community_protocol::signed::{AcceptedState, ValidPair};
 
 use crate::api::HandOff;
 use crate::cache::Community;
 use crate::error::Result;
+use crate::pins::{KeyHash, Seen};
 
 /// Sends one command on a session; boxed so one request type carries every command body.
 pub(crate) type SendFn =
@@ -76,6 +79,14 @@ pub(crate) enum Request {
         host: HostInfo,
         root: SecretKey,
         reply: Sender<Result<HandOff>>,
+    },
+    /// Pin `hash` as `member`'s key on first sight, saved before the answer, or compare it
+    /// with the pin.
+    Pin {
+        community: CommunityId,
+        member: MemberId,
+        hash: KeyHash,
+        reply: Sender<Result<Seen>>,
     },
     /// Save and stop.
     Stop,

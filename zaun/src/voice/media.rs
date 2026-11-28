@@ -245,16 +245,8 @@ impl Media {
                 true
             }
             Ok(false) => false,
-            Err(AddError::Missing) => {
-                self.emit(VoiceEvent::Warning(
-                    "a participant came without a key package or member key; skipped".into(),
-                ));
-                false
-            }
-            Err(AddError::Refused(e)) => {
-                self.emit(VoiceEvent::Warning(format!(
-                    "a participant's key package was refused ({e}); skipped"
-                )));
+            Err(e) => {
+                self.emit(refusal(p.member_id, e));
                 false
             }
         }
@@ -643,6 +635,22 @@ fn on_event(
     }
 }
 
+/// What the application hears about a participant that was skipped.
+fn refusal(member: MemberId, e: AddError) -> VoiceEvent {
+    match e {
+        AddError::Missing => VoiceEvent::Warning(
+            "a participant came without a key package or member key; skipped".into(),
+        ),
+        AddError::Refused(e) => VoiceEvent::Warning(format!(
+            "a participant's key package was refused ({e}); skipped"
+        )),
+        AddError::KeyChanged => VoiceEvent::KeyChanged { member },
+        AddError::Unpinned(e) => VoiceEvent::Warning(format!(
+            "a participant's key could not be pinned ({e}); skipped"
+        )),
+    }
+}
+
 /// A participant as the application sees it: the key material stays in the session.
 fn public(mut p: VoiceParticipant) -> VoiceParticipant {
     p.key_package = None;
@@ -687,4 +695,25 @@ fn spawn_reader(
                 }
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_key_is_reported_with_its_member_and_nothing_else_names_one() {
+        let member = MemberId::from_bytes([2; 16]);
+        assert!(matches!(
+            refusal(member, AddError::KeyChanged),
+            VoiceEvent::KeyChanged { member: m } if m == member
+        ));
+        for e in [
+            AddError::Missing,
+            AddError::Refused(zaun_community_protocol::crypto::voice::VoiceError::Replay),
+            AddError::Unpinned("disk full".into()),
+        ] {
+            assert!(matches!(refusal(member, e), VoiceEvent::Warning(_)));
+        }
+    }
 }

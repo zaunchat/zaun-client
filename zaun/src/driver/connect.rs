@@ -107,6 +107,14 @@ impl Driver {
                 root,
                 reply,
             } => self.hand_off(community, &host, &root, reply),
+            Request::Pin {
+                community,
+                member,
+                hash,
+                reply,
+            } => {
+                let _ = reply.send(self.pin(community, member, hash));
+            }
             Request::Stop => {}
         }
     }

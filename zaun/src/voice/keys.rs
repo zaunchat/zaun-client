@@ -3,7 +3,9 @@
 //!
 //! Peers are known by the host's voice session (the id on the wire); the key packages carry
 //! their own, which [`GroupKeys`] keys its peers by. A peer is only added with the member key
-//! the host listed for it, and its key package must verify under that key.
+//! the host listed for it, and its key package must verify under that key. The host could list
+//! a key of its own, so that key must also be the one first seen for the member (see
+//! [`crate::pins`]): a different one is refused, and nothing is wrapped to it.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +17,8 @@ use zaun_community_protocol::crypto::voice::{
 };
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, VoiceSessionId};
 
+use crate::pins::{self, Pins, Seen};
+
 /// SFrame metadata every frame is bound to: empty (the KID already names sender and epoch).
 const METADATA: &[u8] = &[];
 
@@ -25,6 +29,10 @@ pub(crate) enum AddError {
     Missing,
     /// The key package did not verify under the listed member key (or collided).
     Refused(VoiceError),
+    /// The listed member key is not the one first seen for this member.
+    KeyChanged,
+    /// The key was seen for the first time and its pin could not be saved.
+    Unpinned(String),
 }
 
 struct Peer {
@@ -38,17 +46,19 @@ pub(crate) struct StayKeys {
     member_key: SecretKey,
     me: MemberId,
     peers: BTreeMap<VoiceSessionId, Peer>,
+    pins: Box<dyn Pins>,
 }
 
 impl StayKeys {
     /// A fresh X-Wing key pair and key package for `me` in `channel`, signed with
-    /// `member_key`.
+    /// `member_key`; peers' keys are checked against `pins`.
     pub(crate) fn new(
         member_key: SecretKey,
         community: CommunityId,
         channel: ChannelId,
         me: MemberId,
         now_ms: u64,
+        pins: Box<dyn Pins>,
     ) -> Result<Self, VoiceError> {
         let group = GroupKeys::new(&member_key, community, channel, me, SUITE_V1, now_ms)?;
         Ok(Self {
@@ -56,6 +66,7 @@ impl StayKeys {
             member_key,
             me,
             peers: BTreeMap::new(),
+            pins,
         })
     }
 
@@ -66,6 +77,9 @@ impl StayKeys {
 
     /// Verifies and adds a participant. Returns `Ok(false)` for this member itself and for a
     /// peer already known under the same voice session.
+    ///
+    /// The member key must match the member's pin. On first sight it is pinned once the key
+    /// package verified under it, and the pin is saved before the peer is added.
     pub(crate) fn add(&mut self, p: &VoiceParticipant) -> Result<bool, AddError> {
         if p.member_id == self.me || self.peers.contains_key(&p.voice_session) {
             return Ok(false);
@@ -73,10 +87,27 @@ impl StayKeys {
         let (Some(package), Some(key)) = (&p.key_package, &p.member_public_key) else {
             return Err(AddError::Missing);
         };
+        let hash = pins::key_hash(key);
+        let pinned = self.pins.pinned(&p.member_id);
+        if pinned.is_some_and(|h| h != hash) {
+            return Err(AddError::KeyChanged);
+        }
         let keys = self
             .group
             .add_peer(p.member_id, key, package.as_bytes())
             .map_err(AddError::Refused)?;
+        if pinned.is_none() {
+            let refused = match self.pins.pin(p.member_id, hash) {
+                Ok(Seen::New | Seen::Same) => None,
+                Ok(Seen::Changed) => Some(AddError::KeyChanged),
+                Err(e) => Some(AddError::Unpinned(e)),
+            };
+            if let Some(e) = refused {
+                // Added a moment ago and never rekeyed for: nothing was wrapped to it.
+                self.group.remove_peer(&keys);
+                return Err(e);
+            }
+        }
         self.peers.insert(
             p.voice_session,
             Peer {
@@ -162,6 +193,7 @@ impl StayKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pins::tests::Memory;
     use zaun_community_protocol::keys::PublicKey;
 
     struct Who {
@@ -182,7 +214,11 @@ mod tests {
     const CH: ChannelId = ChannelId::from_bytes([2; 16]);
 
     fn stay(w: &Who) -> StayKeys {
-        StayKeys::new(w.key.clone(), C, CH, w.id, 1_000).unwrap()
+        stay_with(w, &Memory::default())
+    }
+
+    fn stay_with(w: &Who, pins: &Memory) -> StayKeys {
+        StayKeys::new(w.key.clone(), C, CH, w.id, 1_000, Box::new(pins.clone())).unwrap()
     }
 
     fn participant(w: &Who, s: &StayKeys, key: Option<PublicKey>) -> VoiceParticipant {
@@ -245,6 +281,98 @@ mod tests {
             Ok(false)
         );
         assert_eq!(sa.member(&b.session), Some(b.id));
+    }
+
+    /// `w` again in a new stay: a new voice session and key package, under `key`.
+    fn rejoin(w: &Who, n: u8, key: SecretKey) -> (Who, StayKeys) {
+        let again = Who {
+            key,
+            id: w.id,
+            session: VoiceSessionId::from_bytes([n; 16]),
+        };
+        let s = stay(&again);
+        (again, s)
+    }
+
+    #[test]
+    fn a_member_key_is_pinned_on_first_sight_and_only_once_its_package_verified() {
+        let (a, b, c) = (who(1), who(2), who(3));
+        let pins = Memory::default();
+        let (mut sa, sb) = (stay_with(&a, &pins), stay(&b));
+        // A package that does not verify under the listed key pins nothing.
+        assert!(
+            sa.add(&participant(&b, &sb, Some(c.key.public_key())))
+                .is_err()
+        );
+        assert_eq!(pins.state().saves, 0);
+        assert_eq!(
+            sa.add(&participant(&b, &sb, Some(b.key.public_key()))),
+            Ok(true)
+        );
+        let pinned = pins.state().map.get(&b.id).copied();
+        assert_eq!(pinned, Some(pins::key_hash(&b.key.public_key())));
+        assert_eq!(pins.state().saves, 1);
+    }
+
+    #[test]
+    fn the_pinned_key_is_accepted_in_a_later_stay() {
+        let (a, b) = (who(1), who(2));
+        let pins = Memory::default();
+        let (mut sa, sb) = (stay_with(&a, &pins), stay(&b));
+        sa.add(&participant(&b, &sb, Some(b.key.public_key())))
+            .unwrap();
+        // b leaves and comes back under a new voice session; a's next stay shares the pins.
+        let (b2, sb2) = rejoin(&b, 12, b.key.clone());
+        let mut sa2 = stay_with(&a, &pins);
+        assert_eq!(
+            sa2.add(&participant(&b2, &sb2, Some(b.key.public_key()))),
+            Ok(true)
+        );
+        assert_eq!(pins.state().saves, 1, "a repeat is not saved again");
+    }
+
+    #[test]
+    fn a_different_key_for_a_pinned_member_is_refused_and_gets_no_keys() {
+        let (a, b, c) = (who(1), who(2), who(3));
+        let pins = Memory::default();
+        let (mut sa, sb, sc) = (stay_with(&a, &pins), stay(&b), stay(&c));
+        sa.add(&participant(&b, &sb, Some(b.key.public_key())))
+            .unwrap();
+        // A new stay where the host lists its own key and a package signed with it for b.
+        let swapped = SecretKey::generate().unwrap();
+        let (fake, sfake) = rejoin(&b, 12, swapped.clone());
+        let mut sa2 = stay_with(&a, &pins);
+        sa2.add(&participant(&c, &sc, Some(c.key.public_key())))
+            .unwrap();
+        assert_eq!(
+            sa2.add(&participant(&fake, &sfake, Some(swapped.public_key()))),
+            Err(AddError::KeyChanged)
+        );
+        assert_eq!(sa2.member(&fake.session), None);
+        assert_eq!(
+            pins.state().map.get(&b.id).copied(),
+            Some(pins::key_hash(&b.key.public_key())),
+            "the pin stays"
+        );
+        let (_, body) = sa2.rekey(2_000).unwrap();
+        let to: Vec<MemberId> = body.unwrap().keys.iter().map(|k| k.to).collect();
+        assert_eq!(to, vec![c.id]);
+    }
+
+    #[test]
+    fn a_first_sight_whose_pin_could_not_be_saved_is_refused() {
+        let (a, b) = (who(1), who(2));
+        let pins = Memory::default();
+        pins.state().fail = true;
+        let (mut sa, sb) = (stay_with(&a, &pins), stay(&b));
+        assert!(matches!(
+            sa.add(&participant(&b, &sb, Some(b.key.public_key()))),
+            Err(AddError::Unpinned(_))
+        ));
+        assert_eq!(sa.member(&b.session), None);
+        assert!(pins.state().map.is_empty());
+        let (_, body) = sa.rekey(2_000).unwrap();
+        assert!(body.is_none(), "nothing is wrapped to it");
     }
 
     #[test]

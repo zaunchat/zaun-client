@@ -1,5 +1,7 @@
 //! After a restart: every saved community gets a session on its existing host connection.
 
+use std::sync::PoisonError;
+
 use zaun_community_protocol::client::ExpectedHost;
 use zaun_community_protocol::command::object::Binding;
 
@@ -13,6 +15,10 @@ use crate::store::SavedAccepted;
 impl Driver {
     pub(crate) fn restore(&mut self) {
         for saved in self.store.load_all() {
+            self.pins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(saved.community_id, saved.pins.clone());
             let owner = self.store.load_key(&saved.community_id, "root.key").is_ok();
             if let Some(moving) = &saved.moving {
                 if let Ok(mut cache) = self.cache.lock() {

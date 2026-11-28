@@ -22,6 +22,8 @@ pub(crate) struct Driver {
     pub(crate) sx: simplex_client::Client,
     pub(crate) store: Store,
     pub(crate) cache: Shared,
+    /// Pinned member key hashes; the driver alone writes them, into `state.json`.
+    pub(crate) pins: crate::pins::Book,
     /// Voice sessions, by community: they take the host's voice events.
     pub(crate) voice: crate::voice::Routes,
     pub(crate) out: Sender<Event>,
@@ -38,12 +40,18 @@ pub(crate) struct Driver {
     last_save_ms: u64,
 }
 
+/// What the driver shares with the [`Client`](crate::Client) handle.
+pub(crate) struct Shares {
+    pub(crate) cache: Shared,
+    pub(crate) pins: crate::pins::Book,
+    pub(crate) voice: crate::voice::Routes,
+}
+
 /// Starts the driver thread and the SimpleX event reader.
 pub(crate) fn spawn(
     sx: simplex_client::Client,
     store: Store,
-    cache: Shared,
-    voice: crate::voice::Routes,
+    shares: Shares,
     out: Sender<Event>,
     requests: Receiver<Request>,
     join_timeout_ms: u64,
@@ -59,10 +67,12 @@ pub(crate) fn spawn(
                 }
             }
         })?;
+    let Shares { cache, pins, voice } = shares;
     let mut driver = Driver {
         sx,
         store,
         cache,
+        pins,
         voice,
         out,
         links: HashMap::new(),

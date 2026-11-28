@@ -208,6 +208,39 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
     assert!(roster.iter().any(|p| p.member_id == me_a));
     assert!(roster.iter().all(|p| p.key_package.is_none()));
 
+    // Each member pinned the keys it saw, on disk, and the fingerprints people would compare
+    // match each member's own.
+    for (seer, seen, who) in [(&owner, me_a, &a), (&a, me_c, &c), (&c, me_b, &owner)] {
+        let pinned = seer.member_key_fingerprint(id, seen);
+        assert!(pinned.is_some(), "no pin for {seen:?}");
+        assert_eq!(pinned, who.member_key_fingerprint(id, seen));
+    }
+    assert_eq!(
+        a.member_key_fingerprint(id, MemberId::from_bytes([0; 16])),
+        None
+    );
+    let state = std::fs::read_to_string(
+        dir.path()
+            .join("c")
+            .join("zaun")
+            .join(id.to_b64())
+            .join("state.json"),
+    )
+    .unwrap();
+    assert!(
+        state.contains(&me_a.to_b64()) && state.contains(&me_b.to_b64()),
+        "{state}"
+    );
+    // After a restart C still holds the same pins.
+    let pinned_a = c.member_key_fingerprint(id, me_a);
+    c.close();
+    let c = client(dir.path(), "c", &smp);
+    let deadline = c.now_ms() + 30_000;
+    while !c.communities().contains(&id) && c.now_ms() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(c.member_key_fingerprint(id, me_a), pinned_a);
+
     vb.leave().unwrap();
     va.leave().unwrap();
     owner.close();

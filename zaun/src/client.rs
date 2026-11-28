@@ -13,7 +13,7 @@ use zaun_community_protocol::client::{Response, Session};
 use zaun_community_protocol::command::Body;
 use zaun_community_protocol::crypto::SecretKey;
 use zaun_community_protocol::envelope::ErrorBody;
-use zaun_community_protocol::ids::{ChannelId, CommunityId};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
 
 use crate::builder::ClientBuilder;
@@ -38,6 +38,8 @@ struct Inner {
     requests: Sender<Request>,
     events: Receiver<Event>,
     cache: Shared,
+    /// Pinned member key hashes, written by the driver.
+    pins: crate::pins::Book,
     simplex: simplex_client::Client,
     driver: Mutex<Option<JoinHandle<()>>>,
     timeout: Duration,
@@ -91,13 +93,17 @@ impl Client {
         let (requests, rx) = crossbeam_channel::unbounded();
         let (out, events) = bounded(EVENT_QUEUE);
         let cache: Shared = Arc::default();
+        let pins = crate::pins::Book::default();
         let voice = crate::voice::Routes::default();
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let handle = driver::spawn(
             simplex.clone(),
             Store::new(&b.dir),
-            Arc::clone(&cache),
-            Arc::clone(&voice),
+            driver::Shares {
+                cache: Arc::clone(&cache),
+                pins: Arc::clone(&pins),
+                voice: Arc::clone(&voice),
+            },
             out,
             rx,
             millis(b.join_timeout),
@@ -108,6 +114,7 @@ impl Client {
                 requests,
                 events,
                 cache,
+                pins,
                 simplex,
                 driver: Mutex::new(Some(handle)),
                 timeout: b.timeout,
@@ -216,6 +223,21 @@ impl Client {
 
     pub(crate) fn upload_servers(&self) -> &[simplex_client::xftp::XftpServer] {
         &self.inner.upload_servers
+    }
+
+    /// A member's pinned key hash in `community`.
+    pub(crate) fn pinned(
+        &self,
+        community: &CommunityId,
+        member: &MemberId,
+    ) -> Option<crate::pins::KeyHash> {
+        self.inner
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(community)?
+            .get(member)
+            .copied()
     }
 
     pub(crate) fn voice_routes(&self) -> crate::voice::Routes {

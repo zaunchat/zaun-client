@@ -1,5 +1,7 @@
 //! Host events into the cache and out to the application; snapshot pages; saving cursors.
 
+use std::sync::PoisonError;
+
 use zaun_community_protocol::client::{ReceivedEvent, Response};
 use zaun_community_protocol::command::sync::{self, SnapshotPart};
 use zaun_community_protocol::event::Event as Catalogue;
@@ -23,6 +25,10 @@ impl Driver {
                 cache.remove(&community);
             }
             let _ = self.store.remove(&community);
+            self.pins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&community);
             crate::voice::end(&self.voice, community);
             return self.emit(Event::Removed {
                 community,
@@ -99,31 +105,7 @@ impl Driver {
 
     /// Writes one link's `state.json`.
     pub(crate) fn save(&mut self, friend: i64) {
-        let channels: Vec<_> = {
-            let Some(c) = self.links.get(&friend).and_then(|l| l.community) else {
-                return;
-            };
-            self.cache
-                .lock()
-                .ok()
-                .and_then(|cache| cache.get(&c).map(|c| c.channels.keys().copied().collect()))
-                .unwrap_or_default()
-        };
-        let me = self.links.get(&friend).and_then(|l| {
-            let c = l.community?;
-            let member = self.cache.lock().ok()?.get(&c).map(|c| c.me)?;
-            Some(Saved {
-                community_id: c,
-                host_id: l.session.welcome().map(|w| w.host_id)?,
-                friend,
-                member_id: member,
-                member_seq: l.session.cursors().member(),
-                channel_seqs: l.channel_seqs(&channels),
-                accepted: l.accepted.as_ref().map(SavedAccepted::from),
-                moving: self.moves.get(&c).map(super::moves::Move::saved),
-            })
-        });
-        if let Some(saved) = me {
+        if let Some(saved) = self.saved(friend) {
             match self.store.save(&saved) {
                 Ok(()) => {
                     if let Some(link) = self.links.get_mut(&friend) {
@@ -133,5 +115,34 @@ impl Driver {
                 Err(e) => self.emit(Event::Warning(e.to_string())),
             }
         }
+    }
+
+    /// What one link's `state.json` holds now; `None` before its community and host are known.
+    pub(crate) fn saved(&self, friend: i64) -> Option<Saved> {
+        let l = self.links.get(&friend)?;
+        let c = l.community?;
+        let (member, channels): (_, Vec<_>) = {
+            let cache = self.cache.lock().ok()?;
+            let community = cache.get(&c)?;
+            (community.me, community.channels.keys().copied().collect())
+        };
+        let pins = self
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&c)
+            .cloned()
+            .unwrap_or_default();
+        Some(Saved {
+            community_id: c,
+            host_id: l.session.welcome().map(|w| w.host_id)?,
+            friend,
+            member_id: member,
+            member_seq: l.session.cursors().member(),
+            channel_seqs: l.channel_seqs(&channels),
+            accepted: l.accepted.as_ref().map(SavedAccepted::from),
+            moving: self.moves.get(&c).map(super::moves::Move::saved),
+            pins,
+        })
     }
 }
