@@ -69,6 +69,16 @@ web-sys = { version = "0.3", optional = true, features = ["BinaryType", "CloseEv
 wasm-bindgen-test = "0.3"
 wasm-bindgen-futures = "0.4"
 
+# `zaun/` is the Zaun community layer (the `zaun-client` crate) on top of this client. The root
+# package stays the default member, so the commands in AGENTS.md test simplex-client alone.
+[workspace]
+members = [".", "zaun"]
+
+# zaun-host (a dev-dependency of zaun-client's live test) asks for simplex-client from git; this
+# fork's own copy serves it, so a build links one SimpleX client and one SQLite.
+[patch."https://github.com/abdulrahman1s/simplex-client"]
+simplex-client = { path = "." }
+
 [lints.rust]
 unsafe_code = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }

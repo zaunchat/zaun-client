@@ -1,0 +1,167 @@
+//! The local view of one community: filled from `sync.snapshot`, kept current by its events.
+
+use std::collections::BTreeMap;
+
+use zaun_community_protocol::command::object::{Channel, CommunityProfile, Member, Role};
+use zaun_community_protocol::command::sync::SnapshotItem;
+use zaun_community_protocol::event::Event;
+use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, RoleId};
+
+/// A community as this client last heard of it. Cheap to clone; a clone does not update.
+///
+/// Every map is bounded by the community itself: entries leave when the host reports the
+/// channel, role or member gone. `members` holds the members this client has heard of
+/// (events, [`Client::fetch_members`](crate::Client::fetch_members)), not always all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Community {
+    /// The community.
+    pub id: CommunityId,
+    /// This client's member id in it.
+    pub me: MemberId,
+    /// Whether this client is the owner.
+    pub is_owner: bool,
+    /// The host-managed profile, once the snapshot has it.
+    pub profile: Option<CommunityProfile>,
+    /// Channels and categories this member can see.
+    pub channels: BTreeMap<ChannelId, Channel>,
+    /// Roles, `@everyone` (`RoleId::EVERYONE`) included.
+    pub roles: BTreeMap<RoleId, Role>,
+    /// Members heard of, this client included once the snapshot arrived.
+    pub members: BTreeMap<MemberId, Member>,
+}
+
+impl Community {
+    pub(crate) fn new(id: CommunityId, me: MemberId, is_owner: bool) -> Self {
+        Self {
+            id,
+            me,
+            is_owner,
+            profile: None,
+            channels: BTreeMap::new(),
+            roles: BTreeMap::new(),
+            members: BTreeMap::new(),
+        }
+    }
+
+    /// The first channel named `name` (channel names are not unique).
+    #[must_use]
+    pub fn channel_by_name(&self, name: &str) -> Option<&Channel> {
+        self.channels.values().find(|c| c.name == name)
+    }
+
+    /// The first role named `name`.
+    #[must_use]
+    pub fn role_by_name(&self, name: &str) -> Option<&Role> {
+        self.roles.values().find(|r| r.name == name)
+    }
+
+    /// Channels in display order: by position, categories' children after them.
+    #[must_use]
+    pub fn ordered_channels(&self) -> Vec<&Channel> {
+        let mut list: Vec<&Channel> = self.channels.values().collect();
+        list.sort_by_key(|c| {
+            (
+                c.parent_id.map(|p| self.position(&p)),
+                c.position,
+                c.channel_id,
+            )
+        });
+        list
+    }
+
+    fn position(&self, id: &ChannelId) -> u32 {
+        self.channels.get(id).map_or(0, |c| c.position)
+    }
+
+    /// Takes one snapshot item.
+    pub(crate) fn absorb(&mut self, item: SnapshotItem) {
+        match item {
+            SnapshotItem::Channel(c) => {
+                self.channels.insert(c.channel_id, *c);
+            }
+            SnapshotItem::Role(r) => {
+                self.roles.insert(r.role_id, r);
+            }
+            SnapshotItem::Community(c) => {
+                self.profile = Some(c.profile);
+                self.members.insert(c.member.member_id, c.member);
+            }
+        }
+    }
+
+    /// Applies one event; message, reaction, signal and report events change nothing here.
+    pub(crate) fn apply(&mut self, event: &Event) {
+        match event {
+            Event::CommunityUpdated(p) => self.profile = Some(*p),
+            Event::ChannelCreated(c) => {
+                self.channels
+                    .insert(c.channel.channel_id, c.channel.clone());
+            }
+            Event::ChannelUpdated(c) => {
+                self.channels.insert(c.channel_id, (**c).clone());
+            }
+            Event::ChannelDeleted(d) => {
+                self.channels.remove(&d.channel_id);
+            }
+            Event::ChannelReordered(r) => {
+                for p in &r.positions {
+                    if let Some(c) = self.channels.get_mut(&p.channel_id) {
+                        c.position = p.position;
+                        c.parent_id = p.parent_id;
+                    }
+                }
+            }
+            Event::RoleCreated(r) | Event::RoleUpdated(r) => {
+                self.roles.insert(r.role_id, r.clone());
+            }
+            Event::RoleDeleted(d) => {
+                self.roles.remove(&d.role_id);
+                for m in self.members.values_mut() {
+                    m.role_ids.retain(|id| *id != d.role_id);
+                }
+            }
+            Event::RoleReordered(r) => {
+                for p in &r.positions {
+                    if let Some(role) = self.roles.get_mut(&p.role_id) {
+                        role.position = p.position;
+                    }
+                }
+            }
+            Event::MemberRolesUpdated(u) => {
+                if let Some(m) = self.members.get_mut(&u.member_id) {
+                    m.role_ids.clone_from(&u.role_ids);
+                }
+            }
+            Event::MemberTimedOut(t) => {
+                if let Some(m) = self.members.get_mut(&t.member_id) {
+                    m.timeout_until = t.until;
+                }
+            }
+            Event::MemberJoined(m) | Event::MemberUpdated(m) | Event::MembershipRequested(m) => {
+                self.members.insert(m.member_id, m.clone());
+            }
+            Event::MembershipUpdated(u) => {
+                if let Some(m) = self.members.get_mut(&u.member_id) {
+                    m.state = Some(u.state);
+                }
+            }
+            Event::MemberLeft(l) => {
+                self.members.remove(&l.member_id);
+            }
+            Event::MessageCreated(_)
+            | Event::MessageUpdated(_)
+            | Event::MessageDeleted(_)
+            | Event::MessagesBulkDeleted(_)
+            | Event::ReactionAdded(_)
+            | Event::ReactionRemoved(_)
+            | Event::DescriptorUpdated(_)
+            | Event::MemberRemoved(_)
+            | Event::AdmissionPolicyUpdated(_)
+            | Event::LockdownUpdated(_)
+            | Event::ReportCreated(_)
+            | Event::ReportUpdated(_)
+            | Event::SignalTyping(_)
+            | Event::SignalPresence(_) => {}
+        }
+    }
+}

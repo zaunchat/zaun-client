@@ -1,0 +1,232 @@
+//! New connections: a join or a creation dials the host, and the host's acceptance opens a
+//! session. Also commands, closures and deadlines.
+
+use zaun_community_protocol::client::member::generate_member_key;
+use zaun_community_protocol::client::{ExpectedHost, Session, SessionConfig, SessionState};
+
+use super::run::Driver;
+use super::state::{Link, Pending, Purpose, Request, Waiter};
+use crate::budget::TEXT_BUDGET;
+use crate::error::Error;
+
+pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig)) -> Session {
+    let mut c = SessionConfig::new(host, None);
+    c.text_budget = TEXT_BUDGET;
+    config(&mut c);
+    Session::new(c)
+}
+
+impl Driver {
+    pub(crate) fn on_request(&mut self, request: Request) {
+        match request {
+            Request::Join { link, name, reply } => {
+                let address = link.host_address.clone();
+                let Ok(key) = generate_member_key() else {
+                    let _ = reply.send(Err(Error::Protocol("no randomness".into())));
+                    return;
+                };
+                self.dial(
+                    &address,
+                    Purpose::Join {
+                        link,
+                        name,
+                        key,
+                        reply,
+                    },
+                );
+            }
+            Request::Create {
+                host,
+                name,
+                display_name,
+                root,
+                reply,
+            } => {
+                let Some(address) = host.addresses.first().cloned() else {
+                    let _ = reply.send(Err(Error::Protocol("the host has no address".into())));
+                    return;
+                };
+                let Ok(key) = generate_member_key() else {
+                    let _ = reply.send(Err(Error::Protocol("no randomness".into())));
+                    return;
+                };
+                let purpose = Purpose::Create {
+                    host,
+                    name,
+                    display_name,
+                    root,
+                    key,
+                    reply,
+                };
+                self.dial(&address, purpose);
+            }
+            Request::Command {
+                community,
+                send,
+                reply,
+            } => {
+                let now = self.now();
+                let Some(link) = self
+                    .links
+                    .values_mut()
+                    .find(|l| l.community == Some(community))
+                else {
+                    let _ = reply.send(Err(Error::UnknownCommunity));
+                    return;
+                };
+                match send(&mut link.session, now) {
+                    Ok(id) => {
+                        link.waiters.insert(id, Waiter::User(reply));
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err(Error::Protocol(e.to_string())));
+                    }
+                }
+            }
+            Request::Stop => {}
+        }
+    }
+
+    /// Asks SimpleX to connect to a host address; the next new friend is that host.
+    fn dial(&mut self, address: &str, purpose: Purpose) {
+        if self.pending.is_some() {
+            fail(
+                purpose,
+                Error::Protocol("another join is in progress".into()),
+            );
+            return;
+        }
+        if let Err(e) = self.sx.connect(address) {
+            fail(purpose, Error::Simplex(e));
+            return;
+        }
+        let deadline_ms = self.now() + self.join_timeout_ms;
+        self.pending = Some(Pending {
+            purpose,
+            deadline_ms,
+        });
+    }
+
+    pub(crate) fn opened(&mut self, friend: i64, pq: bool) {
+        if self.links.contains_key(&friend) {
+            return self.changed(friend, pq);
+        }
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if !pq {
+            let _ = self.sx.remove_friend(friend);
+            return fail(pending.purpose, Error::NotPostQuantum);
+        }
+        let session = match &pending.purpose {
+            Purpose::Join { link, .. } => session(ExpectedHost::Id(link.host_id), |c| {
+                c.community_id = Some(link.community_id);
+            }),
+            Purpose::Create { host, .. } => {
+                session(ExpectedHost::Key(host.public_key.clone()), |_| {})
+            }
+            Purpose::Resume => return,
+        };
+        let mut link = Link::new(friend, session, Some(pending.purpose));
+        link.deadline_ms = Some(pending.deadline_ms);
+        self.hello(&mut link);
+        self.links.insert(friend, link);
+    }
+
+    pub(crate) fn hello(&self, link: &mut Link) {
+        if link.session.hello(self.now()).is_err() {
+            self.emit(crate::Event::Warning(
+                "session.hello could not be sent".into(),
+            ));
+        }
+    }
+
+    /// A connection that loses post-quantum protection is closed, as the host closes it.
+    /// A saved connection that becomes ready after a restart says hello then.
+    pub(crate) fn changed(&mut self, friend: i64, pq: bool) {
+        if !self.links.contains_key(&friend) {
+            return;
+        }
+        if !pq {
+            let _ = self.sx.remove_friend(friend);
+            return self.closed(friend);
+        }
+        if let Some(mut link) = self.links.remove(&friend) {
+            if *link.session.state() == SessionState::Idle {
+                self.hello(&mut link);
+            }
+            self.links.insert(friend, link);
+        }
+    }
+
+    pub(crate) fn closed(&mut self, friend: i64) {
+        let Some(link) = self.links.remove(&friend) else {
+            return;
+        };
+        if let Some(purpose) = link.purpose {
+            fail(
+                purpose,
+                Error::Protocol("the host closed the connection".into()),
+            );
+        }
+        fail_waiters(link.waiters, || Error::Closed);
+        if let Some(community) = link.community {
+            self.emit(crate::Event::Disconnected(community));
+        }
+    }
+
+    /// Fails a join that the host never accepted, or never answered, in time.
+    pub(crate) fn expire(&mut self, now: u64) {
+        if self.pending.as_ref().is_some_and(|p| now >= p.deadline_ms)
+            && let Some(p) = self.pending.take()
+        {
+            fail(
+                p.purpose,
+                Error::Timeout("the host to accept the connection"),
+            );
+        }
+        let late: Vec<i64> = self
+            .links
+            .values()
+            .filter(|l| l.deadline_ms.is_some_and(|d| now >= d))
+            .map(|l| l.friend)
+            .collect();
+        for friend in late {
+            if let Some(link) = self.links.remove(&friend) {
+                let _ = self.sx.remove_friend(friend);
+                if let Some(purpose) = link.purpose {
+                    fail(purpose, Error::Timeout("the host's welcome"));
+                }
+                fail_waiters(link.waiters, || {
+                    Error::Timeout("the host to admit this member")
+                });
+            }
+        }
+    }
+}
+
+pub(crate) fn fail(purpose: Purpose, error: Error) {
+    match purpose {
+        Purpose::Join { reply, .. } | Purpose::Create { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        Purpose::Resume => {}
+    }
+}
+
+pub(crate) fn fail_waiters(
+    waiters: std::collections::HashMap<zaun_community_protocol::ids::RequestId, Waiter>,
+    error: impl Fn() -> Error,
+) {
+    for (_, w) in waiters {
+        match w {
+            Waiter::User(tx) => {
+                let _ = tx.send(Err(error()));
+            }
+            Waiter::Joined { reply, .. } | Waiter::Created { reply, .. } => {
+                let _ = reply.send(Err(error()));
+            }
+            Waiter::Snapshot(_) => {}
+        }
+    }
+}

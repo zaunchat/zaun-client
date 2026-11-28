@@ -52,3 +52,5 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# zaun-client builds on the Zaun protocol crate (and tests against zaun-host) from git.
+allow-git = ["https://github.com/zaunchat/zaun-community"]

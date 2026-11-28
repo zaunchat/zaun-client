@@ -1,0 +1,42 @@
+[package]
+name = "zaun-client"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A Zaun community client over SimpleX: join, post, moderate and cache communities, in the spirit of discord.js"
+license = "AGPL-3.0-only"
+repository = "https://github.com/zaunchat/zaun-client"
+keywords = ["zaun", "simplex", "community", "chat", "bot"]
+publish = false
+
+[dependencies]
+simplex-client = { path = "..", default-features = false, features = ["native"] }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "d57b15e416318bb84a08330bfd9747ce46fabf2a" }
+crossbeam-channel = "0.5"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = { version = "1.0.140", features = ["raw_value"] }
+thiserror = "2.0"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "d57b15e416318bb84a08330bfd9747ce46fabf2a" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "d57b15e416318bb84a08330bfd9747ce46fabf2a" }
+
+[lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
+[[example]]
+name = "ping_bot"

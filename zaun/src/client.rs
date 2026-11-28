@@ -1,0 +1,304 @@
+//! The [`Client`] handle: typed community commands, the cache and the event stream.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender, bounded};
+use simplex_client::engine::{Clock, SystemClock};
+use zaun_community_protocol::client::member::InvitePayload;
+use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
+use zaun_community_protocol::client::{Response, Session};
+use zaun_community_protocol::command::Body;
+use zaun_community_protocol::crypto::SecretKey;
+use zaun_community_protocol::envelope::ErrorBody;
+use zaun_community_protocol::ids::{ChannelId, CommunityId};
+use zaun_community_protocol::keys::PublicKey;
+
+use crate::builder::ClientBuilder;
+use crate::cache::Community;
+use crate::driver::{self, Request, Shared};
+use crate::error::{Error, Result};
+use crate::event::Event;
+use crate::store::Store;
+
+/// Events kept for an application that reads slowly; past this, new events are dropped (the
+/// cache still applies them).
+const EVENT_QUEUE: usize = 4096;
+
+/// A Zaun client. Clones share one SimpleX client and one driver; methods may be called from
+/// any thread, and block until the host answers or the timeout passes.
+#[derive(Clone)]
+pub struct Client {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    requests: Sender<Request>,
+    events: Receiver<Event>,
+    cache: Shared,
+    simplex: simplex_client::Client,
+    driver: Mutex<Option<JoinHandle<()>>>,
+    timeout: Duration,
+    join_timeout: Duration,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        let _ = self.requests.send(Request::Stop);
+        if let Some(h) = self
+            .driver
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = h.join();
+        }
+        self.simplex.close();
+    }
+}
+
+/// Turns a refused or undecodable response into an [`Error`].
+pub(crate) fn refused(kind: &'static str, e: Option<ErrorBody>) -> Error {
+    match e {
+        Some(body) => Error::Refused {
+            kind,
+            code: serde_json::to_value(body.code)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            body: Box::new(body),
+        },
+        None => Error::Protocol(format!("{kind}: the host's answer did not decode")),
+    }
+}
+
+impl Client {
+    /// A client whose SimpleX store and community state live in `dir`.
+    pub fn builder(dir: impl AsRef<Path>) -> ClientBuilder {
+        ClientBuilder::new(dir.as_ref().to_owned())
+    }
+
+    pub(crate) fn start(b: ClientBuilder) -> Result<Self> {
+        let simplex = b.simplex.start()?;
+        let (requests, rx) = crossbeam_channel::unbounded();
+        let (out, events) = bounded(EVENT_QUEUE);
+        let cache: Shared = Arc::default();
+        let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let handle = driver::spawn(
+            simplex.clone(),
+            Store::new(&b.dir),
+            Arc::clone(&cache),
+            out,
+            rx,
+            millis(b.join_timeout),
+        )
+        .map_err(|e| Error::Store(format!("thread: {e}")))?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                requests,
+                events,
+                cache,
+                simplex,
+                driver: Mutex::new(Some(handle)),
+                timeout: b.timeout,
+                join_timeout: b.join_timeout,
+            }),
+        })
+    }
+
+    /// The events, blocking for the next one; ends when the client stops.
+    pub fn events(&self) -> impl Iterator<Item = Event> + Send + 'static {
+        self.inner.events.clone().into_iter()
+    }
+
+    /// The next event, or `None` when none arrives within `timeout` or the client stopped.
+    #[must_use]
+    pub fn next_event(&self, timeout: Duration) -> Option<Event> {
+        self.inner.events.recv_timeout(timeout).ok()
+    }
+
+    /// The SimpleX client underneath, for what Zaun does not wrap.
+    #[must_use]
+    pub fn simplex(&self) -> &simplex_client::Client {
+        &self.inner.simplex
+    }
+
+    /// Milliseconds since the epoch, from the same clock the sessions use.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        u64::try_from(SystemClock.wall_ms()).unwrap_or(0)
+    }
+
+    /// The communities this client belongs to.
+    #[must_use]
+    pub fn communities(&self) -> Vec<CommunityId> {
+        self.lock().keys().copied().collect()
+    }
+
+    /// A copy of a community's cache.
+    #[must_use]
+    pub fn community(&self, id: &CommunityId) -> Option<Community> {
+        self.lock().get(id).cloned()
+    }
+
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<CommunityId, Community>> {
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn with_cache<T>(
+        &self,
+        f: impl FnOnce(&mut std::collections::BTreeMap<CommunityId, Community>) -> T,
+    ) -> T {
+        f(&mut self.lock())
+    }
+
+    fn ask<T>(
+        &self,
+        make: impl FnOnce(Sender<Result<T>>) -> Request,
+        wait: Duration,
+        what: &'static str,
+    ) -> Result<T> {
+        let (tx, rx) = bounded(1);
+        self.inner
+            .requests
+            .send(make(tx))
+            .map_err(|_| Error::Closed)?;
+        rx.recv_timeout(wait).map_err(|e| match e {
+            crossbeam_channel::RecvTimeoutError::Timeout => Error::Timeout(what),
+            crossbeam_channel::RecvTimeoutError::Disconnected => Error::Closed,
+        })?
+    }
+
+    /// Joins a community with an invitation link (`zaun://join/…`) under `display_name`.
+    /// Returns once the host admitted this member; [`Event::Ready`] follows when the cache is
+    /// loaded. A member pending approval is admitted later, by a moderator.
+    ///
+    /// # Errors
+    /// [`Error::BadLink`], a refusal (expired, used up, banned), or a timeout.
+    pub fn join(&self, link: &str, display_name: &str) -> Result<CommunityId> {
+        let link = InvitePayload::parse(link.trim()).map_err(|_| Error::BadLink)?;
+        let name = display_name.to_owned();
+        self.ask(
+            |reply| Request::Join {
+                link: Box::new(link),
+                name,
+                reply,
+            },
+            self.inner.join_timeout,
+            "the join",
+        )
+    }
+
+    /// Creates a community named `name` on the host at `host_address` whose public key is
+    /// `host_key` (what `zaun-host id` prints), as its owner `display_name`. The community's
+    /// root key is made here and kept in `<dir>/zaun/<community>/root.key` (mode 0600): it
+    /// is the community's identity, so back it up. The host must allow the creation.
+    ///
+    /// # Errors
+    /// The host refused (creation closed) or did not answer.
+    pub fn create_community(
+        &self,
+        host_address: &str,
+        host_key: PublicKey,
+        name: &str,
+        display_name: &str,
+    ) -> Result<CommunityId> {
+        let root = generate_root_key().map_err(|_| Error::Protocol("no randomness".into()))?;
+        self.create_community_with_root(host_address, host_key, name, display_name, root)
+    }
+
+    /// [`create_community`](Self::create_community) with a root key made beforehand, so its
+    /// community id (`protocol::crypto::community_id`) can be allow-listed on the host first.
+    ///
+    /// # Errors
+    /// As [`create_community`](Self::create_community).
+    pub fn create_community_with_root(
+        &self,
+        host_address: &str,
+        host_key: PublicKey,
+        name: &str,
+        display_name: &str,
+        root: SecretKey,
+    ) -> Result<CommunityId> {
+        let host = HostInfo::new(host_key, vec![host_address.to_owned()]);
+        let (name, display_name) = (name.to_owned(), display_name.to_owned());
+        self.ask(
+            |reply| Request::Create {
+                host,
+                name,
+                display_name,
+                root,
+                reply,
+            },
+            self.inner.join_timeout,
+            "the community creation",
+        )
+    }
+
+    /// Sends any command and decodes its answer: the escape hatch for every command without a
+    /// typed method. `channel` is the envelope's channel, for channel commands.
+    ///
+    /// # Errors
+    /// [`Error::Refused`] with the host's error, [`Error::UnknownCommunity`], or a timeout.
+    pub fn command<B>(
+        &self,
+        community: CommunityId,
+        channel: Option<ChannelId>,
+        body: B,
+    ) -> Result<B::Response>
+    where
+        B: Body + Send + 'static,
+        B::Response: serde::de::DeserializeOwned,
+    {
+        let send: driver::SendFn =
+            Box::new(move |s: &mut Session, now| s.send(&body, Some(community), channel, now));
+        let r: Response = self.ask(
+            |reply| Request::Command {
+                community,
+                send,
+                reply,
+            },
+            self.inner.timeout,
+            B::NAME,
+        )?;
+        r.decode::<B>().map_err(|e| refused(B::NAME, e))
+    }
+
+    /// Builds a command body from JSON (the specification's field names) and sends it.
+    pub(crate) fn command_json<B>(
+        &self,
+        community: CommunityId,
+        channel: Option<ChannelId>,
+        body: serde_json::Value,
+    ) -> Result<B::Response>
+    where
+        B: Body + Send + 'static,
+        B::Response: serde::de::DeserializeOwned,
+    {
+        let body: B = serde_json::from_value(body)
+            .map_err(|e| Error::Protocol(format!("{}: {e}", B::NAME)))?;
+        self.command(community, channel, body)
+    }
+
+    /// Stops the driver and the SimpleX client after saving state. Other clones stop too.
+    pub fn close(&self) {
+        let _ = self.inner.requests.send(Request::Stop);
+        if let Some(h) = self
+            .inner
+            .driver
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = h.join();
+        }
+        self.inner.simplex.close();
+    }
+}

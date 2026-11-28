@@ -1,0 +1,167 @@
+//! The driver loop: SimpleX events, requests and a 100 ms tick, then every queued frame out.
+
+use std::collections::HashMap;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender, TrySendError, select, unbounded};
+use simplex_client::engine::{Clock, SystemClock};
+
+use super::state::{Link, Pending, Request, Shared};
+use crate::event::Event;
+use crate::store::Store;
+use crate::wire::{self, Wire};
+
+const TICK: Duration = Duration::from_millis(100);
+/// How often changed cursors are written to `state.json`.
+const SAVE_EVERY_MS: u64 = 1_000;
+
+pub(crate) struct Driver {
+    pub(crate) sx: simplex_client::Client,
+    pub(crate) store: Store,
+    pub(crate) cache: Shared,
+    pub(crate) out: Sender<Event>,
+    /// Links by SimpleX friend id; one leaves when its connection closes or the member is
+    /// removed.
+    pub(crate) links: HashMap<i64, Link>,
+    pub(crate) pending: Option<Pending>,
+    pub(crate) join_timeout_ms: u64,
+    clock: SystemClock,
+    last_save_ms: u64,
+}
+
+/// Starts the driver thread and the SimpleX event reader.
+pub(crate) fn spawn(
+    sx: simplex_client::Client,
+    store: Store,
+    cache: Shared,
+    out: Sender<Event>,
+    requests: Receiver<Request>,
+    join_timeout_ms: u64,
+) -> std::io::Result<JoinHandle<()>> {
+    let (wire_tx, wire_rx) = unbounded();
+    let events = sx.events();
+    std::thread::Builder::new()
+        .name("zaun-client-rx".into())
+        .spawn(move || {
+            for e in events {
+                if wire_tx.send(wire::classify(e)).is_err() {
+                    return;
+                }
+            }
+        })?;
+    let mut driver = Driver {
+        sx,
+        store,
+        cache,
+        out,
+        links: HashMap::new(),
+        pending: None,
+        join_timeout_ms,
+        clock: SystemClock,
+        last_save_ms: 0,
+    };
+    std::thread::Builder::new()
+        .name("zaun-client".into())
+        .spawn(move || {
+            driver.restore();
+            driver.run(&wire_rx, &requests);
+        })
+}
+
+impl Driver {
+    pub(crate) fn now(&self) -> u64 {
+        u64::try_from(self.clock.wall_ms()).unwrap_or(0)
+    }
+
+    /// Reports an event; when the application has stopped reading and the queue is full the
+    /// event is dropped (the cache already holds its effect).
+    pub(crate) fn emit(&self, event: Event) {
+        if let Err(TrySendError::Full(_)) = self.out.try_send(event) {
+            // Nothing else to do: blocking here would stall every community.
+        }
+    }
+
+    fn run(&mut self, wire: &Receiver<Wire>, requests: &Receiver<Request>) {
+        loop {
+            select! {
+                recv(wire) -> e => match e {
+                    Ok(Wire::Exited) | Err(_) => break,
+                    Ok(e) => self.on_wire(e),
+                },
+                recv(requests) -> r => match r {
+                    Ok(Request::Stop) | Err(_) => break,
+                    Ok(r) => self.on_request(r),
+                },
+                default(TICK) => {}
+            }
+            self.tick();
+            self.flush();
+        }
+        self.save_all(true);
+    }
+
+    fn on_wire(&mut self, event: Wire) {
+        match event {
+            Wire::Opened(friend, pq) => self.opened(friend, pq),
+            Wire::Changed(friend, pq) => self.changed(friend, pq),
+            Wire::Frame(friend, text) => self.frame(friend, &text),
+            Wire::Closed(friend) => self.closed(friend),
+            Wire::Offline(offline) => self.emit(Event::Offline(offline)),
+            Wire::Exited | Wire::Ignored => {}
+        }
+    }
+
+    fn frame(&mut self, friend: i64, text: &str) {
+        let now = self.now();
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
+        let events = link.session.receive(text, now);
+        for e in events {
+            self.on_session(friend, e);
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = self.now();
+        let friends: Vec<i64> = self.links.keys().copied().collect();
+        for friend in friends {
+            let events = match self.links.get_mut(&friend) {
+                Some(link) => link.session.poll_timeouts(now),
+                None => continue,
+            };
+            for e in events {
+                self.on_session(friend, e);
+            }
+        }
+        self.expire(now);
+        self.save_all(false);
+    }
+
+    /// Sends every queued frame, in order per connection.
+    fn flush(&mut self) {
+        for link in self.links.values_mut() {
+            for text in link.session.drain_transmit() {
+                if wire::send_frame(&self.sx, link.friend, &text).is_err() {
+                    // The session retries unanswered requests; a refused send is one of them.
+                }
+            }
+        }
+    }
+
+    /// Writes changed cursors at most once a second, or all of them when stopping.
+    pub(crate) fn save_all(&mut self, force: bool) {
+        let now = self.now();
+        if !force && now < self.last_save_ms + SAVE_EVERY_MS {
+            return;
+        }
+        self.last_save_ms = now;
+        let friends: Vec<i64> = self.links.keys().copied().collect();
+        for friend in friends {
+            if self.links.get(&friend).is_some_and(|l| l.dirty || force) {
+                self.save(friend);
+            }
+        }
+    }
+}

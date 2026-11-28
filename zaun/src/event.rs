@@ -1,0 +1,59 @@
+//! What a [`Client`](crate::Client) reports. The cache is already updated when an event arrives.
+
+use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, MessageId};
+
+/// A new message in a channel this member can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// The community.
+    pub community: CommunityId,
+    /// The channel.
+    pub channel: ChannelId,
+    /// The message's position in the channel.
+    pub sequence: u64,
+    /// The message.
+    pub id: MessageId,
+    /// Who wrote it.
+    pub author: MemberId,
+    /// Its text.
+    pub content: String,
+    /// The message it answers, if any.
+    pub reply_to: Option<MessageId>,
+    /// When the host accepted it, ms since the epoch.
+    pub timestamp: u64,
+}
+
+/// One thing that happened.
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// A community is connected and its cache is loaded: after a join, a creation, a restart,
+    /// or the host coming back.
+    Ready(CommunityId),
+    /// A new message (`message.created`).
+    Message(Message),
+    /// Any other community event, after the cache applied it.
+    Update {
+        /// The community.
+        community: CommunityId,
+        /// The channel, for a channel event.
+        channel: Option<ChannelId>,
+        /// The member who caused it, when the host names one.
+        actor: Option<MemberId>,
+        /// The event.
+        event: Box<Catalogue>,
+    },
+    /// This client was removed from a community (kicked, banned, left, …); it is forgotten.
+    Removed {
+        /// The community.
+        community: CommunityId,
+        /// Why.
+        reason: RemovalReason,
+    },
+    /// The connection to a community's host closed; the community stays saved.
+    Disconnected(CommunityId),
+    /// No SimpleX relay is reachable (`true`), or one is again (`false`).
+    Offline(bool),
+    /// Something was ignored safely; the text names no content or secret.
+    Warning(String),
+}

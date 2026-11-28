@@ -1,0 +1,79 @@
+//! Starting a [`Client`]: the SimpleX store, its passphrase, relays and timeouts.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::client::Client;
+use crate::error::Result;
+use crate::wire::DATA_TAG;
+
+/// Configures a [`Client`]. The directory holds the SimpleX store and `zaun/`, the community
+/// keys and state; give every client its own.
+pub struct ClientBuilder {
+    pub(crate) dir: PathBuf,
+    pub(crate) simplex: simplex_client::ClientBuilder,
+    pub(crate) timeout: Duration,
+    pub(crate) join_timeout: Duration,
+}
+
+impl ClientBuilder {
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        Self {
+            simplex: simplex_client::Client::builder(dir.clone()).data_tag(DATA_TAG),
+            dir,
+            timeout: Duration::from_secs(60),
+            join_timeout: Duration::from_secs(120),
+        }
+    }
+
+    /// The SimpleX profile name a new store starts with.
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.simplex = self.simplex.name(name);
+        self
+    }
+
+    /// The store passphrase.
+    #[must_use]
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.simplex = self.simplex.key(key);
+        self
+    }
+
+    /// Adds an SMP relay (`smp://…`). With none, the official SimpleX servers are used.
+    #[must_use]
+    pub fn relay(mut self, address: impl Into<String>) -> Self {
+        self.simplex = self.simplex.relay(address);
+        self
+    }
+
+    /// Where the SimpleX client logs (stderr by default).
+    #[must_use]
+    pub fn log(mut self, sink: impl Write + Send + 'static) -> Self {
+        self.simplex = self.simplex.log(sink);
+        self
+    }
+
+    /// How long a command waits for the host's answer (60 s by default).
+    #[must_use]
+    pub const fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// How long a join or a community creation may take, connection included (120 s).
+    #[must_use]
+    pub const fn join_timeout(mut self, timeout: Duration) -> Self {
+        self.join_timeout = timeout;
+        self
+    }
+
+    /// Starts the SimpleX client and reconnects every saved community.
+    ///
+    /// # Errors
+    /// The SimpleX client failed to start (wrong passphrase, unreadable store).
+    pub fn start(self) -> Result<Client> {
+        Client::start(self)
+    }
+}

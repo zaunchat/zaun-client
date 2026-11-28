@@ -1,0 +1,5 @@
+//! Typed calls for the common commands; [`Client::command`](crate::Client::command) sends any.
+
+mod members;
+mod messages;
+mod structure;
