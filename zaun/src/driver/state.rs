@@ -11,8 +11,10 @@ use zaun_community_protocol::client::{ClientError, Response, Session};
 use zaun_community_protocol::command::object::Attachment;
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::crypto::SecretKey;
-use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId, RequestId};
+use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId, HostId, RequestId};
+use zaun_community_protocol::signed::{AcceptedState, ValidPair};
 
+use crate::api::HandOff;
 use crate::cache::Community;
 use crate::error::Result;
 
@@ -62,6 +64,19 @@ pub(crate) enum Request {
     },
     /// Stop waiting for attachment `id` (its command was refused or timed out).
     Forget(AttachmentId),
+    /// Follow `community` to the host the owner named, when no descriptor update arrived.
+    Follow {
+        community: CommunityId,
+        host: HostInfo,
+        reply: Sender<Result<HostId>>,
+    },
+    /// As the owner, hand `community` to `host` and publish that on the current host.
+    HandOff {
+        community: CommunityId,
+        host: HostInfo,
+        root: SecretKey,
+        reply: Sender<Result<HandOff>>,
+    },
     /// Save and stop.
     Stop,
 }
@@ -101,6 +116,8 @@ pub(crate) enum Purpose {
     },
     /// A saved community after a restart.
     Resume,
+    /// The community's new host, after a move (`Driver::moves` holds the rest).
+    Move(CommunityId),
 }
 
 /// A connection waiting for the host to accept it; one at a time.
@@ -119,9 +136,20 @@ pub(crate) enum Waiter {
     Created {
         root: SecretKey,
         key: SecretKey,
+        /// The genesis pair, verified, for the link once the host answers.
+        pair: Option<Box<ValidPair>>,
         reply: Sender<Result<CommunityId>>,
     },
     Snapshot(SnapshotPart),
+    /// `migration.reauth` at a community's new host.
+    Reauth(CommunityId),
+    /// `community.descriptor.publish` of a hand-off.
+    HandOff {
+        community: CommunityId,
+        host: HostInfo,
+        made: Box<HandOff>,
+        reply: Sender<Result<HandOff>>,
+    },
 }
 
 /// One host connection, bound to one community once joined.
@@ -138,6 +166,10 @@ pub(crate) struct Link {
     /// Cursors changed since the last save.
     pub(crate) dirty: bool,
     pub(crate) deadline_ms: Option<u64>,
+    /// The newest descriptor state accepted for this community (anti-rollback, §4.3).
+    pub(crate) accepted: Option<AcceptedState>,
+    /// The newest verified descriptor and delegation (the welcome's, or the genesis).
+    pub(crate) pair: Option<Box<ValidPair>>,
 }
 
 impl Link {
@@ -151,6 +183,8 @@ impl Link {
             loading: 0,
             dirty: false,
             deadline_ms: None,
+            accepted: None,
+            pair: None,
         }
     }
 

@@ -1667,7 +1667,7 @@ dependencies = [
 [[package]]
 name = "zaun-community-engine"
 version = "0.1.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=aa01f8a8946365c2821ac92b8ba51274bf878dbd#aa01f8a8946365c2821ac92b8ba51274bf878dbd"
+source = "git+https://github.com/zaunchat/zaun-community?rev=180d9f42178917db09d35c0492e8b116ad9ca874#180d9f42178917db09d35c0492e8b116ad9ca874"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1679,7 +1679,7 @@ dependencies = [
 [[package]]
 name = "zaun-community-protocol"
 version = "0.1.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=aa01f8a8946365c2821ac92b8ba51274bf878dbd#aa01f8a8946365c2821ac92b8ba51274bf878dbd"
+source = "git+https://github.com/zaunchat/zaun-community?rev=180d9f42178917db09d35c0492e8b116ad9ca874#180d9f42178917db09d35c0492e8b116ad9ca874"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -1700,9 +1700,12 @@ dependencies = [
 [[package]]
 name = "zaun-host"
 version = "0.1.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=aa01f8a8946365c2821ac92b8ba51274bf878dbd#aa01f8a8946365c2821ac92b8ba51274bf878dbd"
+source = "git+https://github.com/zaunchat/zaun-community?rev=180d9f42178917db09d35c0492e8b116ad9ca874#180d9f42178917db09d35c0492e8b116ad9ca874"
 dependencies = [
+ "argon2",
+ "chacha20poly1305",
  "crossbeam-channel",
+ "getrandom 0.3.4",
  "rusqlite",
  "serde",
  "serde_json",

@@ -3,4 +3,7 @@
 mod attachments;
 mod members;
 mod messages;
+mod moves;
 mod structure;
+
+pub use moves::HandOff;

@@ -167,7 +167,12 @@ impl Community {
             | Event::ReportUpdated(_)
             | Event::SignalTyping(_)
             | Event::SignalPresence(_)
-            | Event::AttachmentUpdated(_) => {}
+            | Event::AttachmentUpdated(_)
+            | Event::VoiceJoined(_)
+            | Event::VoiceLeft(_)
+            | Event::VoiceUpdated(_)
+            | Event::VoiceSignal(_)
+            | Event::VoiceKeys(_) => {}
         }
     }
 }

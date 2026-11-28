@@ -47,7 +47,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::Removed { community, reason } => {
                 println!("removed from {}: {reason:?}", community.to_b64());
             }
+            Event::Moved { community, host } => {
+                println!("{} moved to host {}", community.to_b64(), host.to_b64());
+            }
             Event::Update { .. }
+            | Event::Moving { .. }
+            | Event::MoveRefused { .. }
             | Event::Disconnected(_)
             | Event::Offline(_)
             | Event::Warning(_) => {}

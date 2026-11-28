@@ -4,6 +4,7 @@ mod answers;
 mod connect;
 mod files;
 mod inbound;
+mod moves;
 mod restore;
 mod run;
 mod state;

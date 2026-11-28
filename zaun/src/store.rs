@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zaun_community_protocol::crypto::{SECRET_KEY_LEN, SecretKey};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId};
+use zaun_community_protocol::keys::PublicKey;
+use zaun_community_protocol::signed::{AcceptedState, DelegationRef};
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
@@ -23,6 +25,65 @@ pub(crate) struct Saved {
     pub(crate) member_id: MemberId,
     pub(crate) member_seq: u64,
     pub(crate) channel_seqs: Vec<(ChannelId, u64)>,
+    /// The newest descriptor and delegation this client accepted (anti-rollback, §4.3 rule 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) accepted: Option<SavedAccepted>,
+    /// A move to a new host not finished yet; a restart carries on with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) moving: Option<SavedMove>,
+}
+
+/// [`AcceptedState`] as saved: hashes and counters, nothing secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedAccepted {
+    revision: u64,
+    descriptor_hash: [u8; 32],
+    delegation: Option<(u64, [u8; 32])>,
+    rotation_seq: u64,
+    root_hash: [u8; 32],
+    min_suite: u8,
+}
+
+impl From<&AcceptedState> for SavedAccepted {
+    fn from(a: &AcceptedState) -> Self {
+        Self {
+            revision: a.revision,
+            descriptor_hash: a.descriptor_hash,
+            delegation: a.delegation.map(|d| (d.epoch, d.delegation_hash)),
+            rotation_seq: a.rotation_seq,
+            root_hash: a.root_key_hash,
+            min_suite: a.min_suite,
+        }
+    }
+}
+
+impl SavedAccepted {
+    pub(crate) fn state(&self) -> AcceptedState {
+        AcceptedState {
+            revision: self.revision,
+            descriptor_hash: self.descriptor_hash,
+            delegation: self
+                .delegation
+                .map(|(epoch, delegation_hash)| DelegationRef {
+                    epoch,
+                    delegation_hash,
+                }),
+            rotation_seq: self.rotation_seq,
+            root_key_hash: self.root_hash,
+            min_suite: self.min_suite,
+        }
+    }
+}
+
+/// Where a community is moving: the new host and its addresses, as the root key signed them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedMove {
+    /// The new host's public key (not a secret).
+    #[serde(rename = "host")]
+    pub(crate) host_public: PublicKey,
+    pub(crate) addresses: Vec<String>,
+    /// The delegation epoch that names it; `None` when the owner said so directly.
+    pub(crate) epoch: Option<u64>,
 }
 
 /// The `zaun/` directory of a client.
@@ -145,6 +206,8 @@ mod tests {
             member_id: MemberId::from_bytes([9; 16]),
             member_seq: 41,
             channel_seqs: vec![(ChannelId::from_bytes([1; 16]), 12)],
+            accepted: None,
+            moving: None,
         }
     }
 
@@ -192,5 +255,47 @@ mod tests {
         assert!(!text.contains("key"), "{text}");
         store.remove(&community).unwrap();
         assert!(store.load_all().is_empty());
+    }
+
+    #[test]
+    fn the_accepted_state_and_a_move_round_trip_and_older_files_still_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        let community = CommunityId::from_bytes([5; 32]);
+        let accepted = AcceptedState {
+            revision: 3,
+            descriptor_hash: [1; 32],
+            delegation: Some(DelegationRef {
+                epoch: 2,
+                delegation_hash: [2; 32],
+            }),
+            rotation_seq: 0,
+            root_key_hash: [3; 32],
+            min_suite: 1,
+        };
+        let host = SecretKey::generate().unwrap().public_key();
+        let mut s = saved(community);
+        s.accepted = Some(SavedAccepted::from(&accepted));
+        s.moving = Some(SavedMove {
+            host_public: host.clone(),
+            addresses: vec!["simplex:/contact#/?v=2".into()],
+            epoch: Some(2),
+        });
+        store.save(&s).unwrap();
+        let back = store.load_all().pop().unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.accepted.unwrap().state(), accepted);
+        assert_eq!(back.moving.unwrap().host_public, host);
+
+        // A state.json written before moves existed has neither field.
+        let dir = tmp.path().join("zaun").join(community.to_b64());
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("state.json")).unwrap()).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("accepted");
+        o.remove("moving");
+        fs::write(dir.join("state.json"), serde_json::to_vec(&v).unwrap()).unwrap();
+        let old = store.load_all().pop().unwrap();
+        assert_eq!((old.accepted, old.moving), (None, None));
     }
 }

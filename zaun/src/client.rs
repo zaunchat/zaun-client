@@ -197,6 +197,14 @@ impl Client {
         self.inner.dir.clone()
     }
 
+    pub(crate) fn command_timeout(&self) -> Duration {
+        self.inner.timeout
+    }
+
+    pub(crate) fn join_timeout(&self) -> Duration {
+        self.inner.join_timeout
+    }
+
     pub(crate) fn transfer_timeout(&self) -> Duration {
         self.inner.transfer_timeout
     }

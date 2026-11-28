@@ -6,6 +6,7 @@ use zaun_community_protocol::client::{ClientEvent, Response, member};
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::command::{community, invite};
 use zaun_community_protocol::ids::{CommunityId, MemberId};
+use zaun_community_protocol::signed::{ValidPair, validate_pair};
 
 use super::connect::{fail, fail_waiters};
 use super::run::Driver;
@@ -20,6 +21,9 @@ impl Driver {
         match event {
             ClientEvent::Welcome(w) => self.welcomed(friend, w.host_challenge),
             ClientEvent::WelcomeRejected(e) => {
+                if let Some(c) = self.move_on(friend) {
+                    return self.move_rejected(friend, c, &e);
+                }
                 if let Some(link) = self.links.remove(&friend) {
                     let _ = self.sx.remove_friend(friend);
                     if let Some(p) = link.purpose {
@@ -30,6 +34,11 @@ impl Driver {
             }
             ClientEvent::Response(r) => self.answered(friend, r),
             ClientEvent::GaveUp { request_id, kind } => {
+                if kind == "session.hello"
+                    && let Some(c) = self.move_on(friend)
+                {
+                    return self.move_retry(c);
+                }
                 if let Some(w) = self
                     .links
                     .get_mut(&friend)
@@ -62,6 +71,10 @@ impl Driver {
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
+        if let Some(pair) = link.session.community() {
+            link.accepted = Some(pair.state().clone());
+            link.pair = Some(Box::new(pair.clone()));
+        }
         let sent = match link.purpose.take() {
             Some(Purpose::Join {
                 link: inv,
@@ -98,11 +111,19 @@ impl Driver {
                 )
                 .and_then(|g| {
                     owner::create_body(&g, &key, challenge, display_name, now)
-                        .map(|body| (g.community_id(), body))
+                        .map(|body| (g.community_id(), body, genesis_pair(&g, now)))
                 });
                 match made {
-                    Ok((cid, body)) => match link.session.send(&body, Some(cid), None, now) {
-                        Ok(id) => Some((id, Waiter::Created { root, key, reply })),
+                    Ok((cid, body, pair)) => match link.session.send(&body, Some(cid), None, now) {
+                        Ok(id) => Some((
+                            id,
+                            Waiter::Created {
+                                root,
+                                key,
+                                pair,
+                                reply,
+                            },
+                        )),
                         Err(e) => {
                             let _ = reply.send(Err(Error::Protocol(e.to_string())));
                             None
@@ -114,6 +135,7 @@ impl Driver {
                     }
                 }
             }
+            Some(Purpose::Move(c)) => return self.move_welcomed(friend, c),
             Some(Purpose::Resume) | None => {
                 self.note_host(friend);
                 self.snapshot(friend);
@@ -152,7 +174,18 @@ impl Driver {
                     });
                 let _ = reply.send(result);
             }
-            Waiter::Created { root, key, reply } => {
+            Waiter::Created {
+                root,
+                key,
+                pair,
+                reply,
+            } => {
+                if let Some(link) = self.links.get_mut(&friend)
+                    && let Some(pair) = pair
+                {
+                    link.accepted = Some(pair.state().clone());
+                    link.pair = Some(pair);
+                }
                 let result = r
                     .decode::<community::Create>()
                     .map_err(|e| refused("community.create", e))
@@ -163,6 +196,13 @@ impl Driver {
                 let _ = reply.send(result);
             }
             Waiter::Snapshot(part) => self.snapshot_page(friend, part, &r),
+            Waiter::Reauth(c) => self.reauthed(friend, c, &r),
+            Waiter::HandOff {
+                community,
+                host,
+                made,
+                reply,
+            } => self.handed_off(community, host, *made, &reply, &r),
         }
     }
 
@@ -192,7 +232,7 @@ impl Driver {
     }
 
     /// Copies what the host's last welcome said about attachments into the cache.
-    fn note_host(&self, friend: i64) {
+    pub(crate) fn note_host(&self, friend: i64) {
         let Some(link) = self.links.get(&friend) else {
             return;
         };
@@ -227,6 +267,14 @@ impl Driver {
             }
         }
     }
+}
+
+/// The genesis pair as a verifier sees it: a creator's session is unbound at its welcome, so
+/// it never verified one, and a hand-off or a descriptor update starts from this.
+fn genesis_pair(g: &owner::Genesis, now: u64) -> Option<Box<ValidPair>> {
+    let c = g.community_id();
+    let (d, l) = (g.descriptor.to_json(), g.delegation.to_json());
+    validate_pair(&c, &d, &l, &[], None, now).ok().map(Box::new)
 }
 
 pub(crate) fn request_part(

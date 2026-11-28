@@ -40,6 +40,7 @@ mod wire;
 #[cfg(test)]
 mod cache_tests;
 
+pub use api::HandOff;
 pub use budget::TEXT_BUDGET;
 pub use builder::ClientBuilder;
 pub use cache::Community;

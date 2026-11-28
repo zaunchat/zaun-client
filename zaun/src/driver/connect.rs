@@ -96,12 +96,23 @@ impl Driver {
                 reply,
             } => self.expect(community, *attachment, dest, reply),
             Request::Forget(id) => self.forget(id),
+            Request::Follow {
+                community,
+                host,
+                reply,
+            } => self.follow(community, host, reply),
+            Request::HandOff {
+                community,
+                host,
+                root,
+                reply,
+            } => self.hand_off(community, &host, &root, reply),
             Request::Stop => {}
         }
     }
 
     /// Asks SimpleX to connect to a host address; the next new friend is that host.
-    fn dial(&mut self, address: &str, purpose: Purpose) {
+    pub(crate) fn dial(&mut self, address: &str, purpose: Purpose) {
         if self.pending.is_some() {
             fail(
                 purpose,
@@ -125,10 +136,22 @@ impl Driver {
             return self.changed(friend, pq);
         }
         let Some(pending) = self.pending.take() else {
+            // A new host that accepted after its dial timed out: a waiting move takes it, and
+            // the welcome still has to prove that host's key.
+            if pq && let Some(c) = self.unconnected_move() {
+                let deadline = self.now() + self.join_timeout_ms;
+                self.move_opened(friend, c, deadline);
+            }
             return;
         };
         if !pq {
             let _ = self.sx.remove_friend(friend);
+            if let Purpose::Move(c) = pending.purpose {
+                self.emit(crate::Event::Warning(
+                    "the new host's connection is not post-quantum; refused".into(),
+                ));
+                return self.move_retry(c);
+            }
             return fail(pending.purpose, Error::NotPostQuantum);
         }
         let session = match &pending.purpose {
@@ -139,6 +162,7 @@ impl Driver {
                 session(ExpectedHost::Key(host.public_key.clone()), |_| {})
             }
             Purpose::Resume => return,
+            Purpose::Move(c) => return self.move_opened(friend, *c, pending.deadline_ms),
         };
         let mut link = Link::new(friend, session, Some(pending.purpose));
         link.deadline_ms = Some(pending.deadline_ms);
@@ -173,6 +197,10 @@ impl Driver {
     }
 
     pub(crate) fn closed(&mut self, friend: i64) {
+        if let Some(c) = self.move_on(friend) {
+            self.links.remove(&friend);
+            return self.move_closed(c);
+        }
         let Some(link) = self.links.remove(&friend) else {
             return;
         };
@@ -193,10 +221,14 @@ impl Driver {
         if self.pending.as_ref().is_some_and(|p| now >= p.deadline_ms)
             && let Some(p) = self.pending.take()
         {
-            fail(
-                p.purpose,
-                Error::Timeout("the host to accept the connection"),
-            );
+            if let Purpose::Move(c) = p.purpose {
+                self.move_retry(c);
+            } else {
+                fail(
+                    p.purpose,
+                    Error::Timeout("the host to accept the connection"),
+                );
+            }
         }
         let late: Vec<i64> = self
             .links
@@ -207,7 +239,9 @@ impl Driver {
         for friend in late {
             if let Some(link) = self.links.remove(&friend) {
                 let _ = self.sx.remove_friend(friend);
-                if let Some(purpose) = link.purpose {
+                if let Some(Purpose::Move(c)) = link.purpose {
+                    self.move_closed(c);
+                } else if let Some(purpose) = link.purpose {
                     fail(purpose, Error::Timeout("the host's welcome"));
                 }
                 fail_waiters(link.waiters, || {
@@ -223,7 +257,7 @@ pub(crate) fn fail(purpose: Purpose, error: Error) {
         Purpose::Join { reply, .. } | Purpose::Create { reply, .. } => {
             let _ = reply.send(Err(error));
         }
-        Purpose::Resume => {}
+        Purpose::Resume | Purpose::Move(_) => {}
     }
 }
 
@@ -239,7 +273,10 @@ pub(crate) fn fail_waiters(
             Waiter::Joined { reply, .. } | Waiter::Created { reply, .. } => {
                 let _ = reply.send(Err(error()));
             }
-            Waiter::Snapshot(_) => {}
+            Waiter::HandOff { reply, .. } => {
+                let _ = reply.send(Err(error()));
+            }
+            Waiter::Snapshot(_) | Waiter::Reauth(_) => {}
         }
     }
 }

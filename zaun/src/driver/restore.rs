@@ -8,10 +8,20 @@ use super::run::Driver;
 use super::state::{Link, Purpose};
 use crate::cache::Community;
 use crate::event::Event;
+use crate::store::SavedAccepted;
 
 impl Driver {
     pub(crate) fn restore(&mut self) {
         for saved in self.store.load_all() {
+            let owner = self.store.load_key(&saved.community_id, "root.key").is_ok();
+            if let Some(moving) = &saved.moving {
+                if let Ok(mut cache) = self.cache.lock() {
+                    let c = Community::new(saved.community_id, saved.member_id, owner);
+                    cache.insert(saved.community_id, c);
+                }
+                self.resume_move(&saved, moving);
+                continue;
+            }
             let Some(friend) = self.sx.friend(saved.friend) else {
                 self.emit(Event::Disconnected(saved.community_id));
                 continue;
@@ -23,12 +33,12 @@ impl Driver {
             let mut s = session(ExpectedHost::Id(saved.host_id), |c| {
                 c.community_id = Some(saved.community_id);
                 c.binding = Some(binding);
+                c.accepted = saved.accepted.as_ref().map(SavedAccepted::state);
             });
             s.cursors_mut().set_member(saved.member_seq);
             for (channel, seq) in &saved.channel_seqs {
                 s.cursors_mut().set_channel(*channel, *seq);
             }
-            let owner = self.store.load_key(&saved.community_id, "root.key").is_ok();
             if let Ok(mut cache) = self.cache.lock() {
                 let c = Community::new(saved.community_id, saved.member_id, owner);
                 cache.insert(saved.community_id, c);

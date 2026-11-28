@@ -2,7 +2,7 @@
 
 use zaun_community_protocol::command::object::Attachment;
 use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
-use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, MessageId};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId, MessageId};
 
 /// A new message in a channel this member can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +52,31 @@ pub enum Event {
         community: CommunityId,
         /// Why.
         reason: RemovalReason,
+    },
+    /// The community's owner handed it to a new host (a verified descriptor update, or
+    /// [`Client::follow`](crate::Client::follow)); this client is moving there and retries
+    /// until that host has the community.
+    Moving {
+        /// The community.
+        community: CommunityId,
+        /// The new host.
+        host: HostId,
+    },
+    /// This client re-authenticated at the community's new host with the same member id,
+    /// resumed from its own cursors and dropped the old host.
+    Moved {
+        /// The community.
+        community: CommunityId,
+        /// The new host.
+        host: HostId,
+    },
+    /// The new host refused this member (`BANNED`, `NOT_FOUND` or `FORBIDDEN`); the move is
+    /// given up and the community stays saved as it was.
+    MoveRefused {
+        /// The community.
+        community: CommunityId,
+        /// The host's error code.
+        code: String,
     },
     /// The connection to a community's host closed; the community stays saved.
     Disconnected(CommunityId),

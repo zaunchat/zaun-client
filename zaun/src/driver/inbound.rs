@@ -7,7 +7,7 @@ use zaun_community_protocol::event::Event as Catalogue;
 use super::answers::request_part;
 use super::run::Driver;
 use crate::event::{Event, Message};
-use crate::store::Saved;
+use crate::store::{Saved, SavedAccepted};
 
 impl Driver {
     pub(crate) fn on_event(&mut self, friend: i64, received: ReceivedEvent) {
@@ -27,6 +27,9 @@ impl Driver {
                 community,
                 reason: removed.reason,
             });
+        }
+        if let Catalogue::DescriptorUpdated(d) = &event {
+            self.descriptor_updated(friend, community, d);
         }
         if let Catalogue::AttachmentUpdated(a) = &event {
             self.upload_settled(a);
@@ -112,6 +115,8 @@ impl Driver {
                 member_id: member,
                 member_seq: l.session.cursors().member(),
                 channel_seqs: l.channel_seqs(&channels),
+                accepted: l.accepted.as_ref().map(SavedAccepted::from),
+                moving: self.moves.get(&c).map(super::moves::Move::saved),
             })
         });
         if let Some(saved) = me {

@@ -61,8 +61,9 @@ file holds no secrets, so a restarted client reconnects on its own.
 | Attachments | `upload`, `send_with_attachments`, `download` |
 | Structure | `create_channel`, `delete_channel`, `create_role`, `delete_role`, `create_invite` |
 | Members | `fetch_members`, `set_roles`, `kick`, `ban`, `timeout` |
+| Moving hosts | `hand_off` (owner), `follow`; members follow a hand-off by themselves |
 | Permissions | `community.can(member, channel, bits)` and `community.permissions(...)` |
-| Anything else | `command(...)` sends any of the protocol's 62 commands, typed |
+| Anything else | `command(...)` sends any of the protocol's 69 commands, typed |
 
 Events arrive from `events()` (blocking) or `next_event(timeout)`:
 
@@ -70,6 +71,8 @@ Events arrive from `events()` (blocking) or `next_event(timeout)`:
 - `Message`: a new message.
 - `Update`: any other change.
 - `Removed`: you were kicked, banned, or you left.
+- `Moving`, `Moved` and `MoveRefused`: the owner moved the community to a new host; the
+  client reconnects there with the same member id and carries on from its own cursors.
 - `Disconnected`, `Offline` and `Warning`: connection problems and things safely ignored.
 
 **Attachments** travel as SimpleX files over the same post-quantum connection; XFTP
@@ -134,8 +137,7 @@ This is the first version, and the API may still change.
 Not done yet:
 
 - joining two communities that live on the same host;
-- voice;
-- keeping the host's anti-rollback state across restarts.
+- voice.
 
 Unofficial and unaudited: it is not affiliated with SimpleX Chat Ltd, and it has not had a
 security review.

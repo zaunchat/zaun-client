@@ -7,11 +7,12 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, TrySendError, select, unbounded};
 use simplex_client::engine::{Clock, SystemClock};
 
+use super::moves::Move;
 use super::state::{DownloadWait, Link, Pending, Request, Shared, UploadWait};
 use crate::event::Event;
 use crate::store::Store;
 use crate::wire::{self, Wire};
-use zaun_community_protocol::ids::AttachmentId;
+use zaun_community_protocol::ids::{AttachmentId, CommunityId};
 
 const TICK: Duration = Duration::from_millis(100);
 /// How often changed cursors are written to `state.json`.
@@ -29,6 +30,8 @@ pub(crate) struct Driver {
     pub(crate) join_timeout_ms: u64,
     pub(crate) uploads: HashMap<AttachmentId, UploadWait>,
     pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
+    /// Communities following their owner to a new host.
+    pub(crate) moves: HashMap<CommunityId, Move>,
     clock: SystemClock,
     last_save_ms: u64,
 }
@@ -63,6 +66,7 @@ pub(crate) fn spawn(
         join_timeout_ms,
         uploads: HashMap::new(),
         downloads: HashMap::new(),
+        moves: HashMap::new(),
         clock: SystemClock,
         last_save_ms: 0,
     };
@@ -154,6 +158,7 @@ impl Driver {
             }
         }
         self.expire(now);
+        self.try_moves();
         self.save_all(false);
     }
 
