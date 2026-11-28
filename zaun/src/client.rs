@@ -46,6 +46,8 @@ struct Inner {
     pub(crate) transfer_timeout: Duration,
     /// The XFTP servers this client's uploads go to.
     pub(crate) upload_servers: Vec<simplex_client::xftp::XftpServer>,
+    /// Each community's voice session, which the driver hands the host's voice events.
+    voice: crate::voice::Routes,
 }
 
 impl Drop for Inner {
@@ -89,11 +91,13 @@ impl Client {
         let (requests, rx) = crossbeam_channel::unbounded();
         let (out, events) = bounded(EVENT_QUEUE);
         let cache: Shared = Arc::default();
+        let voice = crate::voice::Routes::default();
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let handle = driver::spawn(
             simplex.clone(),
             Store::new(&b.dir),
             Arc::clone(&cache),
+            Arc::clone(&voice),
             out,
             rx,
             millis(b.join_timeout),
@@ -111,6 +115,7 @@ impl Client {
                 dir: b.dir.clone(),
                 transfer_timeout: b.transfer_timeout,
                 upload_servers: crate::files::upload_servers(&b.relays),
+                voice,
             }),
         })
     }
@@ -211,6 +216,10 @@ impl Client {
 
     pub(crate) fn upload_servers(&self) -> &[simplex_client::xftp::XftpServer] {
         &self.inner.upload_servers
+    }
+
+    pub(crate) fn voice_routes(&self) -> crate::voice::Routes {
+        Arc::clone(&self.inner.voice)
     }
 
     pub(crate) fn send_request(&self, request: Request) {

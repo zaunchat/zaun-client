@@ -23,6 +23,7 @@ impl Driver {
                 cache.remove(&community);
             }
             let _ = self.store.remove(&community);
+            crate::voice::end(&self.voice, community);
             return self.emit(Event::Removed {
                 community,
                 reason: removed.reason,
@@ -38,6 +39,9 @@ impl Driver {
             && let Some(c) = cache.get_mut(&community)
         {
             c.apply(&event);
+        }
+        if crate::voice::route(&self.voice, community, &event) {
+            return;
         }
         let out = match (event, envelope.channel_id, envelope.sequence) {
             (Catalogue::MessageCreated(m), Some(channel), Some(sequence)) => {

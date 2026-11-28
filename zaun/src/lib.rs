@@ -35,6 +35,7 @@ mod event;
 pub mod files;
 mod perms;
 mod store;
+mod voice;
 mod wire;
 
 #[cfg(test)]
@@ -47,6 +48,7 @@ pub use cache::Community;
 pub use client::Client;
 pub use error::{Error, Result};
 pub use event::{Event, Message};
+pub use voice::{VoiceEvent, VoiceOptions, VoiceSession};
 
 /// The Zaun community protocol: ids, commands, events, permission bits and the client session.
 pub use zaun_community_protocol as protocol;

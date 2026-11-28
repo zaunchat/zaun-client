@@ -22,6 +22,8 @@ pub(crate) struct Driver {
     pub(crate) sx: simplex_client::Client,
     pub(crate) store: Store,
     pub(crate) cache: Shared,
+    /// Voice sessions, by community: they take the host's voice events.
+    pub(crate) voice: crate::voice::Routes,
     pub(crate) out: Sender<Event>,
     /// Links by SimpleX friend id; one leaves when its connection closes or the member is
     /// removed.
@@ -41,6 +43,7 @@ pub(crate) fn spawn(
     sx: simplex_client::Client,
     store: Store,
     cache: Shared,
+    voice: crate::voice::Routes,
     out: Sender<Event>,
     requests: Receiver<Request>,
     join_timeout_ms: u64,
@@ -60,6 +63,7 @@ pub(crate) fn spawn(
         sx,
         store,
         cache,
+        voice,
         out,
         links: HashMap::new(),
         pending: None,

@@ -39,6 +39,10 @@ pub enum Error {
     /// A file transfer failed (an attachment upload or download).
     #[error("attachment: {0}")]
     Transfer(&'static str),
+    /// A voice session could not start or was refused locally (already in voice, a host
+    /// media policy this client does not accept).
+    #[error("voice: {0}")]
+    Voice(String),
     /// The local store could not be read or written.
     #[error("store: {0}")]
     Store(String),
