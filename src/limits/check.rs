@@ -28,6 +28,19 @@ fn text_fits(text: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Most bytes in the caller's name for a file put up once (`Request::UploadFile`).
+pub const MAX_UPLOAD_NAME: usize = 128;
+
+fn upload_name(name: &str) -> Result<(), Refusal> {
+    if name.is_empty() || name.len() > MAX_UPLOAD_NAME {
+        return refuse(
+            ErrorCode::RequestFailed,
+            "an upload's name is 1 to 128 bytes",
+        );
+    }
+    Ok(())
+}
+
 /// Checks what a request carries against the limits that need no state: the reaction set,
 /// text size, the mention count in a group and a new group's name (trimmed, as the engine
 /// keeps it). The engine checks the rest (roles, preferences, the reactions already given,
@@ -71,6 +84,11 @@ pub fn check(request: &Request) -> Result<(), Refusal> {
                 return refuse(ErrorCode::RequestFailed, why);
             }
             text_fits(fallback_text)
+        }
+        Request::UploadFile { name, .. } | Request::DeleteUpload { name } => upload_name(name),
+        Request::SendUploaded { name, text, .. } => {
+            upload_name(name)?;
+            text_fits(text)
         }
         Request::Edit { text, .. }
         | Request::SendFile { text, .. }

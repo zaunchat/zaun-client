@@ -7,6 +7,8 @@ use crate::smp::system_wall_clock;
 pub(super) const ATTEMPTS: usize = 3;
 /// Recipient keys one FNEW or FADD carries (Agent's `xftpMaxRecipientsPerRequest`).
 pub(super) const MAX_PER_REQUEST: usize = 200;
+/// Most recipients one `add_recipients` call adds to a file already up.
+pub const MAX_ADDED: usize = MAX_PER_REQUEST;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClientConfig {

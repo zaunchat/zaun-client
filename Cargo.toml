@@ -74,8 +74,12 @@ wasm-bindgen-futures = "0.4"
 [workspace]
 members = [".", "zaun"]
 
-# zaun-host (a dev-dependency of zaun-client's live test) asks for simplex-client from git; this
-# fork's own copy serves it, so a build links one SimpleX client and one SQLite.
+# zaun-host (a dev-dependency of zaun-client's live test) asks for simplex-client from git: this
+# fork since it sends a file once to many members, upstream before. This fork's own copy serves
+# both, so a build links one SimpleX client and one SQLite.
+[patch."https://github.com/zaunchat/zaun-client"]
+simplex-client = { path = "." }
+
 [patch."https://github.com/abdulrahman1s/simplex-client"]
 simplex-client = { path = "." }
 

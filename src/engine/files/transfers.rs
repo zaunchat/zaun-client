@@ -32,6 +32,21 @@ impl FileKey {
     pub const fn chat(self) -> ChatRef {
         chat_of(self.friend)
     }
+
+    /// A file put up once (`Request::UploadFile`), numbered `id`: no conversation's, since
+    /// friends and groups count from 1.
+    #[must_use]
+    pub const fn shared(id: i64) -> Self {
+        Self {
+            friend: 0,
+            item: id,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_shared(self) -> bool {
+        self.friend == 0
+    }
 }
 
 /// The number a conversation's file records and jobs are keyed by (`FileKey::friend`).
@@ -85,6 +100,35 @@ pub struct DownloadReq {
     pub cancel: Arc<AtomicBool>,
 }
 
+/// More recipients for a file put up once: `count` new descriptions made with the sender's.
+#[cfg_attr(
+    not(feature = "native"),
+    allow(dead_code, reason = "read by the XFTP transfers, which need threads")
+)]
+pub struct AddReq {
+    pub key: FileKey,
+    pub job: u64,
+    pub sender: FileDescription,
+    pub count: usize,
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// Why recipients were not added; `gone` when the servers no longer have the file.
+#[derive(Debug)]
+pub struct AddFailed {
+    pub gone: bool,
+    pub detail: String,
+}
+
+/// What a file put up once made: the sender's description, kept to add recipients and to
+/// delete the file, and the spare recipient descriptions.
+#[derive(Debug)]
+pub struct SharedSent {
+    pub sender: String,
+    pub descriptions: Vec<String>,
+    pub expires: Option<i64>,
+}
+
 /// What an upload made for the friend.
 #[derive(Debug)]
 pub struct Sent {
@@ -125,12 +169,28 @@ pub enum FileDone {
         job: u64,
         result: Result<PathBuf, String>,
     },
+    /// A file put up once (`FileKey::shared`).
+    SharedUploaded {
+        key: FileKey,
+        job: u64,
+        result: Result<SharedSent, String>,
+    },
+    /// New recipient descriptions for a file put up once.
+    RecipientsAdded {
+        key: FileKey,
+        job: u64,
+        result: Result<Vec<String>, AddFailed>,
+    },
 }
 
 /// The network side of files. Each call returns at once; the result arrives on `tx`.
 pub trait Transfers: Send {
     fn upload(&mut self, req: UploadReq, tx: Sender<JobDone>);
     fn download(&mut self, req: DownloadReq, tx: Sender<JobDone>);
+    fn add_recipients(&mut self, req: AddReq, tx: Sender<JobDone>);
+    /// Takes a file off the servers with its sender description; nothing comes back, and a
+    /// file the servers dropped already is fine.
+    fn delete_remote(&mut self, sender: FileDescription);
 }
 
 /// Before the start has set files up: every transfer fails at once.
@@ -155,4 +215,18 @@ impl Transfers for NoTransfers {
             result,
         })); // the engine is gone
     }
+
+    fn add_recipients(&mut self, req: AddReq, tx: Sender<JobDone>) {
+        let result = Err(AddFailed {
+            gone: false,
+            detail: "files are not set up".to_owned(),
+        });
+        let _ = tx.send(JobDone::File(FileDone::RecipientsAdded {
+            key: req.key,
+            job: req.job,
+            result,
+        })); // the engine is gone
+    }
+
+    fn delete_remote(&mut self, _sender: FileDescription) {}
 }

@@ -5,9 +5,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crossbeam_channel::Sender;
 
-use crate::engine::files::transfers::{DownloadReq, Sent, UploadReq};
+use crate::engine::files::transfers::{
+    AddFailed, AddReq, DownloadReq, Sent, SharedSent, UploadReq,
+};
 use crate::engine::files::{FileDone, FileKey, Transfers};
 use crate::engine::jobs::JobDone;
+use crate::xftp::description::FileDescription;
 
 #[derive(Debug, Default)]
 pub struct Script {
@@ -25,6 +28,12 @@ pub struct Script {
     pub flags: Vec<(FileKey, Arc<std::sync::atomic::AtomicBool>)>,
     /// The run number of each job started, in order.
     pub jobs: Vec<u64>,
+    /// The recipients each `add_recipients` asked for, in order.
+    pub adds: Vec<usize>,
+    /// An `add_recipients` answers that the servers no longer have the file.
+    pub gone: bool,
+    /// Files taken off the servers.
+    pub deleted: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -45,6 +54,21 @@ impl Transfers for Fake {
             s.flags.push((key, req.cancel));
             (s.hold, s.fail, s.description.clone())
         });
+        if !hold && key.is_shared() {
+            let result = if fail {
+                Err("no server".to_owned())
+            } else {
+                Ok(SharedSent {
+                    sender: sender_description(),
+                    descriptions: (1..=4).map(|n| format!("{description}#{n}")).collect(),
+                    expires: Some(1_800_000_000),
+                })
+            };
+            let job = req.job;
+            let done = FileDone::SharedUploaded { key, job, result };
+            tx.send(JobDone::File(done)).unwrap();
+            return;
+        }
         if !hold {
             let result = if fail {
                 Err("no server".to_owned())
@@ -61,6 +85,28 @@ impl Transfers for Fake {
             }))
             .unwrap();
         }
+    }
+
+    fn add_recipients(&mut self, req: AddReq, tx: Sender<JobDone>) {
+        if self.with(|s| s.hold) {
+            self.with(|s| {
+                s.adds.push(req.count);
+                s.jobs.push(req.job);
+            });
+            return;
+        }
+        let result = self.add(&req);
+        let (key, job) = (req.key, req.job);
+        tx.send(JobDone::File(FileDone::RecipientsAdded {
+            key,
+            job,
+            result,
+        }))
+        .unwrap();
+    }
+
+    fn delete_remote(&mut self, _sender: FileDescription) {
+        self.with(|s| s.deleted += 1);
     }
 
     fn download(&mut self, req: DownloadReq, tx: Sender<JobDone>) {
@@ -89,4 +135,32 @@ impl Transfers for Fake {
             .unwrap();
         }
     }
+}
+
+impl Fake {
+    fn add(&self, req: &AddReq) -> Result<Vec<String>, AddFailed> {
+        self.with(|s| {
+            s.adds.push(req.count);
+            s.jobs.push(req.job);
+            if s.gone || s.fail {
+                let detail = "no file".to_owned();
+                return Err(AddFailed {
+                    gone: s.gone,
+                    detail,
+                });
+            }
+            let first: usize = s.adds.iter().sum::<usize>() - req.count + 5;
+            let d = &s.description;
+            Ok((first..first + req.count)
+                .map(|n| format!("{d}#{n}"))
+                .collect())
+        })
+    }
+}
+
+/// A sender description the engine can read back, for adding recipients and deleting.
+pub fn sender_description() -> String {
+    let mut fd = FileDescription::parse(&super::known()).unwrap();
+    fd.party = crate::xftp::description::Party::Sender;
+    crate::xftp::description::encode_description(&fd)
 }

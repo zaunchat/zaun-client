@@ -1,8 +1,9 @@
 //! Transfers handed to a runner outside the engine, for a client without threads: each request with the channel its result goes to.
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use super::transfers::{DownloadReq, FileDone, Transfers, UploadReq};
+use super::transfers::{AddFailed, AddReq, DownloadReq, FileDone, Transfers, UploadReq};
 use crate::engine::jobs::JobDone;
+use crate::xftp::description::FileDescription;
 
 pub enum FileJob {
     Upload(UploadReq),
@@ -37,4 +38,21 @@ impl Transfers for QueuedTransfers {
             let _ = tx.send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
         }
     }
+
+    /// The runner has no `FADD` yet: a file put up once serves only its spare recipients here.
+    fn add_recipients(&mut self, req: AddReq, tx: Sender<JobDone>) {
+        let result = Err(AddFailed {
+            gone: false,
+            detail: "adding recipients is not available in this build".to_owned(),
+        });
+        let (key, job) = (req.key, req.job);
+        let _ = tx.send(JobDone::File(FileDone::RecipientsAdded {
+            key,
+            job,
+            result,
+        })); // the engine is gone
+    }
+
+    /// Left to expire on the servers: the runner has no `FDEL` job.
+    fn delete_remote(&mut self, _sender: FileDescription) {}
 }

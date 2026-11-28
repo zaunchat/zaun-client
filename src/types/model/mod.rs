@@ -18,6 +18,7 @@ mod preview;
 pub mod profile;
 pub mod send_status;
 pub mod stream;
+pub mod upload;
 
 pub use body::{CallKind, CallRecord, ChatNotice, FileState, Media, MessageBody, StreamRecord};
 pub use call::{CallKey, CallRequest, CallSignal};
@@ -39,3 +40,4 @@ pub use preview::ChatPreview;
 pub use profile::{ChatProfile, MyStatus, Playing, Presence};
 pub use send_status::SendStatus;
 pub use stream::{StreamRequest, StreamSignal};
+pub use upload::UploadState;

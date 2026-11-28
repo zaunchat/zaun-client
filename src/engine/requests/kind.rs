@@ -13,7 +13,8 @@ pub fn kind_of(r: &Request) -> RequestKind {
         Request::Accept(_) | Request::AcceptIncognito(_) | Request::Reject(_) => K::Answer,
         Request::CreateAddress | Request::DeleteAddress => K::Address,
         Request::Send { .. } => K::Send,
-        Request::SendFile { .. } => K::SendFile,
+        Request::SendFile { .. } | Request::SendUploaded { .. } => K::SendFile,
+        Request::UploadFile { .. } | Request::DeleteUpload { .. } => K::File,
         Request::ReceiveFile { .. }
         | Request::CancelFile { .. }
         | Request::OpenFile { .. }

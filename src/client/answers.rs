@@ -30,6 +30,7 @@ pub(super) fn answers(event: &Event) -> Option<(usize, Option<Want>)> {
         | Event::Preview { .. }
         | Event::OpenFile { .. }
         | Event::Located { .. }
+        | Event::Upload { .. }
         | Event::GroupLink { .. }
         | Event::ChannelRelay { .. }
         | Event::Call(_)

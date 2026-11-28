@@ -20,6 +20,7 @@ mod sending;
 mod settings;
 mod spawn;
 mod stream;
+mod uploads;
 mod waiters;
 
 #[cfg(test)]

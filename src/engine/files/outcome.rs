@@ -1,7 +1,7 @@
 //! What a transfer posts back, however it ran: progress in 5% steps, and the descriptions an upload made (Subscriber.hs `SFPROG`, `SFDONE`).
 use crossbeam_channel::Sender;
 
-use super::transfers::{FileDone, FileKey, Sent, SentToMembers};
+use super::transfers::{FileDone, FileKey, Sent, SentToMembers, SharedSent};
 use crate::engine::jobs::JobDone;
 use crate::xftp::Uploaded;
 use crate::xftp::description::encode_description;
@@ -54,14 +54,22 @@ impl Throttle {
     }
 }
 
-/// An upload's result for the engine: the friend's one description, or one per member
-/// (Subscriber.hs `SFDONE`).
+/// An upload's result for the engine: the friend's one description, one per member
+/// (Subscriber.hs `SFDONE`), or for a file put up once its sender's and spare ones.
 pub(super) fn upload_done(
     key: FileKey,
     job: u64,
     members: Option<usize>,
     up: Result<Uploaded, String>,
 ) -> FileDone {
+    if key.is_shared() {
+        let result = up.map(|u| SharedSent {
+            sender: encode_description(&u.sender),
+            descriptions: u.recipients.iter().map(encode_description).collect(),
+            expires: u.expires,
+        });
+        return FileDone::SharedUploaded { key, job, result };
+    }
     let all = up.map(|u| {
         let all: Vec<String> = u.recipients.iter().map(encode_description).collect();
         (all, u.expires)

@@ -9,8 +9,8 @@ use simplex_client::xftp::description::{
     FileDescription, encode_description, join_description, split_description,
 };
 use simplex_client::xftp::{
-    ClientConfig, Ctl, DownloadParams, UploadParams, XftpError, XftpServer, connect, delete_file,
-    download, upload,
+    ClientConfig, Ctl, DownloadParams, UploadParams, XftpError, XftpServer, add_recipients,
+    connect, delete_file, download, upload,
 };
 
 fn server() -> XftpServer {
@@ -186,4 +186,54 @@ fn a_cancelled_upload_stops_and_leaves_no_temp_file() {
     );
     assert!(matches!(r, Err(XftpError::Cancelled)));
     assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+}
+
+#[test]
+#[ignore = "needs a local xftp-server; set SIMPLEX_TEST_XFTP"]
+fn a_file_up_once_gets_more_recipients_who_each_download_it_and_a_deleted_one_takes_none() {
+    let (work, src) = (dir("added-work"), dir("added-src"));
+    let data = random_vec((5 << 20) | 777).unwrap(); // two chunks
+    let source = src.join("shared.bin");
+    fs::write(&source, &data).unwrap();
+    let servers = [server()];
+    let up = upload(
+        &UploadParams {
+            source: &source,
+            file_name: "shared.bin",
+            work_dir: &work,
+            servers: &servers,
+            recipients: 1,
+            storage_hours: None,
+        },
+        &NOT_CANCELLED,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let added = add_recipients(&up.sender, 3, &NOT_CANCELLED).unwrap();
+    assert_eq!(added.len(), 3);
+    let all: Vec<&FileDescription> = up.recipients.iter().chain(&added).collect();
+    for (i, fd) in all.into_iter().enumerate() {
+        fd.validate().unwrap();
+        let dest = dir(&format!("added-out{i}"));
+        let got = download(
+            &DownloadParams {
+                description: fd,
+                work_dir: &work,
+                dest_dir: &dest,
+                max_size: u64::MAX,
+            },
+            &NOT_CANCELLED,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(&got.path).unwrap(), data, "recipient {i}");
+    }
+    delete_file(&up.sender, &NOT_CANCELLED).unwrap();
+    assert!(
+        matches!(
+            add_recipients(&up.sender, 1, &NOT_CANCELLED),
+            Err(XftpError::Server(_))
+        ),
+        "a deleted file takes no recipients"
+    );
 }

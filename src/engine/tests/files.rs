@@ -8,6 +8,7 @@ mod locate;
 mod receive;
 mod redirect;
 mod send;
+mod shared;
 mod voice;
 
 use std::path::PathBuf;

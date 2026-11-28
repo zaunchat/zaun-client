@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::kind::{ErrorCode, FileKind, RequestKind};
 use crate::types::model::{
     CallSignal, ChatFeatures, ChatGroup, ChatMessage, ChatPreview, ChatProfile, ChatRef, Friend,
-    FriendRequest, GroupMember, SendStatus, StreamSignal,
+    FriendRequest, GroupMember, SendStatus, StreamSignal, UploadState,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +74,11 @@ pub enum Event {
         tag: u64,
         member: Option<i64>,
         status: SendStatus,
+    },
+    /// What became of the file put up once as `name` (`Request::UploadFile`).
+    Upload {
+        name: String,
+        state: UploadState,
     },
     /// Every message of the conversation was deleted here (`Request::ClearChat`).
     Cleared(ChatRef),

@@ -24,6 +24,12 @@ impl<A: AgentPort> Engine<A> {
             FileDone::Downloaded { key, job, result } => {
                 (key, self.on_downloaded(key, job, result))
             }
+            FileDone::SharedUploaded { key, job, result } => {
+                (key, self.on_shared_uploaded(key, job, result))
+            }
+            FileDone::RecipientsAdded { key, job, result } => {
+                (key, self.on_recipients_added(key, job, result))
+            }
         };
         if let Err(e) = outcome {
             self.log.line(format_args!(
@@ -61,6 +67,15 @@ impl<A: AgentPort> Engine<A> {
         if !self.files.finish(key, job) {
             return Ok(());
         }
+        self.settle(key, result)
+    }
+
+    /// A file message's descriptions, or why there are none: they go out, or it fails.
+    pub(super) fn settle(
+        &mut self,
+        key: FileKey,
+        result: Result<(Vec<String>, Option<i64>), String>,
+    ) -> Result<()> {
         let tag = self.files.tags.remove(&key);
         let outcome = match result {
             Ok((descriptions, expires)) => {

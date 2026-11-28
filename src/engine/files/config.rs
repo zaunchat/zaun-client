@@ -52,7 +52,7 @@ impl<A: AgentPort> Engine<A> {
                 self.end_cut_short(chat_of(friend), item, rec)?;
             }
         }
-        Ok(())
+        self.sweep_shared()
     }
 
     #[cfg(feature = "native")]
