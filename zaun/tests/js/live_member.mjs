@@ -2,7 +2,7 @@
 // and a local relay, steered by the Rust test through stdin and stdout. Not run on its own.
 import fs from "node:fs";
 import readline from "node:readline";
-import { Client } from "zaun-client";
+import { Attachment, Client } from "zaun-client";
 
 const env = (k) => {
   const v = process.env[k];
@@ -53,42 +53,39 @@ client.on("change", () => {
   client.save();
   saves += 1;
 });
-const ready = event(client, "ready", () => true, 60000, "ready");
 const community = await client.join(link, "Node member");
-await ready;
 if (saves === 0) throw new Error("no change event while joining");
-say(`joined ${community}`);
+say(`joined ${community.id}`);
 const snapshot = client.save();
+const general = community.channel(channel);
 
-const sent = await client.sendMessage(community, channel, "hello from node");
-say(`sent ${sent.message_id}`);
-const reply = await event(client, "message", (m) => m.reply_to === sent.message_id, 30000, "the reply");
+const sent = await general.send("hello from node");
+say(`sent ${sent.id}`);
+const reply = await event(client, "messageCreate", (m) => m.replyTo === sent.id, 30000, "the reply");
 say(`reply ${reply.content}`);
-if (reply.author !== owner) throw new Error("the reply is not the owner's");
+if (reply.author.id !== owner) throw new Error("the reply is not the owner's");
 
 // Attachments both ways: Node uploads and posts one, then downloads the owner's.
 const note = new TextEncoder().encode("a file from node");
-const uploaded = await client.upload(community, channel, note, "note.txt");
-const posted = await client.sendWithAttachments(community, channel, "with a file", [uploaded]);
-say(`attached ${posted.message_id}`);
-const theirs = await event(client, "message", (m) => m.attachments.length > 0 && m.author === owner, 60000, "the owner's file");
-const got = await client.download(community, channel, theirs.attachments[0]);
-say(`downloaded ${got.name} ${new TextDecoder().decode(got.bytes)}`);
-const tampered = { ...theirs.attachments[0], size: theirs.attachments[0].size + 1 };
+const posted = await general.send({ content: "with a file", files: [{ name: "note.txt", data: note }] });
+say(`attached ${posted.id}`);
+const theirs = await event(client, "messageCreate", (m) => m.attachments.size > 0 && m.authorId === owner, 60000, "the owner's file");
+const file = theirs.attachments.first();
+say(`downloaded ${file.name} ${new TextDecoder().decode(await file.download())}`);
+const tampered = new Attachment(theirs, { ...file.data, size: file.size + 1 });
 try {
-  await client.download(community, channel, tampered);
+  await tampered.download();
   throw new Error("a download that does not match resolved");
 } catch (e) {
   say(`mismatch ${e.code}`);
 }
 
 // The cache and a refusal with the host's code.
-const members = await client.fetchMembers(community);
-say(`members ${members}`);
-const c = client.community(community);
-if (!c.channels[channel] || c.is_owner) throw new Error("the cache is wrong");
+const members = await community.members.fetch();
+say(`members ${members.size}`);
+if (!community.channels.get(channel) || community.isOwner) throw new Error("the cache is wrong");
 try {
-  await client.kick(community, owner, "no");
+  await community.member(owner).kick("no");
   throw new Error("a member kicked the owner");
 } catch (e) {
   say(`refused ${e.code} ${e.command}`);
@@ -96,22 +93,22 @@ try {
 
 // A restart from the snapshot and what changed since: ready again, without a new join.
 const changes = client.saveChanges();
-client.close();
+await client.close();
 fs.writeFileSync(`${dir}/node.snapshot`, snapshot);
 client = await start({ snapshot: fs.readFileSync(`${dir}/node.snapshot`), changes: [changes], commandTimeout: 3000 });
-say(`saved ${client.saved().join(",")}`);
-await event(client, "ready", (r) => r.community === community, 60000, "ready after the restart");
-say(`restored ${client.communities().join(",")}`);
-const back = await client.sendMessage(community, channel, "back from node");
-say(`sent ${back.message_id}`);
+say(`saved ${[...client.saved.keys()].join(",")}`);
+await event(client, "ready", (c) => c.id === community.id, 60000, "ready after the restart");
+say(`restored ${[...client.communities.keys()].join(",")}`);
+const back = await client.community(community.id).channel(channel).send("back from node");
+say(`sent ${back.id}`);
 
 // With the host gone, a command times out.
 await hear("host stopped");
 try {
-  await client.sendMessage(community, channel, "into the void");
+  await client.community(community.id).channel(channel).send("into the void");
   throw new Error("a send without a host resolved");
 } catch (e) {
   say(`late ${e.code}`);
 }
-client.close();
+await client.close();
 process.exit(0);

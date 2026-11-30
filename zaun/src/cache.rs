@@ -23,6 +23,11 @@ pub struct Community {
     pub me: MemberId,
     /// Whether this client is the owner.
     pub is_owner: bool,
+    /// The community's name, from its descriptor as the host's welcome proved it (empty
+    /// until then).
+    pub name: String,
+    /// Its description, from the same descriptor.
+    pub description: Option<String>,
     /// The host-managed profile, once the snapshot has it.
     pub profile: Option<CommunityProfile>,
     /// Channels and categories this member can see.
@@ -42,6 +47,8 @@ impl Community {
             id,
             me,
             is_owner,
+            name: String::new(),
+            description: None,
             profile: None,
             channels: BTreeMap::new(),
             roles: BTreeMap::new(),

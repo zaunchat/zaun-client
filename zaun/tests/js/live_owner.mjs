@@ -2,7 +2,7 @@
 // sets it up, invites a native member and talks with it, then restarts from its own saves.
 // Steered by the Rust test through stdin and stdout. Not run on its own.
 import fs from "node:fs";
-import { Client } from "zaun-client";
+import { Client, Permissions } from "zaun-client";
 
 const env = (k) => {
   const v = process.env[k];
@@ -37,30 +37,33 @@ const keep = (client) => client.on("change", () => fs.writeFileSync(file, client
 
 let client = await start({});
 keep(client);
-const ready = event(client, "ready", () => true, 60000, "ready");
-const community = await client.createCommunity(hostAddress, hostKey, "JS owned", "Node owner");
-await ready;
-if (!client.community(community).is_owner) throw new Error("not the owner");
-say(`created ${community}`);
+const community = await client.createCommunity({ host: hostAddress, hostKey, name: "JS owned", displayName: "Node owner" });
+if (!community.isOwner || community.name !== "JS owned") throw new Error("not the owner, or not named");
+say(`created ${community.id}`);
 
-const lounge = await client.createChannel(community, "lounge", "text", null);
-say(`channel ${lounge.channel_id}`);
-const role = await client.createRole(community, "helpers", "0");
+const created = event(client, "channelCreate", (c) => c.name === "lounge", 30000, "channelCreate");
+const lounge = await community.channels.create("lounge");
+if ((await created).id !== lounge.id || !lounge.isText()) throw new Error("channelCreate named another channel");
+say(`channel ${lounge.id}`);
+const roleMade = event(client, "roleCreate", (r) => r.name === "helpers", 30000, "roleCreate");
+const role = await community.roles.create("helpers", { permissions: Permissions.Flags.KickMembers });
+const seen = await roleMade;
+if (seen.id !== role.id || !seen.permissions.has(Permissions.Flags.KickMembers)) throw new Error("roleCreate is wrong");
 say(`role ${role.name}`);
-const link = await client.createInvite(community, 1, 3600);
+const link = await community.createInvite({ maxUses: 1, expiresIn: 3600 });
 say(`invite ${link}`); // read by the Rust test, which never prints it
 
-const hi = await event(client, "message", (m) => m.content === "hi owner", 60000, "the member's post");
-await client.reply(community, hi.channel, hi.id, "hi member");
+const hi = await event(client, "messageCreate", (m) => m.content === "hi owner", 60000, "the member's post");
+await hi.reply("hi member");
 say("replied");
 
-client.close();
+await client.close();
 client = await start({ snapshot: fs.readFileSync(file) });
 keep(client);
-say(`saved ${client.saved().join(",")}`);
-await event(client, "ready", (r) => r.community === community, 60000, "ready after the restart");
-if (!client.community(community).is_owner) throw new Error("not the owner after the restart");
-const back = await client.sendMessage(community, lounge.channel_id, "owner back");
-say(`sent ${back.message_id}`);
-client.close();
+say(`saved ${[...client.saved.keys()].join(",")}`);
+await event(client, "ready", (c) => c.id === community.id, 60000, "ready after the restart");
+if (!client.community(community.id).isOwner) throw new Error("not the owner after the restart");
+const back = await client.community(community.id).channel(lounge.id).send("owner back");
+say(`sent ${back.id}`);
+await client.close();
 process.exit(0);

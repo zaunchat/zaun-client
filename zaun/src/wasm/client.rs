@@ -38,7 +38,7 @@ export type ZaunError = { code: string; detail: string; command?: string; body?:
 /// A Zaun client in this tab or process: one SimpleX client underneath and a post-quantum
 /// connection per community to its host. Methods return Promises that reject with a
 /// `ZaunError`.
-#[wasm_bindgen(js_name = Client)]
+#[wasm_bindgen(js_name = RawClient)]
 pub struct ZaunClient {
     shared: Rc<Shared>,
 }
@@ -85,14 +85,14 @@ fn simplex_options(options: &JsValue) -> Result<JsValue, JsValue> {
     Ok(copy.into())
 }
 
-#[wasm_bindgen(js_class = Client)]
+#[wasm_bindgen(js_class = RawClient)]
 impl ZaunClient {
     /// Starts the SimpleX client (`key`, `name`, `relays`, `tunnel`, `snapshot`, `changes`,
     /// … as `simplex-client`'s `Client.start` takes them) and the Zaun driver over it.
     /// `commandTimeout` (60 000 ms) bounds each command, `joinTimeout` (120 000 ms) a join or
     /// a community creation. It resolves once the store is loaded: `saved()` then lists the
     /// communities kept in it, which reconnect by themselves, each saying `ready`.
-    #[wasm_bindgen(unchecked_return_type = "Promise<Client>")]
+    #[wasm_bindgen(unchecked_return_type = "Promise<RawClient>")]
     pub fn start(options: JsValue) -> js_sys::Promise {
         let client = match Self::open(&options) {
             Ok(client) => client,
@@ -748,7 +748,7 @@ impl ZaunClient {
     /// server otherwise, and the join fails when no relay can be had. Every frame is sealed
     /// end to end (SFrame, post-quantum key exchange) in this module; a browser that cannot
     /// hand its frames over is refused (`unsupported`), as is Node.js for now.
-    #[wasm_bindgen(js_name = joinVoice, unchecked_return_type = "Promise<Voice>")]
+    #[wasm_bindgen(js_name = joinVoice, unchecked_return_type = "Promise<RawVoice>")]
     pub fn join_voice(&self, community: &str, channel: &str, options: JsValue) -> js_sys::Promise {
         let target = id::<CommunityId>(community, "community")
             .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));

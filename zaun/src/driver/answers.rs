@@ -75,6 +75,10 @@ impl Driver {
             link.accepted = Some(pair.state().clone());
             link.pair = Some(Box::new(pair.clone()));
         }
+        self.describe(friend);
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
         let sent = match link.purpose.take() {
             Some(Purpose::Join {
                 link: inv,
@@ -206,6 +210,23 @@ impl Driver {
         }
     }
 
+    /// Copies the community's name and description from the verified descriptor into the cache.
+    pub(crate) fn describe(&self, friend: i64) {
+        let Some(link) = self.links.get(&friend) else {
+            return;
+        };
+        let (Some(community), Some(pair)) = (link.community, link.pair.as_deref()) else {
+            return;
+        };
+        let d = pair.descriptor().object();
+        if let Ok(mut cache) = self.cache.lock()
+            && let Some(c) = cache.get_mut(&community)
+        {
+            c.name.clone_from(&d.name);
+            c.description.clone_from(&d.description);
+        }
+    }
+
     /// A join or a creation succeeded: keys and state saved, cache made, snapshot asked for.
     fn bound(
         &mut self,
@@ -225,6 +246,7 @@ impl Driver {
         if let Ok(mut cache) = self.cache.lock() {
             cache.insert(community, Community::new(community, me, owner));
         }
+        self.describe(friend);
         self.note_host(friend);
         self.save(friend);
         self.snapshot(friend);

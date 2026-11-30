@@ -1,6 +1,6 @@
 // The browser half of the live tests: steps the driver starts with `run(name, config)`; each
 // `say` line goes back to the Rust test through the console.
-import init, { Client } from "/pkg/web/zaun_client.js";
+import { Client } from "/js/index.web.mjs";
 
 const say = (line) => console.log(`say: ${line}`);
 const within = (p, ms, what) =>
@@ -44,18 +44,16 @@ const steps = {
   // come in and open, through the TURN relay only.
   async voice({ tunnel, smp, link, lounge }) {
     const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
-    const ready = event(client, "ready", () => true, 60000, "ready");
     const community = await client.join(link, "Browser member");
-    await ready;
-    say(`me ${client.community(community).me}`);
+    say(`me ${community.me.id}`);
     const ctx = new AudioContext();
     const tone = ctx.createOscillator();
     const out = ctx.createMediaStreamDestination();
     tone.connect(out);
     tone.start();
-    const voice = await client.joinVoice(community, lounge, { track: out.stream.getAudioTracks()[0] });
+    const voice = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0] });
     const connected = new Set();
-    voice.on("connected", ({ member }) => connected.add(member));
+    voice.on("connected", ({ member }) => connected.add(member.id));
     voice.on("track", ({ stream }) => {
       const a = new Audio();
       a.srcObject = stream;
@@ -74,19 +72,19 @@ const steps = {
     say(`flowing ${connected.size}`);
 
     await hear("mute");
-    await voice.setSelf(true, null);
+    await voice.mute();
     say(`muted ${voice.canSend}`);
     await hear("unmute");
-    await voice.setSelf(false, null);
+    await voice.unmute();
     say(`unmuted ${voice.canSend}`);
 
     await hear("leave");
     const { refused } = voice.stats();
-    await voice.leave();
+    await voice.disconnect();
     say(`left refused ${refused}`);
 
     await hear("rejoin");
-    const again = await client.joinVoice(community, lounge, { track: out.stream.getAudioTracks()[0] });
+    const again = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0] });
     await until(() => again.stats().received > 25, 30000, "media after rejoining");
     say("flowing again");
 
@@ -100,17 +98,15 @@ const steps = {
   // A host whose TURN relay refuses the credential: the join fails and says nothing of it.
   async refused({ tunnel, smp, link, lounge }) {
     const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
-    const ready = event(client, "ready", () => true, 60000, "ready");
     const community = await client.join(link, "Browser member");
-    await ready;
-    say(`me ${client.community(community).me}`);
+    say(`me ${community.me.id}`);
     try {
-      await client.joinVoice(community, lounge, {});
+      await community.channel(lounge).join();
       say("joined anyway");
     } catch (e) {
-      say(`refused ${e.code} ${e.detail}`);
+      say(`refused ${e.code} ${e.message}`);
     }
-    client.close();
+    await client.close();
   },
 
   // What this browser's WebRTC does here: a relay candidate from the TURN server, the size of
@@ -132,21 +128,18 @@ const steps = {
   },
   async member({ tunnel, smp, link, channel, owner }) {
     const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
-    const ready = event(client, "ready", () => true, 60000, "ready");
     const community = await client.join(link, "Browser member");
-    await ready;
-    say(`joined ${community}`);
-    const sent = await client.sendMessage(community, channel, "hello from the browser");
-    say(`sent ${sent.message_id}`);
-    const reply = await event(client, "message", (m) => m.reply_to === sent.message_id, 30000, "the reply");
-    if (reply.author !== owner) throw new Error("the reply is not the owner's");
+    say(`joined ${community.id}`);
+    const sent = await community.channel(channel).send("hello from the browser");
+    say(`sent ${sent.id}`);
+    const reply = await event(client, "messageCreate", (m) => m.replyTo === sent.id, 30000, "the reply");
+    if (reply.author.id !== owner) throw new Error("the reply is not the owner's");
     say(`reply ${reply.content}`);
-    client.close();
+    await client.close();
   },
 };
 
 window.run = async (name, config) => {
-  await init();
   try {
     await steps[name](config);
     say("done");

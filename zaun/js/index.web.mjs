@@ -1,0 +1,11 @@
+// zaun-client for browsers and bundlers: the API of api.mjs over the WebAssembly module.
+import init, * as raw from "../pkg/web/zaun_client.js";
+import { create } from "./api.mjs";
+
+let loading;
+const api = create(raw, () => (loading ??= init()));
+
+export const {
+  Client, Community, Channel, Message, Member, Role, Attachment, VoiceConnection, Collection,
+  Permissions, ZaunError, RawClient, SimplexClient,
+} = api;

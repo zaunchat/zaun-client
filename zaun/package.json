@@ -8,26 +8,39 @@
     "type": "git",
     "url": "git+https://github.com/zaunchat/zaun-client.git"
   },
-  "keywords": ["zaun", "simplex", "community", "chat", "bot", "wasm"],
+  "keywords": [
+    "zaun",
+    "simplex",
+    "community",
+    "chat",
+    "bot",
+    "wasm"
+  ],
   "exports": {
     ".": {
       "node": {
-        "types": "./pkg/node/zaun_client.d.ts",
-        "default": "./pkg/node/zaun_client.js"
+        "types": "./js/index.d.ts",
+        "default": "./js/index.node.mjs"
       },
       "browser": {
-        "types": "./pkg/web/zaun_client.d.ts",
-        "default": "./pkg/web/zaun_client.js"
+        "types": "./js/index.d.ts",
+        "default": "./js/index.web.mjs"
       },
       "default": {
-        "types": "./pkg/web/zaun_client.d.ts",
-        "default": "./pkg/web/zaun_client.js"
+        "types": "./js/index.d.ts",
+        "default": "./js/index.web.mjs"
       }
     }
   },
-  "types": "./pkg/web/zaun_client.d.ts",
-  "files": ["pkg/web", "pkg/node"],
-  "engines": { "node": ">=22" },
+  "types": "./js/index.d.ts",
+  "files": [
+    "pkg/web",
+    "pkg/node",
+    "js"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "../scripts/build-zaun-js.sh",
     "prepare": "../scripts/build-zaun-js.sh",

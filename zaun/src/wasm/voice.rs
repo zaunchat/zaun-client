@@ -382,12 +382,12 @@ fn hooks(inner: &Rc<VoiceInner>) -> (js_sys::Object, Vec<Box<dyn std::any::Any>>
 }
 
 /// A voice stay in this tab: `client.joinVoice` makes one.
-#[wasm_bindgen(js_name = Voice)]
+#[wasm_bindgen(js_name = RawVoice)]
 pub struct WebVoice {
     inner: Rc<VoiceInner>,
 }
 
-#[wasm_bindgen(js_class = Voice)]
+#[wasm_bindgen(js_class = RawVoice)]
 impl WebVoice {
     /// Calls `handler` for each `name` event (see `VoiceEventName`).
     pub fn on(
