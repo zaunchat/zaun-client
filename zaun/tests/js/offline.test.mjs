@@ -42,6 +42,12 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
     "a body that does not fit its command is refused before it is sent",
   );
 
+  await assert.rejects(
+    client.joinVoice(COMMUNITY, CHANNEL, {}),
+    (e) => e.code === "unsupported",
+    "voice needs a browser's WebRTC",
+  );
+
   const bytes = client.save();
   assert.ok(bytes instanceof Uint8Array && bytes.length > 0);
   client.close();

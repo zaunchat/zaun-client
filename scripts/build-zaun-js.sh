@@ -13,6 +13,13 @@ out=zaun/pkg
 rm -rf "$out/web" "$out/node"
 wasm-bindgen --target web --out-dir "$out/web" "$wasm"
 wasm-bindgen --target nodejs --out-dir "$out/node" "$wasm"
+# wasm-bindgen copies JS snippets as written (ES modules); the Node build is CommonJS, so its
+# copy of zaun/js/voice.js exports through module.exports instead.
+for f in "$out"/node/snippets/*/js/voice.js; do
+  names=$(sed -n 's/^export \(async \)\{0,1\}\(function\|class\) \([A-Za-z_]*\).*/\3/p' "$f" | paste -sd, -)
+  sed -i 's/^export \(async \)\{0,1\}\(function\|class\) /\1\2 /' "$f"
+  echo "module.exports = { $names };" >> "$f"
+done
 if command -v wasm-opt > /dev/null; then
   for dir in "$out/web" "$out/node"; do
     wasm-opt -O3 "$dir/zaun_client_bg.wasm" -o "$dir/zaun_client_bg.wasm"

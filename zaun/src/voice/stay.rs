@@ -24,6 +24,13 @@ const EARLY_SIGNALS: usize = 8;
 const EARLY_SESSIONS: usize = 16;
 
 /// What happens in a voice session.
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        reason = "the browser decodes frames itself and says when it connects"
+    )
+)]
 #[derive(Debug, Clone)]
 pub enum VoiceEvent {
     /// Someone joined the channel (no key package: that stays inside the session).
@@ -83,6 +90,10 @@ pub(crate) enum HostInput {
 }
 
 /// What the transport does next.
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "the browser transport looks the member up itself")
+)]
 #[derive(Debug)]
 pub(crate) enum Act {
     /// Make a connection for `session`; `offer` when this side makes the offer.
@@ -250,6 +261,10 @@ impl Stay {
     }
 
     /// When [`on_time`](Self::on_time) has something to do.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "the browser stay runs on the client's tick")
+    )]
     pub(crate) const fn next_deadline(&self) -> Option<u64> {
         self.activate_at
     }
@@ -279,6 +294,15 @@ impl Stay {
         }
         let member = *self.peers.get(session)?;
         self.keys.open(session, data).ok().map(|f| (member, f))
+    }
+
+    /// Whom `session` belongs to, while it is a peer.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(dead_code, reason = "the browser transport's; str0m keeps its own")
+    )]
+    pub(crate) fn member(&self, session: &VoiceSessionId) -> Option<MemberId> {
+        self.peers.get(session).copied()
     }
 
     fn add_peer(&mut self, p: &VoiceParticipant, acts: &mut Vec<Act>) -> bool {

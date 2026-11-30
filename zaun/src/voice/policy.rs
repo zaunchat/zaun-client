@@ -17,6 +17,7 @@
 //! Only this device's own candidates are filtered. A peer's candidates are its own choice:
 //! reaching a peer's address from the relay shows the peer nothing about this device.
 
+#[cfg(not(target_arch = "wasm32"))]
 use str0m::{Candidate, CandidateKind};
 use zaun_community_protocol::command::object::IcePolicy;
 
@@ -79,6 +80,7 @@ pub(crate) const fn decide(policy: IcePolicy, allow_direct: bool) -> Result<Path
 
 /// Whether this device may offer `c` under `paths`. Server- and peer-reflexive candidates
 /// carry this device's public address, so they count as direct.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn admits(paths: Paths, c: &Candidate) -> bool {
     match c.kind() {
         CandidateKind::Relayed => paths.relay,
@@ -87,6 +89,7 @@ pub(crate) fn admits(paths: Paths, c: &Candidate) -> bool {
 }
 
 /// This device's SDP with every candidate line `paths` does not admit removed.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn filter_sdp(paths: Paths, sdp: &str) -> String {
     let mut out = String::with_capacity(sdp.len());
     for line in sdp.split_inclusive('\n') {
@@ -104,6 +107,7 @@ pub(crate) fn filter_sdp(paths: Paths, sdp: &str) -> String {
 }
 
 /// The candidates in a peer's SDP (the relay needs a permission for each address).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn candidates(sdp: &str) -> Vec<Candidate> {
     sdp.lines()
         .filter_map(|l| l.trim_end().strip_prefix("a="))
@@ -112,7 +116,103 @@ pub(crate) fn candidates(sdp: &str) -> Vec<Candidate> {
         .collect()
 }
 
+/// The type of an SDP candidate (`candidate:… typ relay …`), read from its text.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(dead_code, reason = "the WebAssembly build's; tested natively")
+)]
+fn candidate_type(candidate: &str) -> Option<&str> {
+    let mut words = candidate.split_ascii_whitespace();
+    words.find(|w| *w == "typ")?;
+    words.next()
+}
+
+/// A browser's SDP as this device offers it: candidates `paths` does not admit removed, and
+/// on a relay candidate the related address (`raddr`, the device's own address as the relay
+/// saw it) replaced with `0.0.0.0:0`, so peers learn only the relay's.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(dead_code, reason = "the WebAssembly build's; tested natively")
+)]
+pub(crate) fn filter_browser_sdp(paths: Paths, sdp: &str) -> String {
+    let mut out = String::with_capacity(sdp.len());
+    for line in sdp.split_inclusive('\n') {
+        let Some(c) = line.trim_end().strip_prefix("a=candidate:") else {
+            out.push_str(line);
+            continue;
+        };
+        let kept = match candidate_type(c) {
+            Some("relay") => paths.relay,
+            Some(_) => paths.host,
+            None => false,
+        };
+        if !kept {
+            continue;
+        }
+        if candidate_type(c) != Some("relay") {
+            out.push_str(line);
+            continue;
+        }
+        let mut words: Vec<&str> = c.split_ascii_whitespace().collect();
+        for i in 0..words.len().saturating_sub(1) {
+            match words[i] {
+                "raddr" => words[i + 1] = "0.0.0.0",
+                "rport" => words[i + 1] = "0",
+                _ => {}
+            }
+        }
+        out.push_str("a=candidate:");
+        out.push_str(&words.join(" "));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// Whether an SDP holds a relay candidate.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(dead_code, reason = "the WebAssembly build's; tested natively")
+)]
+pub(crate) fn has_relay(sdp: &str) -> bool {
+    sdp.lines()
+        .filter_map(|l| l.trim_end().strip_prefix("a=candidate:"))
+        .any(|c| candidate_type(c) == Some("relay"))
+}
+
 #[cfg(test)]
+mod browser_tests {
+    use super::*;
+
+    const SDP: &str = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 198.51.100.7\r\n\
+        a=candidate:1 1 udp 2122260223 10.0.0.5 50000 typ host generation 0\r\n\
+        a=candidate:2 1 udp 1686052607 203.0.113.9 50001 typ srflx raddr 10.0.0.5 rport 50000\r\n\
+        a=candidate:3 1 udp 41885439 198.51.100.7 50002 typ relay raddr 203.0.113.9 rport 50001 generation 0\r\n\
+        a=mid:0\r\n";
+
+    #[test]
+    fn a_browser_offers_the_relay_only_and_never_names_its_own_address() {
+        let only = filter_browser_sdp(Paths::RELAY_ONLY, SDP);
+        assert!(
+            !only.contains("10.0.0.5") && !only.contains("203.0.113.9"),
+            "{only}"
+        );
+        assert!(only.contains("198.51.100.7 50002 typ relay raddr 0.0.0.0 rport 0 generation 0"));
+        assert!(only.contains("a=mid:0") && has_relay(&only));
+        let direct = filter_browser_sdp(Paths::DIRECT, SDP);
+        assert_eq!(direct.matches("a=candidate").count(), 2);
+        assert!(!has_relay(&direct));
+        assert_eq!(
+            filter_browser_sdp(Paths::BOTH, SDP)
+                .matches("a=candidate")
+                .count(),
+            3
+        );
+        assert!(!has_relay("v=0\r\na=candidate:x\r\n"));
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::*;
     use std::net::SocketAddr;

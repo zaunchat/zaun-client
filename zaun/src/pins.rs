@@ -87,12 +87,20 @@ pub(crate) fn fingerprint(hash: &KeyHash) -> String {
     out
 }
 
-#[cfg_attr(
-    target_arch = "wasm32",
-    allow(dead_code, reason = "voice is native-only for now")
-)]
+/// `Send` natively, where a stay runs on its own thread; nothing in WebAssembly, where it runs
+/// on the page's one thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) trait MaybeSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send> MaybeSend for T {}
+/// See the native definition.
+#[cfg(target_arch = "wasm32")]
+pub(crate) trait MaybeSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T> MaybeSend for T {}
+
 /// How a stay looks up and records pins.
-pub(crate) trait Pins: Send {
+pub(crate) trait Pins: MaybeSend {
     /// The member's pin, if any.
     fn pinned(&self, member: &MemberId) -> Option<KeyHash>;
     /// Pins `hash` on first sight and returns once it is saved, or compares it with the pin.

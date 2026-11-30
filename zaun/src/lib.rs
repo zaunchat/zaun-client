@@ -40,26 +40,10 @@ mod perms;
 mod pins;
 mod store;
 mod sx;
-#[cfg(not(target_arch = "wasm32"))]
+/// Voice: natively a str0m mesh over UDP; in WebAssembly the same rules (`voice/web.rs`)
+/// over the browser's WebRTC, driven from `wasm/voice.rs`.
+#[cfg_attr(target_arch = "wasm32", path = "voice/web.rs")]
 mod voice;
-/// Voice needs the native build for now: in WebAssembly the host's voice events still update
-/// the cache, and the session-only ones are kept from the application.
-#[cfg(target_arch = "wasm32")]
-mod voice {
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
-
-    use zaun_community_protocol::event::Event as Catalogue;
-    use zaun_community_protocol::ids::CommunityId;
-
-    pub(crate) type Routes = Arc<Mutex<BTreeMap<CommunityId, ()>>>;
-
-    pub(crate) const fn route(_: &Routes, _: CommunityId, event: &Catalogue) -> bool {
-        matches!(event, Catalogue::VoiceSignal(_) | Catalogue::VoiceKeys(_))
-    }
-
-    pub(crate) const fn end(_: &Routes, _: CommunityId) {}
-}
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 mod wire;

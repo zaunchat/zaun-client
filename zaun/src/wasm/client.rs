@@ -741,6 +741,25 @@ impl ZaunClient {
         })
     }
 
+    /// Joins the voice channel `channel` and resolves with its `Voice` once the stay began.
+    /// `options`: `track` (a `MediaStreamTrack` of audio to send; `voice.setTrack` later),
+    /// `selfMute`, `selfDeaf`, and `allowDirect` (a direct path, where the host allows one: it
+    /// shows participants each other's addresses). Media is relayed through the host's TURN
+    /// server otherwise, and the join fails when no relay can be had. Every frame is sealed
+    /// end to end (SFrame, post-quantum key exchange) in this module; a browser that cannot
+    /// hand its frames over is refused (`unsupported`), as is Node.js for now.
+    #[wasm_bindgen(js_name = joinVoice, unchecked_return_type = "Promise<Voice>")]
+    pub fn join_voice(&self, community: &str, channel: &str, options: JsValue) -> js_sys::Promise {
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
+        let (c, ch) = match target {
+            Ok(t) => t,
+            Err(e) => return rejected(&e),
+        };
+        let shared = Rc::clone(&self.shared);
+        wasm_bindgen_futures::future_to_promise(super::voice::join(shared, c, ch, options))
+    }
+
     /// The whole store, Zaun's communities and keys included, sealed under the key, for
     /// `Client.start({snapshot})` later.
     pub fn save(&self) -> Result<Vec<u8>, JsValue> {
@@ -810,10 +829,12 @@ impl ZaunClient {
         );
         let (out, events) = crossbeam_channel::bounded(4096);
         let cache = crate::driver::Shared::default();
+        let pins = crate::pins::Book::default();
+        let routes = crate::voice::Routes::default();
         let shares = Shares {
             cache: std::sync::Arc::clone(&cache),
-            pins: crate::pins::Book::default(),
-            voice: crate::voice::Routes::default(),
+            pins: std::sync::Arc::clone(&pins),
+            voice: std::sync::Arc::clone(&routes),
         };
         let port = Sx(sx.handle(), Rc::default());
         let store = Store::new(port.clone());
@@ -830,7 +851,15 @@ impl ZaunClient {
             })
             .unwrap_or_default();
         let servers = crate::files::upload_servers(&relays);
-        let shared = Rc::new(Shared::new(port, driver, cache, events, timeouts, servers));
+        let shared = Rc::new(Shared::new(
+            port,
+            driver,
+            cache,
+            events,
+            timeouts,
+            servers,
+            (pins, routes),
+        ));
         let weak = Rc::downgrade(&shared);
         sx.listen(Box::new(move |heard| {
             if let Some(shared) = weak.upgrade() {

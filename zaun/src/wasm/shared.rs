@@ -64,6 +64,17 @@ pub(super) struct Shared {
     pub(super) join_timeout_ms: i64,
     /// How long an attachment's upload or download may take.
     pub(super) transfer_timeout_ms: i64,
+    /// Every community's pinned member keys, shared with the driver, which writes them.
+    pub(super) pins: crate::pins::Book,
+    /// The host's voice events for each voice stay, filled by the driver.
+    pub(super) routes: crate::voice::Routes,
+    /// The voice stays, by community.
+    pub(super) voices: RefCell<
+        std::collections::BTreeMap<
+            zaun_community_protocol::ids::CommunityId,
+            std::rc::Rc<super::voice::VoiceInner>,
+        >,
+    >,
     /// The XFTP servers this client's uploads go to, from its relays.
     pub(super) upload_servers: Vec<simplex_client::xftp::XftpServer>,
     /// The saved communities were restored; the engine's `Ready` comes once per start.
@@ -84,6 +95,7 @@ impl Shared {
         events: Receiver<Event>,
         (timeout_ms, join_timeout_ms, transfer_timeout_ms): (i64, i64, i64),
         upload_servers: Vec<simplex_client::xftp::XftpServer>,
+        (pins, routes): (crate::pins::Book, crate::voice::Routes),
     ) -> Self {
         Self {
             sx: port.0.handle(),
@@ -102,6 +114,9 @@ impl Shared {
             join_timeout_ms,
             transfer_timeout_ms,
             upload_servers,
+            pins,
+            routes,
+            voices: RefCell::new(std::collections::BTreeMap::new()),
             restored: Cell::new(false),
             busy: Cell::new(false),
             again: Cell::new(false),
@@ -237,6 +252,7 @@ impl Shared {
                 d.flush();
             }
             self.send_out();
+            self.step_voices();
             if exited {
                 self.stop();
             }
@@ -263,6 +279,55 @@ impl Shared {
                 self.port.1.borrow_mut().clear();
                 return;
             }
+        }
+    }
+
+    /// Each voice stay hears what the host said for it.
+    fn step_voices(&self) {
+        let voices: Vec<_> = self.voices.borrow().values().cloned().collect();
+        for v in voices {
+            let inputs: Vec<_> = (self.routes.lock().ok())
+                .and_then(|mut m| m.get_mut(&v.community).map(std::mem::take))
+                .map(Vec::from)
+                .unwrap_or_default();
+            v.step(inputs);
+        }
+    }
+
+    /// Takes `community`'s voice route; `false` when a stay already has it.
+    pub(super) fn claim_voice(&self, community: zaun_community_protocol::ids::CommunityId) -> bool {
+        let Ok(mut map) = self.routes.lock() else {
+            return false;
+        };
+        if map.contains_key(&community) {
+            return false;
+        }
+        map.insert(community, VecDeque::new());
+        true
+    }
+
+    pub(super) fn unclaim_voice(&self, community: zaun_community_protocol::ids::CommunityId) {
+        if let Ok(mut map) = self.routes.lock() {
+            map.remove(&community);
+        }
+    }
+
+    /// A stay is over: its route and its place go.
+    pub(super) fn end_voice(
+        &self,
+        community: zaun_community_protocol::ids::CommunityId,
+        _session: zaun_community_protocol::ids::VoiceSessionId,
+    ) {
+        self.unclaim_voice(community);
+        if let Ok(mut voices) = self.voices.try_borrow_mut() {
+            voices.remove(&community);
+        }
+    }
+
+    /// A run on the next turn of the timer.
+    pub(super) fn wake(&self) {
+        if let Some(timer) = self.timer.borrow().as_ref() {
+            timer.arm(0);
         }
     }
 
@@ -318,7 +383,8 @@ impl Shared {
 
     fn arm(&self) {
         let active = self.driver.borrow().as_ref().is_some_and(Driver::active)
-            || !self.waiting.borrow().is_empty();
+            || !self.waiting.borrow().is_empty()
+            || !self.voices.borrow().is_empty();
         let ms = if active {
             u64::try_from(crate::driver::TICK.as_millis()).unwrap_or(100)
         } else {

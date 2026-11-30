@@ -31,10 +31,7 @@ pub(crate) type Shared = Arc<Mutex<BTreeMap<CommunityId, Community>>>;
 /// What the handle asks the driver to do.
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(
-        dead_code,
-        reason = "attachments and voice are native-only for now; wasm closes without Stop"
-    )
+    allow(dead_code, reason = "the WebAssembly build closes without Stop")
 )]
 pub(crate) enum Request {
     /// Join with an invitation.
