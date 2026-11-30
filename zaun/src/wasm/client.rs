@@ -776,10 +776,26 @@ impl ZaunClient {
     }
 
     /// Saves, closes every connection and the SimpleX client; waiting calls reject with
-    /// `closed`.
-    pub fn close(&self) {
-        self.shared.stop();
-        self.shared.sx.close();
+    /// `closed`. A voice stay ends at once (nothing more is sent); the promise resolves once
+    /// the host was told (`voice.leave`, at most 3 s) and everything is closed.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn close(&self) -> js_sys::Promise {
+        let left = self.shared.end_all_voices();
+        let shared = Rc::clone(&self.shared);
+        if left.is_empty() {
+            shared.stop();
+            shared.sx.close();
+            return js_sys::Promise::resolve(&JsValue::UNDEFINED);
+        }
+        wasm_bindgen_futures::future_to_promise(async move {
+            for community in left {
+                let leave = zaun_community_protocol::command::voice::Leave {};
+                let _ = shared.command_within(community, None, leave, 3_000).await;
+            }
+            shared.stop();
+            shared.sx.close();
+            Ok(JsValue::UNDEFINED)
+        })
     }
 }
 

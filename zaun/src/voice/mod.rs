@@ -44,7 +44,7 @@ mod worker;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -137,6 +137,8 @@ pub struct VoiceSession {
     input: Sender<Input>,
     events: Receiver<VoiceEvent>,
     can_send: Arc<AtomicBool>,
+    /// Frames that arrived from a participant and did not open.
+    refused: Arc<AtomicU64>,
     client: Client,
     threads: Vec<JoinHandle<()>>,
     left: bool,
@@ -189,6 +191,14 @@ impl VoiceSession {
     /// Stops sending what `player` plays.
     pub fn unsubscribe(&self, player: &AudioPlayer) {
         player.unsubscribe(self.session);
+    }
+
+    /// How many frames arrived from participants and did not open (a wrong key, a damaged
+    /// frame, one that was never sealed, or one sealed under an epoch this stay never had or
+    /// no longer keeps, around joins and leaves); none are played.
+    #[must_use]
+    pub fn frames_refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 
     /// Whether frames given to [`send_audio`](Self::send_audio) are sent now.
@@ -349,7 +359,9 @@ impl Client {
         let (cmds, cmd_rx) = unbounded();
         let can_send = Arc::new(AtomicBool::new(false));
         let (ready, started) = bounded(1);
+        let refused = Arc::new(AtomicU64::new(0));
         let start = media::Start {
+            refused: Arc::clone(&refused),
             me,
             joined: joined.clone(),
             keys,
@@ -398,6 +410,7 @@ impl Client {
             input,
             events,
             can_send,
+            refused,
             client: self.clone(),
             threads,
             left: false,

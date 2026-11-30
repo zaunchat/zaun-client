@@ -73,10 +73,43 @@ const steps = {
     await until(() => connected.size >= 2 && voice.stats().received > before + 50, 30000, "media with the second member");
     say(`flowing ${connected.size}`);
 
+    await hear("mute");
+    await voice.setSelf(true, null);
+    say(`muted ${voice.canSend}`);
+    await hear("unmute");
+    await voice.setSelf(false, null);
+    say(`unmuted ${voice.canSend}`);
+
     await hear("leave");
     const { refused } = voice.stats();
     await voice.leave();
     say(`left refused ${refused}`);
+
+    await hear("rejoin");
+    const again = await client.joinVoice(community, lounge, { track: out.stream.getAudioTracks()[0] });
+    await until(() => again.stats().received > 25, 30000, "media after rejoining");
+    say("flowing again");
+
+    // Closing the client, not the stay: the stay must end with it.
+    await hear("close");
+    const closing = client.close();
+    say("closed"); // the stay ended already; the host hears of it before this resolves
+    await closing;
+  },
+
+  // A host whose TURN relay refuses the credential: the join fails and says nothing of it.
+  async refused({ tunnel, smp, link, lounge }) {
+    const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
+    const ready = event(client, "ready", () => true, 60000, "ready");
+    const community = await client.join(link, "Browser member");
+    await ready;
+    say(`me ${client.community(community).me}`);
+    try {
+      await client.joinVoice(community, lounge, {});
+      say("joined anyway");
+    } catch (e) {
+      say(`refused ${e.code} ${e.detail}`);
+    }
     client.close();
   },
 

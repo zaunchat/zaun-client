@@ -151,6 +151,28 @@ fn member(dir: &Path, name: &str, smp: &str, owner: &Client, id: CommunityId) ->
 
 type Heard = std::collections::BTreeMap<MemberId, u32>;
 
+thread_local! {
+    /// Who left, as the listeners heard while [`pump`] was counting frames.
+    static LEFT: std::cell::RefCell<Vec<MemberId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether `member` was heard leaving, by `pump` or within `secs` on `v`.
+fn saw_leave(v: &VoiceSession, member: &str, secs: u64) -> bool {
+    let left = |m: &MemberId| m.to_b64() == member;
+    if LEFT.with(|l| l.borrow_mut().drain(..).any(|m| left(&m))) {
+        return true;
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(secs);
+    while std::time::Instant::now() < end {
+        if let Some(VoiceEvent::Left { member: m, .. }) = v.next_event(Duration::from_millis(100))
+            && left(&m)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Sends a frame from each of `speakers` every 20 ms for up to `ms`, and counts the frames
 /// each of `listeners` opened, by sender, until `done` says enough.
 fn pump(
@@ -171,8 +193,10 @@ fn pump(
         }
         for (i, l) in listeners.iter().enumerate() {
             while let Some(e) = l.next_event(Duration::from_millis(1)) {
-                if let VoiceEvent::Audio { member, .. } = e {
-                    *heard[i].entry(member).or_insert(0) += 1;
+                match e {
+                    VoiceEvent::Audio { member, .. } => *heard[i].entry(member).or_insert(0) += 1,
+                    VoiceEvent::Left { member, .. } => LEFT.with(|l| l.borrow_mut().push(member)),
+                    _ => {}
                 }
             }
         }
@@ -189,18 +213,6 @@ fn coturn(sig: &str) {
         .unwrap()
         .success();
     assert!(ok, "kill {sig}");
-}
-
-fn wait_voice(v: &VoiceSession, secs: u64, mut pick: impl FnMut(VoiceEvent) -> bool) {
-    let end = std::time::Instant::now() + Duration::from_secs(secs);
-    while std::time::Instant::now() < end {
-        if v.next_event(Duration::from_millis(100))
-            .is_some_and(&mut pick)
-        {
-            return;
-        }
-    }
-    panic!("no such voice event within {secs} s");
 }
 
 #[test]
@@ -256,6 +268,11 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         "the owner opened the browser's frames"
     );
     assert_eq!(next(), "flowing 1");
+    assert_eq!(
+        owner_voice.frames_refused(),
+        0,
+        "every frame from the browser opened at the owner: none went out unsealed"
+    );
 
     // A second member joins after the browser: it offers, the browser answers.
     let second_voice = second
@@ -273,6 +290,8 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         "the second member opened the browser's frames"
     );
     assert_eq!(next(), "flowing 2");
+    // From here the membership holds still until the browser leaves: no frame may fail.
+    let steady = (owner_voice.frames_refused(), second_voice.frames_refused());
 
     // With the relay frozen nothing arrives: the browser has no other path.
     coturn("-STOP");
@@ -285,17 +304,111 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         "nothing from the browser without the relay"
     );
 
+    // Muted, nothing goes out; unmuted, it does again.
+    writeln!(pace, "mute").unwrap();
+    assert_eq!(next(), "muted false");
+    pump(&[&owner_voice], &[&owner_voice], 1_000, |_| false);
+    let muted = pump(&[&owner_voice], &[&owner_voice], 3_000, |_| false);
+    assert_eq!(from_browser(&muted[0]), 0, "nothing from a muted browser");
+    writeln!(pace, "unmute").unwrap();
+    assert_eq!(next(), "unmuted true");
+    let back = pump(&[&owner_voice], &[&owner_voice], 15_000, |h| {
+        from_browser(&h[0]) > 10
+    });
+    assert!(from_browser(&back[0]) > 10, "the browser is heard again");
+
+    assert_eq!(
+        (owner_voice.frames_refused(), second_voice.frames_refused()),
+        steady,
+        "no frame failed to open while the membership held still"
+    );
+
     writeln!(pace, "leave").unwrap();
-    assert!(next().starts_with("left refused "));
-    wait_voice(
-        &owner_voice,
-        15,
-        |e| matches!(e, VoiceEvent::Left { member, .. } if member.to_b64() == browser_member),
+    assert_eq!(
+        next(),
+        "left refused 0",
+        "every native frame opened in the browser"
+    );
+    assert!(
+        saw_leave(&owner_voice, &browser_member, 15),
+        "the owner heard the browser leave"
+    );
+
+    // Rejoined, then the client closed without leaving: the stay ends with it.
+    writeln!(pace, "rejoin").unwrap();
+    let again = pump(&[&owner_voice], &[&owner_voice], 30_000, |h| {
+        from_browser(&h[0]) > 25
+    });
+    assert!(
+        from_browser(&again[0]) > 25,
+        "the browser is heard after rejoining"
+    );
+    assert_eq!(next(), "flowing again");
+    writeln!(pace, "close").unwrap();
+    assert_eq!(next(), "closed");
+    pump(&[&owner_voice], &[&owner_voice], 1_000, |_| false);
+    let closed = pump(&[&owner_voice], &[&owner_voice], 3_000, |_| false);
+    assert_eq!(from_browser(&closed[0]), 0, "nothing from a closed client");
+    assert!(
+        saw_leave(&owner_voice, &browser_member, 15),
+        "the owner heard the browser leave"
     );
     assert_eq!(next(), "done");
     assert!(page.wait().unwrap().success());
     drop((owner_voice, second_voice));
     owner.close();
     second.close();
+    host.stop();
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), Node.js, Bun, Chromium and the built JS package"]
+fn a_browser_join_fails_when_the_relay_refuses_and_names_nothing() {
+    let smp = local_smp();
+    let turn = std::env::var("ZAUN_LIVE_TURN").expect("set ZAUN_LIVE_TURN");
+    assert!(turn.starts_with("turn:127.0.0.1:"), "a local relay only");
+    let dir = tempfile::tempdir().unwrap();
+    let voice = VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![turn],
+            username: Some("zaun".into()),
+            credential: Some("not-the-credential".into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    };
+    let (host, owner, id) = owner_and_host(dir.path(), &smp, Some(voice));
+    let lounge = owner
+        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .unwrap()
+        .channel_id;
+    let link = owner.create_invite(id, 0, None).unwrap();
+    let config = serde_json::json!({ "smp": smp, "link": link, "lounge": lounge.to_b64() });
+    let (mut page, _pace) = browser("refused", &config);
+    let mut said = BufReader::new(page.stdout.take().unwrap()).lines();
+    let mut next = || {
+        let line = said.next().expect("the browser ended early").unwrap();
+        println!("browser: {line}");
+        line
+    };
+    let me = next();
+    let browser_member = me.strip_prefix("me ").unwrap().to_owned();
+    let refused = next();
+    assert!(refused.starts_with("refused voice "), "{refused}");
+    for secret in ["127.0.0.1", "3478", "zaun:", "not-the-credential", "turn:"] {
+        assert!(!refused.contains(secret), "the refusal names {secret}");
+    }
+    assert_eq!(next(), "done");
+    assert!(page.wait().unwrap().success());
+    // The Leave went out: the browser is not in the channel's roster.
+    std::thread::sleep(Duration::from_secs(2));
+    let roster = owner.voice_channel(id, lounge).unwrap().participants();
+    assert!(
+        roster
+            .iter()
+            .all(|p| p.member_id.to_b64() != browser_member),
+        "the browser left the channel it could not reach"
+    );
+    owner.close();
     host.stop();
 }

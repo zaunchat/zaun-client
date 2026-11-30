@@ -200,6 +200,22 @@ impl Shared {
         B: zaun_community_protocol::command::Body + Send + 'static,
         B::Response: serde::de::DeserializeOwned + 'static,
     {
+        self.command_within(community, channel, body, self.timeout_ms)
+            .await
+    }
+
+    /// [`command`](Self::command), waiting at most `wait_ms`.
+    pub(super) async fn command_within<B>(
+        &self,
+        community: zaun_community_protocol::ids::CommunityId,
+        channel: Option<zaun_community_protocol::ids::ChannelId>,
+        body: B,
+        wait_ms: i64,
+    ) -> Result<B::Response, JsValue>
+    where
+        B: zaun_community_protocol::command::Body + Send + 'static,
+        B::Response: serde::de::DeserializeOwned + 'static,
+    {
         let send: crate::driver::SendFn = Box::new(
             move |s: &mut zaun_community_protocol::client::Session, now: u64| {
                 s.send(&body, Some(community), channel, now)
@@ -212,7 +228,7 @@ impl Shared {
                     send,
                     reply,
                 },
-                self.timeout_ms,
+                wait_ms,
                 B::NAME,
             )
             .await?;
@@ -324,6 +340,16 @@ impl Shared {
         }
     }
 
+    /// Ends every voice stay now (connections closed, nothing more sealed) and names their
+    /// communities, which still have to be told (`voice.leave`).
+    pub(super) fn end_all_voices(&self) -> Vec<zaun_community_protocol::ids::CommunityId> {
+        let voices = std::mem::take(&mut *self.voices.borrow_mut());
+        for v in voices.values() {
+            v.finish();
+        }
+        voices.into_keys().collect()
+    }
+
     /// A run on the next turn of the timer.
     pub(super) fn wake(&self) {
         if let Some(timer) = self.timer.borrow().as_ref() {
@@ -402,6 +428,8 @@ impl Shared {
         if self.closed.replace(true) {
             return;
         }
+        // Voice first: no frame may go out once the client is closed.
+        self.end_all_voices();
         let driver = self.driver.borrow_mut().take();
         if let Some(mut d) = driver {
             d.save_all(true);

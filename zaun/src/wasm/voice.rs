@@ -180,8 +180,8 @@ impl VoiceInner {
         }
     }
 
-    /// The stay's own end: connections closed, no more host events.
-    fn finish(&self) {
+    /// The stay's own end: connections closed, no more frames sealed, no more host events.
+    pub(super) fn finish(&self) {
         if self.ended.replace(true) {
             return;
         }

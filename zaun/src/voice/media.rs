@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,8 @@ enum Allocation {
 
 /// What a stay starts with.
 pub(crate) struct Start {
+    /// Counts frames that arrived and did not open.
+    pub(crate) refused: Arc<AtomicU64>,
     pub(crate) me: MemberId,
     pub(crate) joined: Joined,
     pub(crate) keys: StayKeys,
@@ -133,6 +135,7 @@ struct Media {
     /// The TURN client's clock starts here.
     base: Instant,
     links: BTreeMap<VoiceSessionId, Link>,
+    refused: Arc<AtomicU64>,
     rtp: u64,
     events: Sender<VoiceEvent>,
     cmds: Sender<Cmd>,
@@ -193,6 +196,7 @@ pub(crate) fn spawn(
         relay_lost: false,
         base: now(),
         links: BTreeMap::new(),
+        refused: start.refused,
         rtp: 0,
         events,
         cmds,
@@ -694,6 +698,7 @@ impl Media {
         let Media {
             links,
             stay,
+            refused,
             socket,
             local,
             paths,
@@ -725,7 +730,7 @@ impl Media {
                         _ => {}
                     }
                 }
-                Ok(Output::Event(e)) => on_event(link, &session, stay, &out, e),
+                Ok(Output::Event(e)) => on_event(link, &session, stay, refused, &out, e),
                 Err(_) => {
                     link.connected = false;
                     link.timeout = now() + IDLE;
@@ -736,7 +741,14 @@ impl Media {
     }
 }
 
-fn on_event(link: &mut Link, session: &VoiceSessionId, stay: &mut Stay, out: &Out<'_>, e: Event) {
+fn on_event(
+    link: &mut Link,
+    session: &VoiceSessionId,
+    stay: &mut Stay,
+    refused: &AtomicU64,
+    out: &Out<'_>,
+    e: Event,
+) {
     match e {
         Event::Connected => {
             link.connected = true;
@@ -746,9 +758,15 @@ fn on_event(link: &mut Link, session: &VoiceSessionId, stay: &mut Stay, out: &Ou
             link.connected = false;
         }
         Event::MediaAdded(m) if m.kind == MediaKind::Audio => link.mid = Some(m.mid),
-        Event::MediaData(d) if Some(d.mid) == link.mid => {
-            if let Some((member, frame)) = stay.open(session, &d.data) {
-                out.emit(VoiceEvent::Audio { member, frame });
+        // An empty payload (a sender's padding, bandwidth probes) carries nothing to open.
+        Event::MediaData(d)
+            if Some(d.mid) == link.mid && !stay.deafened() && !d.data.is_empty() =>
+        {
+            match stay.open(session, &d.data) {
+                Some((member, frame)) => out.emit(VoiceEvent::Audio { member, frame }),
+                None => {
+                    refused.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
         _ => {}
