@@ -17,7 +17,7 @@ use zaun_community_protocol::ids::{
 use zaun_community_protocol::signed::{AcceptedState, ValidPair};
 
 use crate::api::HandOff;
-use crate::cache::Community;
+use crate::cache::CommunityData;
 use crate::error::Result;
 use crate::pins::{KeyHash, Seen};
 
@@ -26,7 +26,7 @@ pub(crate) type SendFn =
     Box<dyn FnOnce(&mut Session, u64) -> std::result::Result<RequestId, ClientError> + Send>;
 
 /// The caches, shared with the [`Client`](crate::Client) handle (read) and the driver (write).
-pub(crate) type Shared = Arc<Mutex<BTreeMap<CommunityId, Community>>>;
+pub(crate) type Shared = Arc<Mutex<BTreeMap<CommunityId, CommunityData>>>;
 
 /// What the handle asks the driver to do.
 #[cfg_attr(

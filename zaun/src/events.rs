@@ -1,0 +1,302 @@
+//! What a [`Client`] reports, as objects that act for themselves. The cache is already
+//! updated when an event arrives.
+
+use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
+use zaun_community_protocol::ids::{HostId, MessageId};
+
+use crate::client::Client;
+use crate::event::Event as Inner;
+use crate::objects::{Channel, Community, Member, Message, Role};
+
+/// One thing that happened.
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// A community is connected and its cache loaded: after a join, a creation, a restart, or
+    /// the host coming back.
+    Ready(Community),
+    /// A new message.
+    MessageCreate(Message),
+    /// A message's text was edited; `message` holds the new text.
+    MessageUpdate {
+        /// The channel.
+        channel: Channel,
+        /// The message.
+        message: MessageId,
+        /// Its new text.
+        content: String,
+    },
+    /// A message was deleted.
+    MessageDelete {
+        /// The channel.
+        channel: Channel,
+        /// The message.
+        message: MessageId,
+        /// Who deleted it, when the host said.
+        by: Option<Member>,
+    },
+    /// Several messages were deleted at once.
+    MessageDeleteBulk {
+        /// The channel.
+        channel: Channel,
+        /// The messages.
+        messages: Vec<MessageId>,
+    },
+    /// Someone added a reaction.
+    ReactionAdd(Reaction),
+    /// Someone took a reaction off.
+    ReactionRemove(Reaction),
+    /// A channel was made, or became visible to this member.
+    ChannelCreate(Channel),
+    /// A channel changed.
+    ChannelUpdate(Channel),
+    /// A channel was deleted, or is no longer visible to this member.
+    ChannelDelete(Channel),
+    /// A role was made.
+    RoleCreate(Role),
+    /// A role changed.
+    RoleUpdate(Role),
+    /// A role was deleted.
+    RoleDelete(Role),
+    /// Someone joined the community.
+    MemberAdd(Member),
+    /// A member changed: their name, roles or timeout.
+    MemberUpdate(Member),
+    /// A member left or was removed.
+    MemberRemove(Member),
+    /// Someone joined, left or changed state in a voice channel.
+    VoiceStateUpdate(VoiceState),
+    /// The community's profile changed.
+    CommunityUpdate(Community),
+    /// This client was removed from a community (kicked, banned, left, …); it is forgotten.
+    CommunityDelete {
+        /// The community.
+        community: Community,
+        /// Why.
+        reason: RemovalReason,
+    },
+    /// The owner handed the community to a new host; this client is moving there.
+    CommunityMoving {
+        /// The community.
+        community: Community,
+        /// The new host.
+        host: HostId,
+    },
+    /// This client moved with its community to the new host.
+    CommunityMoved {
+        /// The community.
+        community: Community,
+        /// The new host.
+        host: HostId,
+    },
+    /// The new host refused this member; the move is given up.
+    CommunityMoveRefused {
+        /// The community.
+        community: Community,
+        /// The host's error code.
+        code: String,
+    },
+    /// The connection to a community's host closed; the community stays saved.
+    Disconnect(Community),
+    /// No SimpleX relay is reachable.
+    Offline,
+    /// A relay is reachable again.
+    Online,
+    /// Something was ignored safely; the text names no content or secret.
+    Warning(String),
+    /// Any other community event, as the protocol has it.
+    Raw {
+        /// The community.
+        community: Community,
+        /// The channel, for a channel event.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names them.
+        actor: Option<Member>,
+        /// The event.
+        event: Box<Catalogue>,
+    },
+}
+
+/// A reaction added or taken off.
+#[derive(Debug, Clone)]
+pub struct Reaction {
+    /// The channel.
+    pub channel: Channel,
+    /// The message.
+    pub message: MessageId,
+    /// The emoji.
+    pub emoji: String,
+    /// Who reacted.
+    pub member: Member,
+}
+
+/// Someone's state in a voice channel.
+#[derive(Debug, Clone)]
+pub struct VoiceState {
+    /// Who.
+    pub member: Member,
+    /// The voice channel.
+    pub channel: Channel,
+    /// They joined it now.
+    pub joined: bool,
+    /// They left it now.
+    pub left: bool,
+    /// Muted by themselves.
+    pub self_mute: bool,
+    /// Deafened by themselves.
+    pub self_deaf: bool,
+    /// Muted by a moderator.
+    pub server_mute: bool,
+    /// Deafened by a moderator.
+    pub server_deaf: bool,
+}
+
+impl Client {
+    /// The driver's event as the application sees it.
+    pub(crate) fn wrap(&self, e: Inner) -> Event {
+        let community = |id| self.community(id);
+        match e {
+            Inner::Ready(c) => Event::Ready(community(c)),
+            Inner::Message(m) => {
+                let channel = community(m.community).channel(m.channel);
+                Event::MessageCreate(Message {
+                    channel,
+                    id: m.id,
+                    sequence: m.sequence,
+                    author: m.author,
+                    content: m.content,
+                    reply_to: m.reply_to,
+                    attachments: m.attachments,
+                    timestamp: m.timestamp,
+                })
+            }
+            Inner::Update {
+                community: c,
+                channel,
+                actor,
+                event,
+            } => {
+                let c = community(c);
+                let channel = channel.map(|ch| c.channel(ch));
+                let actor = actor.map(|a| c.member(a));
+                self.update(c, channel, actor, *event)
+            }
+            Inner::Removed {
+                community: c,
+                reason,
+            } => Event::CommunityDelete {
+                community: community(c),
+                reason,
+            },
+            Inner::Moving { community: c, host } => Event::CommunityMoving {
+                community: community(c),
+                host,
+            },
+            Inner::Moved { community: c, host } => Event::CommunityMoved {
+                community: community(c),
+                host,
+            },
+            Inner::MoveRefused { community: c, code } => Event::CommunityMoveRefused {
+                community: community(c),
+                code,
+            },
+            Inner::Disconnected(c) => Event::Disconnect(community(c)),
+            Inner::Offline(true) => Event::Offline,
+            Inner::Offline(false) => Event::Online,
+            Inner::Warning(w) => Event::Warning(w),
+        }
+    }
+
+    fn update(
+        &self,
+        community: Community,
+        channel: Option<Channel>,
+        actor: Option<Member>,
+        event: Catalogue,
+    ) -> Event {
+        let member = |id| community.member(id);
+        match (event, channel) {
+            (Catalogue::MessageUpdated(m), Some(channel)) => Event::MessageUpdate {
+                channel,
+                message: m.message_id,
+                content: m.content,
+            },
+            (Catalogue::MessageDeleted(m), Some(channel)) => Event::MessageDelete {
+                channel,
+                message: m.message_id,
+                by: actor,
+            },
+            (Catalogue::MessagesBulkDeleted(m), Some(channel)) => Event::MessageDeleteBulk {
+                channel,
+                messages: m.message_ids,
+            },
+            (Catalogue::ReactionAdded(r), Some(channel)) => Event::ReactionAdd(Reaction {
+                member: member(r.member_id),
+                channel,
+                message: r.message_id,
+                emoji: r.emoji,
+            }),
+            (Catalogue::ReactionRemoved(r), Some(channel)) => Event::ReactionRemove(Reaction {
+                member: member(r.member_id),
+                channel,
+                message: r.message_id,
+                emoji: r.emoji,
+            }),
+            (Catalogue::CommunityUpdated(_), _) => Event::CommunityUpdate(community),
+            (Catalogue::ChannelCreated(c), _) => {
+                Event::ChannelCreate(community.channel(c.channel.channel_id))
+            }
+            (Catalogue::ChannelUpdated(c), _) => {
+                Event::ChannelUpdate(community.channel(c.channel_id))
+            }
+            (Catalogue::ChannelDeleted(c), _) => {
+                Event::ChannelDelete(community.channel(c.channel_id))
+            }
+            (Catalogue::RoleCreated(r), _) => Event::RoleCreate(community.role(r.role_id)),
+            (Catalogue::RoleUpdated(r), _) => Event::RoleUpdate(community.role(r.role_id)),
+            (Catalogue::RoleDeleted(r), _) => Event::RoleDelete(community.role(r.role_id)),
+            (Catalogue::MemberJoined(m), _) => Event::MemberAdd(member(m.member_id)),
+            (Catalogue::MemberUpdated(m), _) => Event::MemberUpdate(member(m.member_id)),
+            (Catalogue::MemberRolesUpdated(m), _) => Event::MemberUpdate(member(m.member_id)),
+            (Catalogue::MemberTimedOut(m), _) => Event::MemberUpdate(member(m.member_id)),
+            (Catalogue::MemberLeft(m), _) => Event::MemberRemove(member(m.member_id)),
+            (Catalogue::VoiceJoined(v), _) => voice(&community, v.channel_id, &v.participant, true),
+            (Catalogue::VoiceUpdated(v), _) => {
+                voice(&community, v.channel_id, &v.participant, false)
+            }
+            (Catalogue::VoiceLeft(v), _) => Event::VoiceStateUpdate(VoiceState {
+                member: member(v.member_id),
+                channel: community.channel(v.channel_id),
+                joined: false,
+                left: true,
+                self_mute: false,
+                self_deaf: false,
+                server_mute: false,
+                server_deaf: false,
+            }),
+            (other, channel) => Event::Raw {
+                community,
+                channel,
+                actor,
+                event: Box::new(other),
+            },
+        }
+    }
+}
+
+fn voice(
+    community: &Community,
+    channel: zaun_community_protocol::ids::ChannelId,
+    p: &zaun_community_protocol::command::object::VoiceParticipant,
+    joined: bool,
+) -> Event {
+    Event::VoiceStateUpdate(VoiceState {
+        member: community.member(p.member_id),
+        channel: community.channel(channel),
+        joined,
+        left: false,
+        self_mute: p.self_mute,
+        self_deaf: p.self_deaf,
+        server_mute: p.server_mute,
+        server_deaf: p.server_deaf,
+    })
+}

@@ -16,10 +16,11 @@ use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
 
 use crate::builder::ClientBuilder;
-use crate::cache::Community;
+use crate::cache::CommunityData;
 use crate::driver::{self, Request, Shared};
 use crate::error::{Error, Result};
-use crate::event::Event;
+use crate::events::Event;
+use crate::objects::Community;
 use crate::store::Store;
 
 /// Events kept for an application that reads slowly; past this, new events are dropped (the
@@ -35,7 +36,7 @@ pub struct Client {
 
 struct Inner {
     requests: Sender<Request>,
-    events: Receiver<Event>,
+    events: Receiver<crate::event::Event>,
     cache: Shared,
     /// Pinned member key hashes, written by the driver.
     pins: crate::pins::Book,
@@ -115,13 +116,20 @@ impl Client {
 
     /// The events, blocking for the next one; ends when the client stops.
     pub fn events(&self) -> impl Iterator<Item = Event> + Send + 'static {
-        self.inner.events.clone().into_iter()
+        // Weak: an application that drops its last Client stops the driver, which ends this.
+        let client = Arc::downgrade(&self.inner);
+        self.inner
+            .events
+            .clone()
+            .into_iter()
+            .map_while(move |e| client.upgrade().map(|inner| Self { inner }.wrap(e)))
     }
 
     /// The next event, or `None` when none arrives within `timeout` or the client stopped.
     #[must_use]
     pub fn next_event(&self, timeout: Duration) -> Option<Event> {
-        self.inner.events.recv_timeout(timeout).ok()
+        let e = self.inner.events.recv_timeout(timeout).ok()?;
+        Some(self.wrap(e))
     }
 
     /// The SimpleX client underneath, for what Zaun does not wrap.
@@ -138,14 +146,34 @@ impl Client {
 
     /// The communities this client belongs to.
     #[must_use]
-    pub fn communities(&self) -> Vec<CommunityId> {
-        self.lock().keys().copied().collect()
+    pub fn communities(&self) -> Vec<Community> {
+        let ids: Vec<CommunityId> = self.lock().keys().copied().collect();
+        ids.into_iter().map(|id| self.community(id)).collect()
+    }
+
+    /// The community `id`, as an object that acts for itself.
+    #[must_use]
+    pub fn community(&self, id: CommunityId) -> Community {
+        Community {
+            client: self.clone(),
+            id,
+        }
     }
 
     /// A copy of a community's cache.
-    #[must_use]
-    pub fn community(&self, id: &CommunityId) -> Option<Community> {
+    pub(crate) fn data(&self, id: &CommunityId) -> Option<CommunityData> {
         self.lock().get(id).cloned()
+    }
+
+    /// Waits until `community`'s cache has loaded (its first [`Event::Ready`]), at most the
+    /// join timeout; the community is joined either way.
+    fn loaded(&self, id: CommunityId) -> Community {
+        let deadline =
+            self.now_ms() + u64::try_from(self.inner.join_timeout.as_millis()).unwrap_or(0);
+        while self.now_ms() < deadline && !self.data(&id).is_some_and(|c| c.loaded) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.community(id)
     }
 
     /// What `community`'s host said it takes as attachments.
@@ -160,7 +188,7 @@ impl Client {
 
     fn lock(
         &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<CommunityId, Community>> {
+    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<CommunityId, CommunityData>> {
         self.inner
             .cache
             .lock()
@@ -169,7 +197,7 @@ impl Client {
 
     pub(crate) fn with_cache<T>(
         &self,
-        f: impl FnOnce(&mut std::collections::BTreeMap<CommunityId, Community>) -> T,
+        f: impl FnOnce(&mut std::collections::BTreeMap<CommunityId, CommunityData>) -> T,
     ) -> T {
         f(&mut self.lock())
     }
@@ -234,16 +262,16 @@ impl Client {
         let _ = self.inner.requests.send(request);
     }
 
-    /// Joins a community with an invitation link (`zaun://join/…`) under `display_name`.
-    /// Returns once the host admitted this member; [`Event::Ready`] follows when the cache is
-    /// loaded. A member pending approval is admitted later, by a moderator.
+    /// Joins a community with an invitation link (`zaun://join/…`) under `display_name`, and
+    /// returns it once the host admitted this member and its cache loaded ([`Event::Ready`]
+    /// still comes). A member pending approval is admitted later, by a moderator.
     ///
     /// # Errors
     /// [`Error::BadLink`], a refusal (expired, used up, banned), or a timeout.
-    pub fn join(&self, link: &str, display_name: &str) -> Result<CommunityId> {
+    pub fn join(&self, link: &str, display_name: &str) -> Result<Community> {
         let link = InvitePayload::parse(link.trim()).map_err(|_| Error::BadLink)?;
         let name = display_name.to_owned();
-        self.ask(
+        let id = self.ask(
             |reply| Request::Join {
                 link: Box::new(link),
                 name,
@@ -251,7 +279,8 @@ impl Client {
             },
             self.inner.join_timeout,
             "the join",
-        )
+        )?;
+        Ok(self.loaded(id))
     }
 
     /// Creates a community named `name` on the host at `host_address` whose public key is
@@ -267,7 +296,7 @@ impl Client {
         host_key: PublicKey,
         name: &str,
         display_name: &str,
-    ) -> Result<CommunityId> {
+    ) -> Result<Community> {
         let root = generate_root_key().map_err(|_| Error::Protocol("no randomness".into()))?;
         self.create_community_with_root(host_address, host_key, name, display_name, root)
     }
@@ -284,10 +313,10 @@ impl Client {
         name: &str,
         display_name: &str,
         root: SecretKey,
-    ) -> Result<CommunityId> {
+    ) -> Result<Community> {
         let host = HostInfo::new(host_key, vec![host_address.to_owned()]);
         let (name, display_name) = (name.to_owned(), display_name.to_owned());
-        self.ask(
+        let id = self.ask(
             |reply| Request::Create {
                 host,
                 name,
@@ -297,7 +326,8 @@ impl Client {
             },
             self.inner.join_timeout,
             "the community creation",
-        )
+        )?;
+        Ok(self.loaded(id))
     }
 
     /// Sends any command and decodes its answer: the escape hatch for every command without a

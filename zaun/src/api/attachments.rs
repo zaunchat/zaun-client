@@ -23,7 +23,7 @@ impl Client {
     /// [`send_with_attachments`](Self::send_with_attachments) within 24 hours.
     ///
     /// This client's file servers must all be ones the host downloads from
-    /// ([`Community::attachments`](crate::cache::Community::attachments)); otherwise nothing
+    /// ([`CommunityData::attachments`](crate::CommunityData::attachments)); otherwise nothing
     /// is sent.
     ///
     /// # Errors
@@ -31,7 +31,7 @@ impl Client {
     /// download from; the host refused (no `ATTACH_FILES`, too large, quota full, no file
     /// server); the transfer failed or timed out (with the host's reason when it gave one);
     /// or the file could not be read.
-    pub fn upload(
+    pub(crate) fn upload(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -50,7 +50,7 @@ impl Client {
     ///
     /// # Errors
     /// As [`upload`](Self::upload).
-    pub fn upload_as(
+    pub(crate) fn upload_as(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -109,7 +109,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused (no `ATTACH_FILES`, an upload not stored or already posted).
-    pub fn send_with_attachments(
+    pub(crate) fn send_with_attachments(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -128,7 +128,7 @@ impl Client {
     /// # Errors
     /// The host refused (cannot read that message, too many downloads at once), the file did
     /// not match, or the transfer failed or timed out.
-    pub fn download(
+    pub(crate) fn download(
         &self,
         community: CommunityId,
         channel: ChannelId,

@@ -81,13 +81,14 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
         .unwrap();
     let id = owner
         .create_community(host.address(), host_public, "Live JS", "Owner")
-        .unwrap();
+        .unwrap()
+        .id();
     wait(&owner, 60, "Ready", |e| {
-        matches!(e, Event::Ready(c) if c == id).then_some(())
+        matches!(e, Event::Ready(c) if c.id() == id).then_some(())
     });
-    let general = owner.community(&id).unwrap().ordered_channels()[0].channel_id;
-    let me = owner.community(&id).unwrap().me;
-    let link = owner.create_invite(id, 0, None).unwrap();
+    let general = owner.community(id).channels()[0].id();
+    let me = owner.community(id).me().unwrap().id();
+    let link = owner.community(id).create_invite(0, None).unwrap();
 
     let mut node = Command::new("node")
         .arg("tests/js/live_member.mjs")
@@ -113,29 +114,28 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
     let sent = next();
     let sent = sent.strip_prefix("sent ").unwrap().to_owned();
     let m = wait(&owner, 30, "the Node member's post", |e| match e {
-        Event::Message(m) if m.id.to_b64() == sent => Some(m),
+        Event::MessageCreate(m) if m.id().to_b64() == sent => Some(m),
         _ => None,
     });
-    assert_eq!(m.content, "hello from node");
-    owner.reply(id, general, m.id, "welcome node").unwrap();
+    assert_eq!(m.content(), "hello from node");
+    m.reply("welcome node").unwrap();
     assert_eq!(next(), "reply welcome node");
 
     // Node's attachment reaches the owner intact; the owner's reaches Node.
     let attached = next();
     let attached = attached.strip_prefix("attached ").unwrap().to_owned();
     let m = wait(&owner, 60, "the post with Node's file", |e| match e {
-        Event::Message(m) if m.id.to_b64() == attached => Some(m),
+        Event::MessageCreate(m) if m.id().to_b64() == attached => Some(m),
         _ => None,
     });
-    let got = owner
-        .download(id, general, &m.attachments[0], dir.path().join("got"))
-        .unwrap();
+    let got = m.attachments()[0].download(dir.path().join("got")).unwrap();
     assert_eq!(std::fs::read(&got).unwrap(), b"a file from node");
     let mine = dir.path().join("owner.txt");
     std::fs::write(&mine, b"a file from the owner").unwrap();
-    let up = owner.upload(id, general, &mine).unwrap();
     owner
-        .send_with_attachments(id, general, "here is mine", &[up])
+        .community(id)
+        .channel(general)
+        .send_files("here is mine", &[&mine])
         .unwrap();
     assert_eq!(next(), "downloaded owner.txt a file from the owner");
     assert_eq!(next(), "mismatch transfer");
@@ -151,10 +151,10 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
     let back = next();
     let back = back.strip_prefix("sent ").unwrap().to_owned();
     let m = wait(&owner, 30, "the post after the restart", |e| match e {
-        Event::Message(m) if m.id.to_b64() == back => Some(m),
+        Event::MessageCreate(m) if m.id().to_b64() == back => Some(m),
         _ => None,
     });
-    assert_eq!(m.content, "back from node");
+    assert_eq!(m.content(), "back from node");
 
     host.stop();
     let mut stdin = node.stdin.take().unwrap();
@@ -217,22 +217,20 @@ fn a_node_owner_over_wasm_creates_a_community_and_a_native_member_joins() {
         .log(std::io::sink())
         .start()
         .unwrap();
-    let joined = member.join(link, "Native member").unwrap();
-    assert_eq!(joined.to_b64(), id);
-    wait(&member, 60, "Ready", |e| {
-        matches!(e, Event::Ready(c) if c == joined).then_some(())
-    });
-    let c = member.community(&joined).unwrap();
-    let lounge = *c
-        .channels
-        .keys()
-        .find(|k| k.to_b64() == lounge)
+    let community = member.join(link, "Native member").unwrap();
+    assert_eq!(community.id().to_b64(), id);
+    assert_eq!(community.name(), "JS owned");
+    let lounge = community
+        .channels()
+        .into_iter()
+        .find(|c| c.id().to_b64() == lounge)
         .expect("the member sees the channel Node made");
-    assert!(c.roles.values().any(|r| r.name == "helpers"));
-    let sent = member.send_message(joined, lounge, "hi owner").unwrap();
+    assert_eq!(lounge.name(), "lounge");
+    assert!(community.role_by_name("helpers").is_some());
+    let sent = lounge.send("hi owner").unwrap();
     wait(&member, 30, "the Node owner's reply", |e| match e {
-        Event::Message(m) if m.reply_to == Some(sent.message_id) => {
-            (m.content == "hi member").then_some(())
+        Event::MessageCreate(m) if m.reply_to() == Some(sent.id()) => {
+            (m.content() == "hi member").then_some(())
         }
         _ => None,
     });
@@ -245,11 +243,11 @@ fn a_node_owner_over_wasm_creates_a_community_and_a_native_member_joins() {
         30,
         "the owner's post after its restart",
         |e| match e {
-            Event::Message(m) if m.id.to_b64() == back => Some(m),
+            Event::MessageCreate(m) if m.id().to_b64() == back => Some(m),
             _ => None,
         },
     );
-    assert_eq!(m.content, "owner back");
+    assert_eq!(m.content(), "owner back");
     assert!(node.wait().unwrap().success());
     member.close();
     host.stop();

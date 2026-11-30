@@ -12,7 +12,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused (no `SEND_MESSAGES`, slowmode, too long) or did not answer.
-    pub fn send_message(
+    pub(crate) fn send_message(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -26,7 +26,7 @@ impl Client {
     ///
     /// # Errors
     /// As [`send_message`](Self::send_message).
-    pub fn reply(
+    pub(crate) fn reply(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -41,7 +41,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn edit_message(
+    pub(crate) fn edit_message(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -56,7 +56,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn delete_message(
+    pub(crate) fn delete_message(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -70,7 +70,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn react(
+    pub(crate) fn react(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -86,7 +86,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn unreact(
+    pub(crate) fn unreact(
         &self,
         community: CommunityId,
         channel: ChannelId,
@@ -102,7 +102,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused (no `READ_MESSAGE_HISTORY`) or did not answer.
-    pub fn history(
+    pub(crate) fn history(
         &self,
         community: CommunityId,
         channel: ChannelId,

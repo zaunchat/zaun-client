@@ -21,7 +21,7 @@ pub struct Message {
     pub content: String,
     /// The message it answers, if any.
     pub reply_to: Option<MessageId>,
-    /// Files on the message; [`Client::download`](crate::Client::download) fetches one.
+    /// Files on the message; an [`Attachment`](crate::Attachment) handle downloads one.
     pub attachments: Vec<Attachment>,
     /// When the host accepted it, ms since the epoch.
     pub timestamp: u64,
@@ -54,7 +54,7 @@ pub enum Event {
         reason: RemovalReason,
     },
     /// The community's owner handed it to a new host (a verified descriptor update, or
-    /// [`Client::follow`](crate::Client::follow)); this client is moving there and retries
+    /// [`Community::follow`](crate::Community::follow)); this client is moving there and retries
     /// until that host has the community.
     Moving {
         /// The community.

@@ -1,6 +1,6 @@
 //! Moving a community to a new host (migration.md): the owner's hand-off, and following the
 //! owner's word when no descriptor update arrived. Members follow a verified
-//! `community.descriptor_updated` on their own ([`Event::Moving`](crate::Event::Moving)).
+//! `community.descriptor_updated` on their own ([`Event::CommunityMoving`](crate::Event::CommunityMoving)).
 
 use serde::Serialize;
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,7 +55,7 @@ impl Client {
     ///
     /// # Errors
     /// No root key here (not the owner), the community is not ready, or the host refused.
-    pub fn hand_off(
+    pub(crate) fn hand_off(
         &self,
         community: CommunityId,
         host_address: &str,
@@ -86,7 +86,7 @@ impl Client {
     /// # Errors
     /// Unknown community, the new host refused this member ([`Error::Refused`] with
     /// `BANNED` or `NOT_FOUND`), or a timeout.
-    pub fn follow(
+    pub(crate) fn follow(
         &self,
         community: CommunityId,
         host_address: &str,

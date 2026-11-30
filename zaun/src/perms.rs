@@ -12,7 +12,7 @@ use zaun_community_protocol::permissions::{
     Channel, Context, Override, OverrideTarget, Resolved, Resolver, Role, Subject,
 };
 
-use crate::cache::Community;
+use crate::cache::CommunityData;
 
 fn to_input(o: &zaun_community_protocol::command::object::Override) -> Override {
     use zaun_community_protocol::command::object::OverrideTarget as Wire;
@@ -26,7 +26,7 @@ fn to_input(o: &zaun_community_protocol::command::object::Override) -> Override 
     }
 }
 
-impl Community {
+impl CommunityData {
     /// What `member` may do in `channel` (or community-wide with `None`) at `now_ms`, or `None`
     /// when the member or the channel is not in the cache.
     #[must_use]

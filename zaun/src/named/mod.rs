@@ -6,7 +6,7 @@ use zaun_community_protocol::ids::{ChannelId, CommunityId};
 
 use crate::driver::SendFn;
 
-/// `by_name! { "wire.name" => BodyType; … }`: [`NAMES`] and [`send_fn`].
+/// `by_name! { "wire.name" => BodyType; … }`: `NAMES` and `send_fn`.
 macro_rules! by_name {
     ($($name:literal => $body:ty;)*) => {
         /// Every command name the table knows, in the protocol's order.

@@ -1,6 +1,6 @@
 //! Following a community to its new host (migration.md, "How clients learn about the new
 //! host"): a verified `community.descriptor_updated` naming another host, or the owner's word
-//! ([`Client::follow`](crate::Client::follow)), starts a move. The client dials the new host,
+//! ([`Community::follow`](crate::Community::follow)), starts a move. The client dials the new host,
 //! checks its welcome, re-authenticates with its member key (`migration.reauth`), resumes its
 //! streams from its own cursors and drops the old host.
 

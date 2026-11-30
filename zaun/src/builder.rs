@@ -50,7 +50,7 @@ impl ClientBuilder {
     /// SMP server the official SimpleX servers are used, and with them the official file
     /// servers unless an `xftp://` one is given. Uploads go only to these file servers, so
     /// they must be among the ones a community's host downloads from
-    /// ([`Community::attachments`](crate::cache::Community::attachments)).
+    /// ([`CommunityData::attachments`](crate::CommunityData::attachments)).
     #[must_use]
     pub fn relay(mut self, address: impl Into<String>) -> Self {
         let address = address.into();

@@ -58,14 +58,14 @@ pub enum VoiceEvent {
     /// The host listed another key for `member` than the one this client saw first, so the
     /// participant was skipped: no media and no keys go to it. Either the member replaced its
     /// key, or the host is putting itself in the member's place; compare
-    /// [`Client::member_key_fingerprint`] with the member out of band.
+    /// [`Member::fingerprint`](crate::Member::fingerprint) with the member out of band.
     KeyChanged {
         /// The member whose key changed.
         member: MemberId,
     },
     /// The session ended: left, moved or disconnected by a moderator, the host went away, or
     /// the media relay ended the allocation (never replaced by a direct path).
-    /// When moved, rejoin in `moved_to` with [`Client::join_voice`].
+    /// When moved, rejoin in `moved_to` with [`Channel::join`](crate::Channel::join).
     Ended {
         /// Why, when the host said.
         reason: Option<VoiceLeftReason>,

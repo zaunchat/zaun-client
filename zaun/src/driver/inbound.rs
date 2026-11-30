@@ -99,6 +99,11 @@ impl Driver {
         }
         link.loading = link.loading.saturating_sub(1);
         if link.loading == 0 {
+            if let Ok(mut cache) = self.cache.lock()
+                && let Some(c) = cache.get_mut(&community)
+            {
+                c.loaded = true;
+            }
             self.emit(Event::Ready(community));
         }
     }

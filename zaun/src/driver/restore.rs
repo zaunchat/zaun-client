@@ -8,7 +8,7 @@ use zaun_community_protocol::command::object::Binding;
 use super::connect::session;
 use super::run::Driver;
 use super::state::{Link, Purpose};
-use crate::cache::Community;
+use crate::cache::CommunityData;
 use crate::event::Event;
 use crate::store::SavedAccepted;
 
@@ -22,7 +22,7 @@ impl Driver {
             let owner = self.store.load_key(&saved.community_id, "root.key").is_ok();
             if let Some(moving) = &saved.moving {
                 if let Ok(mut cache) = self.cache.lock() {
-                    let c = Community::new(saved.community_id, saved.member_id, owner);
+                    let c = CommunityData::new(saved.community_id, saved.member_id, owner);
                     cache.insert(saved.community_id, c);
                 }
                 self.resume_move(&saved, moving);
@@ -46,7 +46,7 @@ impl Driver {
                 s.cursors_mut().set_channel(*channel, *seq);
             }
             if let Ok(mut cache) = self.cache.lock() {
-                let c = Community::new(saved.community_id, saved.member_id, owner);
+                let c = CommunityData::new(saved.community_id, saved.member_id, owner);
                 cache.insert(saved.community_id, c);
             }
             let mut link = Link::new(saved.friend, s, Some(Purpose::Resume));

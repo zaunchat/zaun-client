@@ -69,7 +69,7 @@ fn wait<T>(c: &Client, secs: u64, what: &str, mut pick: impl FnMut(Event) -> Opt
         let event = c.next_event(Duration::from_millis(200));
         match &event {
             Some(Event::Warning(w)) => eprintln!("warning while waiting for {what}: {w}"),
-            Some(Event::Update { event, .. }) if std::env::var("ZAUN_LIVE_TRACE").is_ok() => {
+            Some(Event::Raw { event, .. }) if std::env::var("ZAUN_LIVE_TRACE").is_ok() => {
                 eprintln!("while waiting for {what}: {}", event.name());
             }
             _ => {}
@@ -83,7 +83,7 @@ fn wait<T>(c: &Client, secs: u64, what: &str, mut pick: impl FnMut(Event) -> Opt
 
 fn ready(c: &Client, community: CommunityId) {
     wait(c, 90, "Ready", |e| {
-        matches!(e, Event::Ready(id) if id == community).then_some(())
+        matches!(e, Event::Ready(id) if id.id() == community).then_some(())
     });
 }
 
@@ -124,35 +124,47 @@ fn a_community_moves_to_a_new_host_and_its_members_follow() {
     let owner = client(dir.path(), "owner", &smp);
     let id = owner
         .create_community(host_a.address(), a_key, "Moving", "Owner")
-        .unwrap();
+        .unwrap()
+        .id();
     ready(&owner, id);
-    let general = owner.community(&id).unwrap().ordered_channels()[0].channel_id;
-    let link = owner.create_invite(id, 0, None).unwrap();
+    let general = owner.community(id).channels()[0].id();
+    let link = owner.community(id).create_invite(0, None).unwrap();
     let member = client(dir.path(), "member", &smp);
     member.join(&link, "Member").unwrap();
     ready(&member, id);
-    let me = member.community(&id).unwrap().me;
+    let me = member.community(id).me().unwrap().id();
     let banned = client(dir.path(), "banned", &smp);
     banned.join(&link, "Banned").unwrap();
     ready(&banned, id);
-    let banned_id = banned.community(&id).unwrap().me;
+    let banned_id = banned.community(id).me().unwrap().id();
     banned.close();
     drop(banned);
-    owner.ban(id, banned_id, Some("test")).unwrap();
-    let before = member.send_message(id, general, "before the move").unwrap();
+    owner
+        .community(id)
+        .member(banned_id)
+        .ban(Some("test"))
+        .unwrap();
+    let before = member
+        .community(id)
+        .channel(general)
+        .send("before the move")
+        .unwrap();
     wait(&owner, 30, "the member's post", |e| match e {
-        Event::Message(m) if m.id == before.message_id => Some(()),
+        Event::MessageCreate(m) if m == before => Some(()),
         _ => None,
     });
 
     // The owner hands the community to B; both clients start moving.
-    let handoff = owner.hand_off(id, &b_address, b_key.clone()).unwrap();
+    let handoff = owner
+        .community(id)
+        .hand_off(&b_address, b_key.clone())
+        .unwrap();
     assert_eq!(handoff.epoch, 2);
     assert!(handoff.import_json().contains("\"delegation\""));
     let b_id = zaun_client::protocol::crypto::host_id(&b_key);
     for c in [&owner, &member] {
         let host = wait(c, 30, "Moving", |e| match e {
-            Event::Moving { community, host } if community == id => Some(host),
+            Event::CommunityMoving { community, host } if community.id() == id => Some(host),
             _ => None,
         });
         assert_eq!(host, b_id);
@@ -194,7 +206,7 @@ fn a_community_moves_to_a_new_host_and_its_members_follow() {
     // Both clients follow by themselves: same member id, the history, then new posts on B.
     for c in [&member, &owner] {
         let host = wait(c, 180, "Moved", |e| match e {
-            Event::Moved { community, host } if community == id => Some(host),
+            Event::CommunityMoved { community, host } if community.id() == id => Some(host),
             _ => None,
         });
         assert_eq!(host, b_id);
@@ -204,12 +216,20 @@ fn a_community_moves_to_a_new_host_and_its_members_follow() {
         "members followed {} ms after B started",
         member.now_ms() - started
     );
-    assert_eq!(member.community(&id).unwrap().me, me);
-    let page = member.history(id, general, None, 20).unwrap();
-    assert!(page.messages.iter().any(|m| m.content == "before the move"));
-    let after = owner.send_message(id, general, "after the move").unwrap();
+    assert_eq!(member.community(id).me().unwrap().id(), me);
+    let history = member
+        .community(id)
+        .channel(general)
+        .messages(None, 20)
+        .unwrap();
+    assert!(history.iter().any(|m| m.content() == "before the move"));
+    let after = owner
+        .community(id)
+        .channel(general)
+        .send("after the move")
+        .unwrap();
     wait(&member, 30, "the owner's post on B", |e| match e {
-        Event::Message(m) if m.id == after.message_id => Some(()),
+        Event::MessageCreate(m) if m == after => Some(()),
         _ => None,
     });
 
@@ -218,11 +238,15 @@ fn a_community_moves_to_a_new_host_and_its_members_follow() {
     drop(member);
     let member = client(dir.path(), "member", &smp);
     ready(&member, id);
-    member.send_message(id, general, "still here").unwrap();
+    member
+        .community(id)
+        .channel(general)
+        .send("still here")
+        .unwrap();
 
     // The banned identity, told of B directly, is refused there: the ban moved with the data.
     let banned = client(dir.path(), "banned", &smp);
-    match banned.follow(id, &b_address, b_key) {
+    match banned.community(id).follow(&b_address, b_key) {
         Err(Error::Refused { code, .. }) => assert_eq!(code, "BANNED"),
         other => panic!("the banned identity was not refused: {other:?}"),
     }

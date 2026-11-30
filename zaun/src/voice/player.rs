@@ -3,10 +3,9 @@
 //! what it plays. One player can feed sessions in several communities at once.
 //!
 //! ```no_run
-//! # use zaun_client::{AudioPlayer, AudioPlayerEvent, AudioResource, Client};
-//! # fn demo(zaun: &Client, c: zaun_client::protocol::ids::CommunityId,
-//! #         lounge: zaun_client::protocol::ids::ChannelId) -> zaun_client::Result<()> {
-//! let voice = zaun.voice_channel(c, lounge)?.join()?;
+//! # use zaun_client::{AudioPlayer, AudioPlayerEvent, AudioResource, Community};
+//! # fn demo(community: &Community) -> zaun_client::Result<()> {
+//! let voice = community.channel_by_name("music").expect("a voice channel").join()?;
 //! let player = AudioPlayer::new()?;
 //! voice.subscribe(&player);
 //! player.play(AudioResource::ogg_file("intro.opus")?);           // Ogg Opus: no transcoding

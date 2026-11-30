@@ -11,7 +11,7 @@ use zaun_community_protocol::signed::{ValidPair, validate_pair};
 use super::connect::{fail, fail_waiters};
 use super::run::Driver;
 use super::state::{Purpose, Waiter};
-use crate::cache::Community;
+use crate::cache::CommunityData;
 use crate::error::Error;
 use crate::error::refused;
 use crate::event::Event;
@@ -244,7 +244,7 @@ impl Driver {
             link.deadline_ms = None;
         }
         if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(community, Community::new(community, me, owner));
+            cache.insert(community, CommunityData::new(community, me, owner));
         }
         self.describe(friend);
         self.note_host(friend);

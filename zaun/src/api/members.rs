@@ -16,7 +16,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused (no `VIEW_MEMBERS`, or a lockdown limiting the list) or did not answer.
-    pub fn fetch_members(&self, community: CommunityId) -> Result<usize> {
+    pub(crate) fn fetch_members(&self, community: CommunityId) -> Result<usize> {
         let mut after: Option<MemberId> = None;
         let mut total = 0;
         loop {
@@ -41,7 +41,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn set_roles(
+    pub(crate) fn set_roles(
         &self,
         community: CommunityId,
         member: MemberId,
@@ -57,7 +57,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn kick(
+    pub(crate) fn kick(
         &self,
         community: CommunityId,
         member: MemberId,
@@ -72,7 +72,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn ban(
+    pub(crate) fn ban(
         &self,
         community: CommunityId,
         member: MemberId,
@@ -87,7 +87,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn timeout(
+    pub(crate) fn timeout(
         &self,
         community: CommunityId,
         member: MemberId,
@@ -102,7 +102,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused (the owner cannot leave) or did not answer.
-    pub fn leave(&self, community: CommunityId) -> Result<()> {
+    pub(crate) fn leave(&self, community: CommunityId) -> Result<()> {
         self.command_json::<community::Leave>(community, None, json!({}))
             .map(|_| ())
     }

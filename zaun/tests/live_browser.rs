@@ -24,7 +24,7 @@ use zaun_client::protocol::crypto::SecretKey;
 use zaun_client::protocol::ids::{CommunityId, MemberId};
 use zaun_client::protocol::model::ChannelKind;
 use zaun_client::{Client, Event};
-use zaun_client::{VoiceEvent, VoiceOptions, VoiceSession};
+use zaun_client::{VoiceEvent, VoiceSession};
 use zaun_community_engine::{CreationPolicy, VoiceConfig};
 use zaun_host::{Host, HostConfig, Passphrase};
 
@@ -91,9 +91,10 @@ fn owner_and_host(
         .unwrap();
     let id = owner
         .create_community(host.address(), host_public, "Browser", "Owner")
-        .unwrap();
+        .unwrap()
+        .id();
     wait(&owner, 60, "Ready", |e| {
-        matches!(e, Event::Ready(c) if c == id).then_some(())
+        matches!(e, Event::Ready(c) if c.id() == id).then_some(())
     });
     (host, owner, id)
 }
@@ -104,9 +105,9 @@ fn a_browser_member_talks_with_a_native_owner_through_a_tunnel() {
     let smp = local_smp();
     let dir = tempfile::tempdir().unwrap();
     let (host, owner, id) = owner_and_host(dir.path(), &smp, None);
-    let general = owner.community(&id).unwrap().ordered_channels()[0].channel_id;
-    let me = owner.community(&id).unwrap().me;
-    let link = owner.create_invite(id, 0, None).unwrap();
+    let general = owner.community(id).channels()[0].id();
+    let me = owner.community(id).me().unwrap().id();
+    let link = owner.community(id).create_invite(0, None).unwrap();
     let config = serde_json::json!({
         "smp": smp, "link": link, "channel": general.to_b64(), "owner": me.to_b64(),
     });
@@ -121,11 +122,11 @@ fn a_browser_member_talks_with_a_native_owner_through_a_tunnel() {
     let sent = next();
     let sent = sent.strip_prefix("sent ").unwrap().to_owned();
     let m = wait(&owner, 30, "the browser's post", |e| match e {
-        Event::Message(m) if m.id.to_b64() == sent => Some(m),
+        Event::MessageCreate(m) if m.id().to_b64() == sent => Some(m),
         _ => None,
     });
-    assert_eq!(m.content, "hello from the browser");
-    owner.reply(id, general, m.id, "welcome browser").unwrap();
+    assert_eq!(m.content(), "hello from the browser");
+    m.reply("welcome browser").unwrap();
     assert_eq!(next(), "reply welcome browser");
     assert_eq!(next(), "done");
     assert!(page.wait().unwrap().success());
@@ -141,10 +142,10 @@ fn member(dir: &Path, name: &str, smp: &str, owner: &Client, id: CommunityId) ->
         .log(std::io::sink())
         .start()
         .unwrap();
-    let link = owner.create_invite(id, 0, None).unwrap();
-    assert_eq!(c.join(&link, name).unwrap(), id);
+    let link = owner.community(id).create_invite(0, None).unwrap();
+    assert_eq!(c.join(&link, name).unwrap().id(), id);
     wait(&c, 60, "Ready", |e| {
-        matches!(e, Event::Ready(x) if x == id).then_some(())
+        matches!(e, Event::Ready(x) if x.id() == id).then_some(())
     });
     c
 }
@@ -233,17 +234,16 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
     };
     let (host, owner, id) = owner_and_host(dir.path(), &smp, Some(voice));
     let lounge = owner
-        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
-        .channel_id;
+        .id();
     let second = member(dir.path(), "second", &smp, &owner, id);
-    let link = owner.create_invite(id, 0, None).unwrap();
+    let link = owner.community(id).create_invite(0, None).unwrap();
     let config = serde_json::json!({ "smp": smp, "link": link, "lounge": lounge.to_b64() });
 
     // The owner is in the channel first: the browser offers.
-    let owner_voice = owner
-        .join_voice(id, lounge, VoiceOptions::default())
-        .unwrap();
+    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
     let (mut page, mut pace) = browser("voice", &config);
     let mut said = BufReader::new(page.stdout.take().unwrap()).lines();
     let mut next = || {
@@ -275,9 +275,7 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
     );
 
     // A second member joins after the browser: it offers, the browser answers.
-    let second_voice = second
-        .join_voice(id, lounge, VoiceOptions::default())
-        .unwrap();
+    let second_voice = second.community(id).channel(lounge).join().unwrap();
     writeln!(pace, "second").unwrap();
     let heard = pump(
         &[&owner_voice, &second_voice],
@@ -379,10 +377,11 @@ fn a_browser_join_fails_when_the_relay_refuses_and_names_nothing() {
     };
     let (host, owner, id) = owner_and_host(dir.path(), &smp, Some(voice));
     let lounge = owner
-        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
-        .channel_id;
-    let link = owner.create_invite(id, 0, None).unwrap();
+        .id();
+    let link = owner.community(id).create_invite(0, None).unwrap();
     let config = serde_json::json!({ "smp": smp, "link": link, "lounge": lounge.to_b64() });
     let (mut page, _pace) = browser("refused", &config);
     let mut said = BufReader::new(page.stdout.take().unwrap()).lines();
@@ -402,7 +401,7 @@ fn a_browser_join_fails_when_the_relay_refuses_and_names_nothing() {
     assert!(page.wait().unwrap().success());
     // The Leave went out: the browser is not in the channel's roster.
     std::thread::sleep(Duration::from_secs(2));
-    let roster = owner.voice_channel(id, lounge).unwrap().participants();
+    let roster = owner.community(id).channel(lounge).participants();
     assert!(
         roster
             .iter()

@@ -6,7 +6,7 @@ use zaun_community_protocol::command::object::{Channel, Member, Role};
 use zaun_community_protocol::event::{Event, Parsed};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, RoleId};
 
-use crate::cache::Community;
+use crate::cache::CommunityData;
 
 const ME: MemberId = MemberId::from_bytes([1; 16]);
 const OTHER: MemberId = MemberId::from_bytes([2; 16]);
@@ -51,8 +51,8 @@ fn event(kind: &str, body: Value) -> Event {
     }
 }
 
-fn community() -> Community {
-    let mut c = Community::new(CommunityId::from_bytes([9; 32]), ME, false);
+fn community() -> CommunityData {
+    let mut c = CommunityData::new(CommunityId::from_bytes([9; 32]), ME, false);
     let everyone = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
     c.roles.insert(
         RoleId::EVERYONE,

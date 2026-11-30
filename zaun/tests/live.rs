@@ -12,9 +12,8 @@ use std::time::Duration;
 
 use zaun_client::protocol::bits::Permissions;
 use zaun_client::protocol::crypto::SecretKey;
-use zaun_client::protocol::ids::CommunityId;
 use zaun_client::protocol::model::ChannelKind;
-use zaun_client::{Client, Event};
+use zaun_client::{Client, Community, Event};
 use zaun_community_engine::CreationPolicy;
 use zaun_host::{Host, HostConfig, Passphrase};
 
@@ -49,9 +48,9 @@ fn wait<T>(c: &Client, secs: u64, what: &str, mut pick: impl FnMut(Event) -> Opt
     panic!("no {what} within {secs} s");
 }
 
-fn ready(c: &Client, community: CommunityId) {
+fn ready(c: &Client, community: &Community) {
     wait(c, 60, "Ready", |e| {
-        matches!(e, Event::Ready(id) if id == community).then_some(())
+        matches!(e, Event::Ready(r) if r == *community).then_some(())
     });
 }
 
@@ -72,79 +71,79 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
     config.creation = CreationPolicy::Open;
     let host = Host::start(config).unwrap();
 
-    // The owner creates the community; the cache loads.
+    // The owner creates the community; it comes back loaded.
     let owner = client(dir.path(), "owner", &smp);
-    let id = owner
+    let community = owner
         .create_community(host.address(), host_public, "Live", "Owner")
         .unwrap();
-    ready(&owner, id);
-    let general = owner.community(&id).unwrap().ordered_channels()[0].channel_id;
-    assert!(owner.community(&id).unwrap().is_owner);
+    assert_eq!(community.name(), "Live");
+    assert!(community.is_owner());
+    let general = community.channels()[0].clone();
 
     // A member joins with an invitation.
-    let link = owner.create_invite(id, 0, None).unwrap();
+    let link = community.create_invite(0, None).unwrap();
     let member = client(dir.path(), "member", &smp);
-    assert_eq!(member.join(&link, "Member").unwrap(), id);
-    ready(&member, id);
-    let me = member.community(&id).unwrap().me;
+    let joined = member.join(&link, "Member").unwrap();
+    assert_eq!(joined, community);
+    assert_eq!(
+        joined.channel_by_name(&general.name()),
+        Some(joined.channel(general.id()))
+    );
+    let me = joined.me().unwrap();
 
     // A post reaches the owner as an event, and a reply comes back.
-    let sent = member
-        .send_message(id, general, "hello from the member")
+    let sent = joined
+        .channel(general.id())
+        .send("hello from the member")
         .unwrap();
     let m = wait(&owner, 30, "the member's post", |e| match e {
-        Event::Message(m) if m.id == sent.message_id => Some(m),
+        Event::MessageCreate(m) if m.id() == sent.id() => Some(m),
         _ => None,
     });
     assert_eq!(
-        (m.author, m.content.as_str()),
-        (me, "hello from the member")
+        (m.author().id(), m.content()),
+        (me.id(), "hello from the member")
     );
-    owner.reply(id, general, m.id, "welcome").unwrap();
+    assert_eq!(m.author().display_name(), "Member");
+    m.reply("welcome").unwrap();
     wait(&member, 30, "the owner's reply", |e| match e {
-        Event::Message(r) if r.reply_to == Some(m.id) => Some(()),
+        Event::MessageCreate(r) if r.reply_to() == Some(m.id()) => Some(()),
         _ => None,
     });
-    let page = member.history(id, general, None, 10).unwrap();
-    assert!(page.messages.iter().any(|h| h.content == "welcome"));
+    let history = joined.channel(general.id()).messages(None, 10).unwrap();
+    assert!(history.iter().any(|h| h.content() == "welcome"));
 
     // Roles: the cache's permission view follows the host's events.
-    assert_eq!(owner.fetch_members(id).unwrap(), 2);
-    let mods = owner
-        .create_role(id, "mods", Permissions::KICK_MEMBERS)
+    assert_eq!(community.fetch_members().unwrap().len(), 2);
+    let mods = community
+        .create_role("mods", Permissions::KICK_MEMBERS)
         .unwrap();
-    assert!(!member.community(&id).unwrap().can(
-        &me,
-        None,
-        Permissions::KICK_MEMBERS,
-        member.now_ms()
-    ));
-    owner.set_roles(id, me, &[mods.role_id], &[]).unwrap();
+    assert!(!me.can(Permissions::KICK_MEMBERS, None));
+    community.member(me.id()).add_role(&mods).unwrap();
     wait(&member, 30, "the role update", |e| match e {
-        Event::Update { .. } => member
-            .community(&id)
-            .unwrap()
-            .can(&me, None, Permissions::KICK_MEMBERS, member.now_ms())
-            .then_some(()),
+        Event::MemberUpdate(m) if m == me => me.can(Permissions::KICK_MEMBERS, None).then_some(()),
         _ => None,
     });
-    let announcements = owner
-        .create_channel(id, "news", ChannelKind::Announcement, None)
+    assert_eq!(me.roles().iter().filter(|r| r.name() == "mods").count(), 1);
+    let news = community
+        .create_channel("news", ChannelKind::Announcement)
         .unwrap();
-    assert_eq!(announcements.name, "news");
+    assert_eq!(news.name(), "news");
 
     // The member restarts and reconnects from its saved state.
     member.close();
-    drop(member);
+    drop((member, joined, me));
     let member = client(dir.path(), "member", &smp);
-    ready(&member, id);
-    assert_eq!(member.communities(), vec![id]);
-    member.send_message(id, general, "back again").unwrap();
+    ready(&member, &community);
+    assert_eq!(member.communities(), vec![member.community(community.id())]);
+    let back = member.community(community.id());
+    let me = back.me().unwrap();
+    back.channel(general.id()).send("back again").unwrap();
 
     // The owner kicks the member, who forgets the community.
-    owner.kick(id, me, Some("test over")).unwrap();
+    community.member(me.id()).kick(Some("test over")).unwrap();
     wait(&member, 30, "the removal", |e| {
-        matches!(e, Event::Removed { community, .. } if community == id).then_some(())
+        matches!(e, Event::CommunityDelete { community: c, .. } if c == back).then_some(())
     });
     assert!(member.communities().is_empty());
     owner.close();
@@ -195,28 +194,25 @@ fn an_attachment_is_uploaded_posted_and_downloaded_through_a_real_host() {
     let host = Host::start(config).unwrap();
 
     let owner = files_client(dir.path(), "owner", &smp, &xftp);
-    let id = owner
+    let community = owner
         .create_community(host.address(), host_public, "Files", "Owner")
         .unwrap();
-    ready(&owner, id);
-    let general = owner.community(&id).unwrap().ordered_channels()[0].channel_id;
-    let link = owner.create_invite(id, 0, None).unwrap();
+    let general = community.channels()[0].clone();
+    let link = community.create_invite(0, None).unwrap();
     let member = files_client(dir.path(), "member", &smp, &xftp);
-    member.join(&link, "Member").unwrap();
-    ready(&member, id);
+    let theirs = member.join(&link, "Member").unwrap();
     // The welcome named the host's one file server; a client uploading elsewhere is
     // refused before anything is declared or sent.
-    let offer = member.community(&id).unwrap().attachments.unwrap();
+    let offer = theirs.data().unwrap().attachments.unwrap();
     assert_eq!(offer.file_servers.len(), 1);
     let elsewhere = "xftp://LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI=@127.0.0.1:1";
     let stranger = files_client(dir.path(), "stranger", &smp, elsewhere);
-    stranger
-        .join(&owner.create_invite(id, 0, None).unwrap(), "Stranger")
+    let strangers = stranger
+        .join(&community.create_invite(0, None).unwrap(), "Stranger")
         .unwrap();
-    ready(&stranger, id);
     let tiny = dir.path().join("tiny.txt");
     std::fs::write(&tiny, b"hi").unwrap();
-    let refused = stranger.upload(id, general, &tiny);
+    let refused = strangers.channel(general.id()).send_files("hi", &[&tiny]);
     assert!(
         matches!(refused, Err(zaun_client::Error::Transfer(_))),
         "{refused:?}"
@@ -230,42 +226,33 @@ fn an_attachment_is_uploaded_posted_and_downloaded_through_a_real_host() {
     let src = dir.path().join("photo.png");
     std::fs::write(&src, &bytes).unwrap();
     let started = owner.now_ms();
-    let upload = owner.upload(id, general, &src).unwrap();
+    let sent = general.send_files("a photo", &[&src]).unwrap();
     let upload_ms = owner.now_ms() - started;
-    let sent = owner
-        .send_with_attachments(id, general, "a photo", &[upload])
-        .unwrap();
 
     let m = wait(&member, 30, "the post with the photo", |e| match e {
-        Event::Message(m) if m.id == sent.message_id => Some(m),
+        Event::MessageCreate(m) if m.id() == sent.id() => Some(m),
         _ => None,
     });
-    assert_eq!(m.attachments.len(), 1);
-    let a = &m.attachments[0];
-    assert_eq!(
-        (a.name.as_str(), a.mime.as_str()),
-        ("photo.png", "image/png")
-    );
-    assert_eq!(a.size, bytes.len() as u64);
+    let files = m.attachments();
+    assert_eq!(files.len(), 1);
+    let a = &files[0];
+    assert_eq!((a.name(), a.content_type()), ("photo.png", "image/png"));
+    assert_eq!(a.size(), bytes.len() as u64);
 
     let out = dir.path().join("downloads");
     let started = member.now_ms();
-    let saved = member.download(id, general, a, &out).unwrap();
+    let saved = a.download(&out).unwrap();
     let download_ms = member.now_ms() - started;
     assert_eq!(saved, out.join("photo.png"));
     assert_eq!(std::fs::read(&saved).unwrap(), bytes);
-    eprintln!("300 KiB: upload {upload_ms} ms, download {download_ms} ms");
+    eprintln!("300 KiB: upload and post {upload_ms} ms, download {download_ms} ms");
 
     // History carries it too; deleting the message removes it at the host.
-    let page = member.history(id, general, None, 10).unwrap();
-    let posted = page
-        .messages
-        .iter()
-        .find(|h| h.message_id == sent.message_id)
-        .unwrap();
-    assert_eq!(posted.attachments[0].attachment_id, upload);
-    owner.delete_message(id, general, sent.message_id).unwrap();
-    let gone = member.download(id, general, a, &out);
+    let history = theirs.channel(general.id()).messages(None, 10).unwrap();
+    let posted = history.iter().find(|h| h.id() == sent.id()).unwrap();
+    assert_eq!(posted.attachments()[0].id(), a.id());
+    sent.delete().unwrap();
+    let gone = a.download(&out);
     assert!(
         matches!(&gone, Err(zaun_client::Error::Refused { code, .. }) if code == "NOT_FOUND"),
         "{gone:?}"

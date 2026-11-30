@@ -1,0 +1,940 @@
+//! Communities, channels, members, roles and messages as objects that act for themselves, in
+//! the spirit of discord.js: `message.reply("pong")`, `channel.send("hi")`, `member.kick(…)`,
+//! `channel.join()`. Each is a cheap handle (the [`Client`] and ids); what it reports comes
+//! from the cache when asked, so a handle kept for later sees later changes.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use zaun_community_protocol::bits::Permissions;
+use zaun_community_protocol::command::object::{
+    Attachment as AttachmentData, Channel as ChannelData, Member as MemberData, Role as RoleData,
+    VoiceParticipant,
+};
+use zaun_community_protocol::ids::{
+    AttachmentId, ChannelId, CommunityId, HostId, MemberId, MessageId, RoleId,
+};
+use zaun_community_protocol::keys::PublicKey;
+use zaun_community_protocol::model::ChannelKind;
+
+use crate::api::HandOff;
+use crate::cache::CommunityData;
+use crate::client::Client;
+use crate::error::{Error, Result};
+use crate::voice::{VoiceOptions, VoiceSession};
+
+/// A community this client belongs to (or did: a handle outlives a leave).
+#[derive(Clone)]
+pub struct Community {
+    pub(crate) client: Client,
+    pub(crate) id: CommunityId,
+}
+
+impl fmt::Debug for Community {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Community").field(&self.id).finish()
+    }
+}
+
+impl PartialEq for Community {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Community {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> CommunityId {
+        self.id
+    }
+
+    /// A copy of the cache: the whole community as plain data, or `None` when this client
+    /// does not belong to it (any more).
+    #[must_use]
+    pub fn data(&self) -> Option<CommunityData> {
+        self.client.data(&self.id)
+    }
+
+    /// Its name, from the descriptor the host's welcome proved (empty before).
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.data().map(|c| c.name).unwrap_or_default()
+    }
+
+    /// Its description, from the same descriptor.
+    #[must_use]
+    pub fn description(&self) -> Option<String> {
+        self.data().and_then(|c| c.description)
+    }
+
+    /// Whether this client owns it.
+    #[must_use]
+    pub fn is_owner(&self) -> bool {
+        self.data().is_some_and(|c| c.is_owner)
+    }
+
+    /// This client as a member of it.
+    #[must_use]
+    pub fn me(&self) -> Option<Member> {
+        self.data().map(|c| self.member(c.me))
+    }
+
+    /// Its channels and categories this member can see, in order.
+    #[must_use]
+    pub fn channels(&self) -> Vec<Channel> {
+        let Some(c) = self.data() else {
+            return Vec::new();
+        };
+        c.ordered_channels()
+            .into_iter()
+            .map(|ch| self.channel(ch.channel_id))
+            .collect()
+    }
+
+    /// The first channel named `name` (names are not unique).
+    #[must_use]
+    pub fn channel_by_name(&self, name: &str) -> Option<Channel> {
+        self.channels().into_iter().find(|c| c.name() == name)
+    }
+
+    /// The channel `id`, known to the cache or not.
+    #[must_use]
+    pub fn channel(&self, id: ChannelId) -> Channel {
+        Channel {
+            community: self.clone(),
+            id,
+        }
+    }
+
+    /// Its roles, highest first.
+    #[must_use]
+    pub fn roles(&self) -> Vec<Role> {
+        let Some(c) = self.data() else {
+            return Vec::new();
+        };
+        let mut roles: Vec<&RoleData> = c.roles.values().collect();
+        roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+        roles.into_iter().map(|r| self.role(r.role_id)).collect()
+    }
+
+    /// The first role named `name`.
+    #[must_use]
+    pub fn role_by_name(&self, name: &str) -> Option<Role> {
+        self.roles().into_iter().find(|r| r.name() == name)
+    }
+
+    /// The role `id`, known to the cache or not.
+    #[must_use]
+    pub fn role(&self, id: RoleId) -> Role {
+        Role {
+            community: self.clone(),
+            id,
+        }
+    }
+
+    /// The members the cache has heard of; [`fetch_members`](Self::fetch_members) loads them
+    /// all.
+    #[must_use]
+    pub fn members(&self) -> Vec<Member> {
+        let Some(c) = self.data() else {
+            return Vec::new();
+        };
+        c.members.keys().map(|m| self.member(*m)).collect()
+    }
+
+    /// The member `id`, known to the cache or not.
+    #[must_use]
+    pub fn member(&self, id: MemberId) -> Member {
+        Member {
+            community: self.clone(),
+            id,
+        }
+    }
+
+    /// Loads every member into the cache.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn fetch_members(&self) -> Result<Vec<Member>> {
+        self.client.fetch_members(self.id)?;
+        Ok(self.members())
+    }
+
+    /// Makes a channel of `kind` named `name`.
+    ///
+    /// # Errors
+    /// The host refused (no `MANAGE_CHANNELS`) or did not answer.
+    pub fn create_channel(&self, name: &str, kind: ChannelKind) -> Result<Channel> {
+        let made = self.client.create_channel(self.id, name, kind, None)?;
+        Ok(self.keep_channel(made))
+    }
+
+    /// Makes a channel of `kind` named `name` inside the category `parent`.
+    ///
+    /// # Errors
+    /// As [`create_channel`](Self::create_channel).
+    pub fn create_channel_in(
+        &self,
+        parent: &Channel,
+        name: &str,
+        kind: ChannelKind,
+    ) -> Result<Channel> {
+        let made = self
+            .client
+            .create_channel(self.id, name, kind, Some(parent.id))?;
+        Ok(self.keep_channel(made))
+    }
+
+    /// Makes a role named `name` with `permissions`.
+    ///
+    /// # Errors
+    /// The host refused (no `MANAGE_ROLES`, or permissions this member lacks) or did not
+    /// answer.
+    pub fn create_role(&self, name: &str, permissions: Permissions) -> Result<Role> {
+        let made = self.client.create_role(self.id, name, permissions)?;
+        let id = made.role_id;
+        self.client.with_cache(|cache| {
+            if let Some(c) = cache.get_mut(&self.id) {
+                c.roles.entry(id).or_insert(made);
+            }
+        });
+        Ok(self.role(id))
+    }
+
+    /// Makes an invitation link for `max_uses` joins (0: no limit), expiring after
+    /// `expires_in` if given. The link is a secret: give it only to who should join.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn create_invite(&self, max_uses: u32, expires_in: Option<Duration>) -> Result<String> {
+        self.client
+            .create_invite(self.id, max_uses, expires_in.map(|d| d.as_secs()))
+    }
+
+    /// Leaves the community; it is forgotten here.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn leave(&self) -> Result<()> {
+        self.client.leave(self.id)
+    }
+
+    /// As the owner, hands the community to the host at `host_address` whose key is
+    /// `host_key`; see [`HandOff`].
+    ///
+    /// # Errors
+    /// This client does not hold the root key, the host refused, or no answer came.
+    pub fn hand_off(&self, host_address: &str, host_key: PublicKey) -> Result<HandOff> {
+        self.client.hand_off(self.id, host_address, host_key)
+    }
+
+    /// Follows the community to the host the owner named, when no descriptor update arrived.
+    ///
+    /// # Errors
+    /// The new host refused this member, or a timeout.
+    pub fn follow(&self, host_address: &str, host_key: PublicKey) -> Result<HostId> {
+        self.client.follow(self.id, host_address, host_key)
+    }
+
+    /// The host's answer to a creation, kept until its event brings the same.
+    fn keep_channel(&self, made: ChannelData) -> Channel {
+        let id = made.channel_id;
+        self.client.with_cache(|cache| {
+            if let Some(c) = cache.get_mut(&self.id) {
+                c.channels.entry(id).or_insert(made);
+            }
+        });
+        self.channel(id)
+    }
+
+    /// This member's voice channels.
+    #[must_use]
+    pub fn voice_channels(&self) -> Vec<Channel> {
+        self.channels()
+            .into_iter()
+            .filter(Channel::is_voice)
+            .collect()
+    }
+}
+
+impl fmt::Display for Community {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name())
+    }
+}
+
+/// A channel or category of a community.
+#[derive(Clone)]
+pub struct Channel {
+    pub(crate) community: Community,
+    pub(crate) id: ChannelId,
+}
+
+impl fmt::Debug for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Channel").field(&self.id).finish()
+    }
+}
+
+impl PartialEq for Channel {
+    fn eq(&self, other: &Self) -> bool {
+        (self.community.id, self.id) == (other.community.id, other.id)
+    }
+}
+
+impl Channel {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> ChannelId {
+        self.id
+    }
+
+    /// The community it belongs to.
+    #[must_use]
+    pub const fn community(&self) -> &Community {
+        &self.community
+    }
+
+    /// The cache's copy, or `None` when the cache does not have it (any more).
+    #[must_use]
+    pub fn data(&self) -> Option<ChannelData> {
+        self.community.data()?.channels.get(&self.id).cloned()
+    }
+
+    /// Its name (empty when the cache does not have it).
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.data().map(|c| c.name).unwrap_or_default()
+    }
+
+    /// Text when the cache does not have it.
+    #[must_use]
+    pub fn kind(&self) -> ChannelKind {
+        self.data().map_or(ChannelKind::Text, |c| c.kind)
+    }
+
+    /// Its topic.
+    #[must_use]
+    pub fn topic(&self) -> Option<String> {
+        self.data().and_then(|c| c.topic)
+    }
+
+    /// The category it is in.
+    #[must_use]
+    pub fn parent(&self) -> Option<Self> {
+        self.data()?.parent_id.map(|id| self.community.channel(id))
+    }
+
+    /// Whether it is a voice (or stage) channel.
+    #[must_use]
+    pub fn is_voice(&self) -> bool {
+        matches!(self.kind(), ChannelKind::Voice | ChannelKind::Stage)
+    }
+
+    /// Whether it is a category.
+    #[must_use]
+    pub fn is_category(&self) -> bool {
+        self.kind() == ChannelKind::Category
+    }
+
+    /// Posts `content`.
+    ///
+    /// # Errors
+    /// The host refused (no `SEND_MESSAGES`, slowmode, too long) or did not answer.
+    pub fn send(&self, content: &str) -> Result<Message> {
+        let sent = self
+            .community
+            .client
+            .send_message(self.community.id, self.id, content)?;
+        Ok(self.sent(
+            sent.message_id,
+            sent.sequence,
+            sent.timestamp,
+            content,
+            None,
+            Vec::new(),
+        ))
+    }
+
+    /// Posts `content` with the files at `paths` attached (each uploaded first, over this
+    /// member's post-quantum connection to the host).
+    ///
+    /// # Errors
+    /// A file the host would not take (too large, a file server it does not use), a failed
+    /// upload, or as [`send`](Self::send).
+    pub fn send_files(&self, content: &str, paths: &[impl AsRef<Path>]) -> Result<Message> {
+        let client = &self.community.client;
+        let mut ids: Vec<AttachmentId> = Vec::new();
+        for p in paths {
+            ids.push(client.upload(self.community.id, self.id, p)?);
+        }
+        let sent = client.send_with_attachments(self.community.id, self.id, content, &ids)?;
+        Ok(self.sent(
+            sent.message_id,
+            sent.sequence,
+            sent.timestamp,
+            content,
+            None,
+            Vec::new(),
+        ))
+    }
+
+    /// Up to `limit` messages before sequence `before` (the newest without it), oldest first.
+    ///
+    /// # Errors
+    /// The host refused (no `READ_MESSAGE_HISTORY`) or did not answer.
+    pub fn messages(&self, before: Option<u64>, limit: u32) -> Result<Vec<Message>> {
+        let page = self
+            .community
+            .client
+            .history(self.community.id, self.id, before, limit)?;
+        Ok(page
+            .messages
+            .into_iter()
+            .map(|m| Message {
+                channel: self.clone(),
+                id: m.message_id,
+                sequence: m.sequence,
+                author: m.author_id,
+                content: m.content,
+                reply_to: m.reply_to,
+                attachments: m.attachments,
+                timestamp: m.created_at,
+            })
+            .collect())
+    }
+
+    /// Deletes the channel or category.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn delete(&self) -> Result<()> {
+        self.community
+            .client
+            .delete_channel(self.community.id, self.id)
+    }
+
+    /// Who is in this voice channel now (no key material).
+    #[must_use]
+    pub fn participants(&self) -> Vec<VoiceParticipant> {
+        self.data()
+            .and_then(|c| c.voice_participants)
+            .unwrap_or_default()
+    }
+
+    /// Joins this voice channel: relayed through the host's TURN server, every frame sealed
+    /// end to end. See [`VoiceSession`].
+    ///
+    /// # Errors
+    /// Not a voice channel, already in voice in this community, a host media policy this
+    /// client does not accept, no relay to be had, or the host refused.
+    pub fn join(&self) -> Result<VoiceSession> {
+        self.join_with(VoiceOptions::default())
+    }
+
+    /// [`join`](Self::join) with `options` (a direct path, joining muted or deafened).
+    ///
+    /// # Errors
+    /// As [`join`](Self::join).
+    pub fn join_with(&self, options: VoiceOptions) -> Result<VoiceSession> {
+        if self
+            .data()
+            .is_some_and(|c| !matches!(c.kind, ChannelKind::Voice | ChannelKind::Stage))
+        {
+            return Err(Error::Voice("not a voice channel".into()));
+        }
+        self.community
+            .client
+            .join_voice(self.community.id, self.id, options)
+    }
+
+    fn sent(
+        &self,
+        id: MessageId,
+        sequence: u64,
+        timestamp: u64,
+        content: &str,
+        reply_to: Option<MessageId>,
+        attachments: Vec<AttachmentData>,
+    ) -> Message {
+        Message {
+            channel: self.clone(),
+            id,
+            sequence,
+            author: self
+                .community
+                .data()
+                .map_or_else(|| MemberId::from_bytes([0; 16]), |c| c.me),
+            content: content.to_owned(),
+            reply_to,
+            attachments,
+            timestamp,
+        }
+    }
+}
+
+impl fmt::Display for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.name())
+    }
+}
+
+/// A member of a community.
+#[derive(Clone)]
+pub struct Member {
+    pub(crate) community: Community,
+    pub(crate) id: MemberId,
+}
+
+impl fmt::Debug for Member {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Member").field(&self.id).finish()
+    }
+}
+
+impl PartialEq for Member {
+    fn eq(&self, other: &Self) -> bool {
+        (self.community.id, self.id) == (other.community.id, other.id)
+    }
+}
+
+impl Member {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> MemberId {
+        self.id
+    }
+
+    /// The community it belongs to.
+    #[must_use]
+    pub const fn community(&self) -> &Community {
+        &self.community
+    }
+
+    /// The cache's copy, or `None` before the cache heard of this member
+    /// ([`Community::fetch_members`]).
+    #[must_use]
+    pub fn data(&self) -> Option<MemberData> {
+        self.community.data()?.members.get(&self.id).cloned()
+    }
+
+    /// Their name in this community.
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        self.data().map(|m| m.display_name).unwrap_or_default()
+    }
+
+    /// Whether this member is this client.
+    #[must_use]
+    pub fn is_me(&self) -> bool {
+        self.community.data().is_some_and(|c| c.me == self.id)
+    }
+
+    /// Their roles.
+    #[must_use]
+    pub fn roles(&self) -> Vec<Role> {
+        self.data()
+            .map(|m| m.role_ids.iter().map(|r| self.community.role(*r)).collect())
+            .unwrap_or_default()
+    }
+
+    /// When a timeout ends, ms since the epoch; `None` when not timed out.
+    #[must_use]
+    pub fn timed_out_until(&self) -> Option<u64> {
+        let until = self.data()?.timeout_until?;
+        (until > self.community.client.now_ms()).then_some(until)
+    }
+
+    /// What this member may do in the community, or in `channel`, as the cache sees it; the
+    /// host still decides.
+    #[must_use]
+    pub fn permissions(&self, channel: Option<&Channel>) -> Permissions {
+        let now = self.community.client.now_ms();
+        self.community
+            .data()
+            .and_then(|c| c.permissions(&self.id, channel.map(|ch| &ch.id), now))
+            .map_or(Permissions::empty(), |r| r.effective)
+    }
+
+    /// Whether this member has `permission` (in `channel`), as the cache sees it.
+    #[must_use]
+    pub fn can(&self, permission: Permissions, channel: Option<&Channel>) -> bool {
+        let now = self.community.client.now_ms();
+        self.community
+            .data()
+            .is_some_and(|c| c.can(&self.id, channel.map(|ch| &ch.id), permission, now))
+    }
+
+    /// Gives this member `role`.
+    ///
+    /// # Errors
+    /// The host refused (no `MANAGE_ROLES`, or a role above this member's) or did not answer.
+    pub fn add_role(&self, role: &Role) -> Result<()> {
+        self.set_roles(&[role], &[])
+    }
+
+    /// Takes `role` from this member.
+    ///
+    /// # Errors
+    /// As [`add_role`](Self::add_role).
+    pub fn remove_role(&self, role: &Role) -> Result<()> {
+        self.set_roles(&[], &[role])
+    }
+
+    /// Adds and removes roles in one command.
+    ///
+    /// # Errors
+    /// As [`add_role`](Self::add_role).
+    pub fn set_roles(&self, add: &[&Role], remove: &[&Role]) -> Result<()> {
+        let ids = |r: &[&Role]| r.iter().map(|r| r.id).collect::<Vec<_>>();
+        self.community
+            .client
+            .set_roles(self.community.id, self.id, &ids(add), &ids(remove))
+            .map(drop)
+    }
+
+    /// Removes this member; they may join again with a new invitation.
+    ///
+    /// # Errors
+    /// The host refused (no `KICK_MEMBERS`, or a member above this one) or did not answer.
+    pub fn kick(&self, reason: Option<&str>) -> Result<()> {
+        self.community
+            .client
+            .kick(self.community.id, self.id, reason)
+    }
+
+    /// Removes this member and keeps them out.
+    ///
+    /// # Errors
+    /// The host refused (no `BAN_MEMBERS`) or did not answer.
+    pub fn ban(&self, reason: Option<&str>) -> Result<()> {
+        self.community
+            .client
+            .ban(self.community.id, self.id, reason)
+            .map(drop)
+    }
+
+    /// Times this member out for `duration`, or lifts it with `None`.
+    ///
+    /// # Errors
+    /// The host refused (no `TIMEOUT_MEMBERS`) or did not answer.
+    pub fn timeout(&self, duration: Option<Duration>, reason: Option<&str>) -> Result<()> {
+        let client = &self.community.client;
+        let until =
+            duration.map(|d| client.now_ms() + u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        client
+            .timeout(self.community.id, self.id, until, reason)
+            .map(drop)
+    }
+
+    /// The fingerprint of this member's key (this client's own, or the one pinned on first
+    /// sight), to compare out of band.
+    #[must_use]
+    pub fn fingerprint(&self) -> Option<String> {
+        self.community
+            .client
+            .member_key_fingerprint(self.community.id, self.id)
+    }
+}
+
+impl fmt::Display for Member {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.display_name())
+    }
+}
+
+/// A role of a community.
+#[derive(Clone)]
+pub struct Role {
+    pub(crate) community: Community,
+    pub(crate) id: RoleId,
+}
+
+impl fmt::Debug for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Role").field(&self.id).finish()
+    }
+}
+
+impl PartialEq for Role {
+    fn eq(&self, other: &Self) -> bool {
+        (self.community.id, self.id) == (other.community.id, other.id)
+    }
+}
+
+impl Role {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> RoleId {
+        self.id
+    }
+
+    /// The community it belongs to.
+    #[must_use]
+    pub const fn community(&self) -> &Community {
+        &self.community
+    }
+
+    /// The cache's copy, or `None` when the cache does not have it.
+    #[must_use]
+    pub fn data(&self) -> Option<RoleData> {
+        self.community.data()?.roles.get(&self.id).cloned()
+    }
+
+    /// Its name (empty when the cache does not have it).
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.data().map(|r| r.name).unwrap_or_default()
+    }
+
+    /// Its permissions.
+    #[must_use]
+    pub fn permissions(&self) -> Permissions {
+        self.data().map_or(Permissions::empty(), |r| r.permissions)
+    }
+
+    /// Deletes the role.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn delete(&self) -> Result<()> {
+        self.community
+            .client
+            .delete_role(self.community.id, self.id)
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "@{}", self.name())
+    }
+}
+
+/// A message in a channel.
+#[derive(Clone)]
+pub struct Message {
+    pub(crate) channel: Channel,
+    pub(crate) id: MessageId,
+    pub(crate) sequence: u64,
+    pub(crate) author: MemberId,
+    pub(crate) content: String,
+    pub(crate) reply_to: Option<MessageId>,
+    pub(crate) attachments: Vec<AttachmentData>,
+    pub(crate) timestamp: u64,
+}
+
+impl fmt::Debug for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Message")
+            .field("id", &self.id)
+            .field("channel", &self.channel.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for Message {
+    fn eq(&self, other: &Self) -> bool {
+        (self.channel == other.channel) && self.id == other.id
+    }
+}
+
+impl Message {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> MessageId {
+        self.id
+    }
+
+    /// Its text.
+    #[must_use]
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
+    /// The channel it is in.
+    #[must_use]
+    pub const fn channel(&self) -> &Channel {
+        &self.channel
+    }
+
+    /// The community it belongs to.
+    #[must_use]
+    pub const fn community(&self) -> &Community {
+        &self.channel.community
+    }
+
+    /// Who wrote it.
+    #[must_use]
+    pub fn author(&self) -> Member {
+        self.channel.community.member(self.author)
+    }
+
+    /// Whether this client wrote it.
+    #[must_use]
+    pub fn is_mine(&self) -> bool {
+        self.channel
+            .community
+            .data()
+            .is_some_and(|c| c.me == self.author)
+    }
+
+    /// Its position in the channel.
+    #[must_use]
+    pub const fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    /// When the host accepted it, ms since the epoch.
+    #[must_use]
+    pub const fn timestamp(&self) -> u64 {
+        self.timestamp
+    }
+
+    /// The message it answers.
+    #[must_use]
+    pub const fn reply_to(&self) -> Option<MessageId> {
+        self.reply_to
+    }
+
+    /// Its files; [`Attachment::download`] fetches one.
+    #[must_use]
+    pub fn attachments(&self) -> Vec<Attachment> {
+        self.attachments
+            .iter()
+            .map(|a| Attachment {
+                message: self.clone(),
+                data: a.clone(),
+            })
+            .collect()
+    }
+
+    /// Answers this message in its channel.
+    ///
+    /// # Errors
+    /// As [`Channel::send`].
+    pub fn reply(&self, content: &str) -> Result<Self> {
+        let c = &self.channel.community;
+        let sent = c.client.reply(c.id, self.channel.id, self.id, content)?;
+        Ok(self.channel.sent(
+            sent.message_id,
+            sent.sequence,
+            sent.timestamp,
+            content,
+            Some(self.id),
+            Vec::new(),
+        ))
+    }
+
+    /// Replaces the text of this message (one of this member's).
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn edit(&mut self, content: &str) -> Result<()> {
+        let c = &self.channel.community;
+        c.client
+            .edit_message(c.id, self.channel.id, self.id, content)?;
+        content.clone_into(&mut self.content);
+        Ok(())
+    }
+
+    /// Deletes this message (one's own, or any with `MANAGE_MESSAGES`).
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn delete(&self) -> Result<()> {
+        let c = &self.channel.community;
+        c.client
+            .delete_message(c.id, self.channel.id, self.id)
+            .map(drop)
+    }
+
+    /// Adds `emoji` as this member.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn react(&self, emoji: &str) -> Result<()> {
+        let c = &self.channel.community;
+        c.client.react(c.id, self.channel.id, self.id, emoji)
+    }
+
+    /// Takes this member's `emoji` off.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn unreact(&self, emoji: &str) -> Result<()> {
+        let c = &self.channel.community;
+        c.client.unreact(c.id, self.channel.id, self.id, emoji)
+    }
+}
+
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.content)
+    }
+}
+
+/// A file on a message.
+#[derive(Clone)]
+pub struct Attachment {
+    message: Message,
+    data: AttachmentData,
+}
+
+impl fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Attachment")
+            .field(&self.data.attachment_id)
+            .finish()
+    }
+}
+
+impl Attachment {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> AttachmentId {
+        self.data.attachment_id
+    }
+
+    /// Its name (empty when the cache does not have it).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.data.name
+    }
+
+    /// Its size in bytes.
+    #[must_use]
+    pub const fn size(&self) -> u64 {
+        self.data.size
+    }
+
+    /// Its media type.
+    #[must_use]
+    pub fn content_type(&self) -> &str {
+        &self.data.mime
+    }
+
+    /// The attachment as the protocol describes it.
+    #[must_use]
+    pub const fn data(&self) -> &AttachmentData {
+        &self.data
+    }
+
+    /// The message it is on.
+    #[must_use]
+    pub const fn message(&self) -> &Message {
+        &self.message
+    }
+
+    /// Downloads the file into the folder `dest` under a safe name and answers its path,
+    /// once its size and SHA3-256 match.
+    ///
+    /// # Errors
+    /// The host refused, the transfer failed or timed out, or the file does not match.
+    pub fn download(&self, dest: impl AsRef<Path>) -> Result<PathBuf> {
+        let channel = &self.message.channel;
+        let c = &channel.community;
+        c.client.download(c.id, channel.id, &self.data, dest)
+    }
+}

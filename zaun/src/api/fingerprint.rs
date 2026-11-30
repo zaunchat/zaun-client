@@ -14,12 +14,12 @@ impl Client {
     ///
     /// `None` when no key has been seen for that member yet.
     #[must_use]
-    pub fn member_key_fingerprint(
+    pub(crate) fn member_key_fingerprint(
         &self,
         community: CommunityId,
         member: MemberId,
     ) -> Option<String> {
-        let me = self.community(&community).map(|c| c.me);
+        let me = self.data(&community).map(|c| c.me);
         let hash = if me == Some(member) {
             let key = Store::new(&self.inner_dir())
                 .load_key(&community, "member.key")

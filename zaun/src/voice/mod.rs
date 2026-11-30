@@ -14,12 +14,12 @@
 //! to [`VoiceSession::send_audio`], and plays the frames [`VoiceEvent::Audio`] delivers.
 //!
 //! ```no_run
-//! # use zaun_client::{Client, VoiceOptions, VoiceEvent};
+//! # use zaun_client::{Community, VoiceEvent};
 //! # fn opus_frame() -> Vec<u8> { Vec::new() }
 //! # fn play(_: &[u8]) {}
-//! # fn demo(zaun: &Client, c: zaun_client::protocol::ids::CommunityId,
-//! #         lounge: zaun_client::protocol::ids::ChannelId) -> zaun_client::Result<()> {
-//! let voice = zaun.join_voice(c, lounge, VoiceOptions::default())?;
+//! # fn demo(community: &Community) -> zaun_client::Result<()> {
+//! let lounge = community.channel_by_name("lounge").expect("a voice channel");
+//! let voice = lounge.join()?;
 //! voice.send_audio(&opus_frame());
 //! while let Some(event) = voice.next_event(std::time::Duration::from_millis(20)) {
 //!     if let VoiceEvent::Audio { frame, .. } = event {
@@ -30,7 +30,6 @@
 //! # Ok(()) }
 //! ```
 
-mod channel;
 mod keys;
 mod media;
 mod ogg;
@@ -62,7 +61,6 @@ use crate::store::Store;
 use keys::StayKeys;
 use media::Input;
 
-pub use channel::VoiceChannel;
 pub use player::{AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, FfmpegOptions};
 
 /// Events a voice session keeps for an application that reads slowly; past this, audio is
@@ -287,14 +285,14 @@ impl Client {
     /// [`Error::UnknownCommunity`]; [`Error::Voice`] when already in voice in this community,
     /// the host's media policy is not acceptable, or its TURN relay cannot be used (then this
     /// client leaves again); the host's refusal (no `CONNECT`, full, timed out).
-    pub fn join_voice(
+    pub(crate) fn join_voice(
         &self,
         community: CommunityId,
         channel: ChannelId,
         options: VoiceOptions,
     ) -> Result<VoiceSession> {
         let me = self
-            .community(&community)
+            .data(&community)
             .map(|c| c.me)
             .ok_or(Error::UnknownCommunity)?;
         let member_key = Store::new(&self.inner_dir()).load_key(&community, "member.key")?;

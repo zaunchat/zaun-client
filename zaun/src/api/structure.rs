@@ -15,7 +15,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn create_channel(
+    pub(crate) fn create_channel(
         &self,
         community: CommunityId,
         name: &str,
@@ -33,7 +33,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn delete_channel(&self, community: CommunityId, channel: ChannelId) -> Result<()> {
+    pub(crate) fn delete_channel(&self, community: CommunityId, channel: ChannelId) -> Result<()> {
         let body = json!({ "channel_id": channel.to_b64() });
         self.command_json::<channel::Delete>(community, Some(channel), body)
             .map(|_| ())
@@ -43,7 +43,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn create_role(
+    pub(crate) fn create_role(
         &self,
         community: CommunityId,
         name: &str,
@@ -59,7 +59,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn delete_role(&self, community: CommunityId, role: RoleId) -> Result<()> {
+    pub(crate) fn delete_role(&self, community: CommunityId, role: RoleId) -> Result<()> {
         let body = json!({ "role_id": role.to_b64() });
         self.command_json::<role::Delete>(community, None, body)
             .map(|_| ())
@@ -70,7 +70,7 @@ impl Client {
     ///
     /// # Errors
     /// The host refused or did not answer.
-    pub fn create_invite(
+    pub(crate) fn create_invite(
         &self,
         community: CommunityId,
         max_uses: u32,

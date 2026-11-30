@@ -22,8 +22,8 @@ use zaun_client::protocol::crypto::SecretKey;
 use zaun_client::protocol::ids::{CommunityId, MemberId};
 use zaun_client::protocol::model::ChannelKind;
 use zaun_client::{
-    AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, Client, Event, FfmpegOptions,
-    VoiceEvent, VoiceOptions, VoiceSession,
+    AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, Client, Error, Event,
+    FfmpegOptions, VoiceEvent, VoiceOptions, VoiceSession,
 };
 use zaun_community_engine::{CreationPolicy, VoiceConfig};
 use zaun_host::{Host, HostConfig, Passphrase};
@@ -54,8 +54,8 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
 fn ready(c: &Client, community: CommunityId) {
     let deadline = c.now_ms() + 60_000;
     while c.now_ms() < deadline {
-        if let Some(Event::Ready(id)) = c.next_event(Duration::from_millis(200))
-            && id == community
+        if let Some(Event::Ready(c)) = c.next_event(Duration::from_millis(200))
+            && c.id() == community
         {
             return;
         }
@@ -156,30 +156,40 @@ fn members_talk_through_a_turn_relay_and_never_directly_unless_they_opted_in() {
     let owner = client(dir.path(), "owner", &smp);
     let id = owner
         .create_community(host.address(), host_public, "Relayed", "Owner")
-        .unwrap();
+        .unwrap()
+        .id();
     ready(&owner, id);
     let lounge = owner
-        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
-        .channel_id;
+        .id();
     let a = client(dir.path(), "a", &smp);
     let c = client(dir.path(), "c", &smp);
     for (who, name) in [(&a, "A"), (&c, "C")] {
-        let link = owner.create_invite(id, 0, None).unwrap();
-        assert_eq!(who.join(&link, name).unwrap(), id);
+        let link = owner.community(id).create_invite(0, None).unwrap();
+        assert_eq!(who.join(&link, name).unwrap().id(), id);
         ready(who, id);
     }
     let (me_a, me_b, me_c) = (
-        a.community(&id).unwrap().me,
-        owner.community(&id).unwrap().me,
-        c.community(&id).unwrap().me,
+        a.community(id).me().unwrap().id(),
+        owner.community(id).me().unwrap().id(),
+        c.community(id).me().unwrap().id(),
     );
 
     // B and C take the default: relayed only. A also accepts a direct path.
     let t0 = owner.now_ms();
-    let vb = owner.join_voice(id, lounge, on(3, false)).unwrap();
+    let vb = owner
+        .community(id)
+        .channel(lounge)
+        .join_with(on(3, false))
+        .unwrap();
     let join_b = owner.now_ms() - t0;
-    let vc = c.join_voice(id, lounge, on(4, false)).unwrap();
+    let vc = c
+        .community(id)
+        .channel(lounge)
+        .join_with(on(4, false))
+        .unwrap();
     let (k, ms) = heard(&c, &vb, &vc, me_b, "b-to-c", Duration::from_secs(30))
         .expect("C never heard B through the relay");
     println!(
@@ -189,7 +199,11 @@ fn members_talk_through_a_turn_relay_and_never_directly_unless_they_opted_in() {
         .expect("B never heard C through the relay");
 
     // A relayed member and one that also offers a direct path still connect.
-    let va = a.join_voice(id, lounge, on(2, true)).unwrap();
+    let va = a
+        .community(id)
+        .channel(lounge)
+        .join_with(on(2, true))
+        .unwrap();
     let (_, ms) = heard(&a, &vb, &va, me_b, "b-to-a", Duration::from_secs(30))
         .expect("A (direct allowed) never heard B (relayed)");
     println!("turn: A, with a direct path too, heard relayed B after {ms} ms");
@@ -254,18 +268,20 @@ fn a_relay_that_refuses_the_credential_fails_the_join_and_never_goes_direct() {
     let owner = client(dir.path(), "owner", &smp);
     let id = owner
         .create_community(host.address(), host_public, "Refused", "Owner")
-        .unwrap();
+        .unwrap()
+        .id();
     ready(&owner, id);
     let lounge = owner
-        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
-        .channel_id;
+        .id();
 
     // Even with a direct path accepted, `relay` allows none: the join fails.
     for direct in [false, true] {
         let t0 = owner.now_ms();
-        let text = match owner.join_voice(id, lounge, on(3, direct)) {
-            Err(zaun_client::Error::Voice(text)) => text,
+        let text = match owner.community(id).channel(lounge).join_with(on(3, direct)) {
+            Err(Error::Voice(text)) => text,
             Err(e) => panic!("expected a relay refusal, got {e}"),
             Ok(_) => panic!("joined without a relay"),
         };
@@ -282,11 +298,10 @@ fn a_relay_that_refuses_the_credential_fails_the_join_and_never_goes_direct() {
     while owner.now_ms() < deadline {
         let _ = owner.next_event(Duration::from_millis(100));
         roster = owner
-            .community(&id)
-            .unwrap()
-            .channels
-            .get(&lounge)
-            .map(|ch| ch.voice_participants.clone().unwrap_or_default());
+            .community(id)
+            .channel(lounge)
+            .data()
+            .map(|ch| ch.voice_participants.unwrap_or_default());
         if roster.as_ref().is_some_and(Vec::is_empty) {
             break;
         }
@@ -395,29 +410,36 @@ fn a_bot_plays_files_into_a_relayed_voice_channel() {
     let bot = client(dir.path(), "bot", &smp);
     let id = bot
         .create_community(host.address(), host_public, "Music", "Bot")
-        .unwrap();
+        .unwrap()
+        .id();
     ready(&bot, id);
     let lounge = bot
-        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
-        .channel_id;
+        .id();
     let general = bot
-        .create_channel(id, "general", ChannelKind::Text, None)
+        .community(id)
+        .create_channel("general", ChannelKind::Text)
         .unwrap()
-        .channel_id;
+        .id();
     let c = client(dir.path(), "c", &smp);
-    let link = bot.create_invite(id, 0, None).unwrap();
-    assert_eq!(c.join(&link, "C").unwrap(), id);
+    let link = bot.community(id).create_invite(0, None).unwrap();
+    assert_eq!(c.join(&link, "C").unwrap().id(), id);
     ready(&c, id);
-    let me_bot = bot.community(&id).unwrap().me;
+    let me_bot = bot.community(id).me().unwrap().id();
 
     // `.join()` on a voice channel; a text channel is not one.
-    assert!(bot.voice_channel(id, general).is_err());
-    assert_eq!(bot.voice_channels(id).len(), 1);
-    let channel = bot.voice_channel(id, lounge).unwrap();
-    assert_eq!(channel.name().as_deref(), Some("lounge"));
+    let community = bot.community(id);
+    assert!(matches!(
+        community.channel(general).join(),
+        Err(Error::Voice(_))
+    ));
+    assert_eq!(community.voice_channels().len(), 1);
+    let channel = community.channel_by_name("lounge").unwrap();
+    assert!(channel.is_voice());
     let vbot = channel.join().unwrap();
-    let vc = c.voice_channel(id, lounge).unwrap().join().unwrap();
+    let vc = c.community(id).channel(lounge).join().unwrap();
     let deadline = c.now_ms() + 30_000;
     while c.now_ms() < deadline {
         if let Some(VoiceEvent::Connected(m)) = vc.next_event(Duration::from_millis(50))

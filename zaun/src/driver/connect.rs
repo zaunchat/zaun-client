@@ -155,7 +155,7 @@ impl Driver {
         if !pq {
             let _ = self.sx.remove_friend(friend);
             if let Purpose::Move(c) = pending.purpose {
-                self.emit(crate::Event::Warning(
+                self.emit(crate::event::Event::Warning(
                     "the new host's connection is not post-quantum; refused".into(),
                 ));
                 return self.move_retry(c);
@@ -180,7 +180,7 @@ impl Driver {
 
     pub(crate) fn hello(&self, link: &mut Link) {
         if link.session.hello(self.now()).is_err() {
-            self.emit(crate::Event::Warning(
+            self.emit(crate::event::Event::Warning(
                 "session.hello could not be sent".into(),
             ));
         }
@@ -221,7 +221,7 @@ impl Driver {
         fail_waiters(link.waiters, || Error::Closed);
         if let Some(community) = link.community {
             crate::voice::end(&self.voice, community);
-            self.emit(crate::Event::Disconnected(community));
+            self.emit(crate::event::Event::Disconnected(community));
         }
     }
 

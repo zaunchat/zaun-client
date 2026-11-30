@@ -14,15 +14,18 @@ use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, RoleId};
 ///
 /// Every map is bounded by the community itself: entries leave when the host reports the
 /// channel, role or member gone. `members` holds the members this client has heard of
-/// (events, [`Client::fetch_members`](crate::Client::fetch_members)), not always all.
+/// (events, [`Community::fetch_members`](crate::Community::fetch_members)), not always all.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct Community {
+pub struct CommunityData {
     /// The community.
     pub id: CommunityId,
     /// This client's member id in it.
     pub me: MemberId,
     /// Whether this client is the owner.
     pub is_owner: bool,
+    /// The host's snapshot has loaded at least once ([`Event::Ready`](crate::Event::Ready)
+    /// was said).
+    pub loaded: bool,
     /// The community's name, from its descriptor as the host's welcome proved it (empty
     /// until then).
     pub name: String,
@@ -41,12 +44,13 @@ pub struct Community {
     pub attachments: Option<HostAttachments>,
 }
 
-impl Community {
+impl CommunityData {
     pub(crate) fn new(id: CommunityId, me: MemberId, is_owner: bool) -> Self {
         Self {
             id,
             me,
             is_owner,
+            loaded: false,
             name: String::new(),
             description: None,
             profile: None,

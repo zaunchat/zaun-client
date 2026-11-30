@@ -41,8 +41,8 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
 fn ready(c: &Client, community: CommunityId) {
     let deadline = c.now_ms() + 60_000;
     while c.now_ms() < deadline {
-        if let Some(Event::Ready(id)) = c.next_event(Duration::from_millis(200))
-            && id == community
+        if let Some(Event::Ready(c)) = c.next_event(Duration::from_millis(200))
+            && c.id() == community
         {
             return;
         }
@@ -120,28 +120,34 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
     let owner = client(dir.path(), "owner", &smp);
     let id = owner
         .create_community(host.address(), host_public, "Voice", "Owner")
-        .unwrap();
+        .unwrap()
+        .id();
     ready(&owner, id);
     let lounge = owner
-        .create_channel(id, "lounge", ChannelKind::Voice, None)
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
-        .channel_id;
+        .id();
     let a = client(dir.path(), "a", &smp);
     let c = client(dir.path(), "c", &smp);
     for (who, name) in [(&a, "A"), (&c, "C")] {
-        let link = owner.create_invite(id, 0, None).unwrap();
-        assert_eq!(who.join(&link, name).unwrap(), id);
+        let link = owner.community(id).create_invite(0, None).unwrap();
+        assert_eq!(who.join(&link, name).unwrap().id(), id);
         ready(who, id);
     }
     let (me_a, me_b, me_c) = (
-        a.community(&id).unwrap().me,
-        owner.community(&id).unwrap().me,
-        c.community(&id).unwrap().me,
+        a.community(id).me().unwrap().id(),
+        owner.community(id).me().unwrap().id(),
+        c.community(id).me().unwrap().id(),
     );
 
     // The host has no TURN relay: without the application's consent the join is refused,
     // and the member is not left in the channel.
-    match a.join_voice(id, lounge, VoiceOptions::default()) {
+    match a
+        .community(id)
+        .channel(lounge)
+        .join_with(VoiceOptions::default())
+    {
         Err(Error::Voice(text)) => assert!(text.contains("IP address"), "{text}"),
         Err(e) => panic!("expected a local refusal, got {e}"),
         Ok(_) => panic!("a direct join without consent was accepted"),
@@ -149,10 +155,14 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
 
     // A joins, then B (the owner): B offers A a connection and both rekey.
     let t0 = a.now_ms();
-    let va = a.join_voice(id, lounge, direct()).unwrap();
+    let va = a.community(id).channel(lounge).join_with(direct()).unwrap();
     let join_a = a.now_ms() - t0;
     let t1 = owner.now_ms();
-    let vb = owner.join_voice(id, lounge, direct()).unwrap();
+    let vb = owner
+        .community(id)
+        .channel(lounge)
+        .join_with(direct())
+        .unwrap();
     let join_b = owner.now_ms() - t1;
     let (k, b_heard_a) = until_heard(&owner, &va, &vb, me_a, "a-to-b", |_| {});
     let first_frame_ms = owner.now_ms() - t1;
@@ -171,7 +181,7 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
 
     // C joins: A rekeys for it, and C hears A.
     let mut a_epochs = Vec::new();
-    let vc = c.join_voice(id, lounge, direct()).unwrap();
+    let vc = c.community(id).channel(lounge).join_with(direct()).unwrap();
     let (_, c_heard_a) = until_heard(&c, &va, &vc, me_a, "a-to-c", |_| {});
     println!("voice: C heard A {c_heard_a} ms after A started sending to it");
     for e in drain_events(&va) {
@@ -198,25 +208,21 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
     println!("voice: after C left, A moved to epoch {left_epoch}; B heard A within {after} ms");
 
     // The cache shows the roster without key material.
-    let roster = owner
-        .community(&id)
-        .unwrap()
-        .channels
-        .get(&lounge)
-        .and_then(|ch| ch.voice_participants.clone())
-        .unwrap_or_default();
+    let roster = owner.community(id).channel(lounge).participants();
     assert!(roster.iter().any(|p| p.member_id == me_a));
     assert!(roster.iter().all(|p| p.key_package.is_none()));
 
     // Each member pinned the keys it saw, on disk, and the fingerprints people would compare
     // match each member's own.
     for (seer, seen, who) in [(&owner, me_a, &a), (&a, me_c, &c), (&c, me_b, &owner)] {
-        let pinned = seer.member_key_fingerprint(id, seen);
+        let pinned = seer.community(id).member(seen).fingerprint();
         assert!(pinned.is_some(), "no pin for {seen:?}");
-        assert_eq!(pinned, who.member_key_fingerprint(id, seen));
+        assert_eq!(pinned, who.community(id).member(seen).fingerprint());
     }
     assert_eq!(
-        a.member_key_fingerprint(id, MemberId::from_bytes([0; 16])),
+        a.community(id)
+            .member(MemberId::from_bytes([0; 16]))
+            .fingerprint(),
         None
     );
     let state = std::fs::read_to_string(
@@ -232,14 +238,14 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
         "{state}"
     );
     // After a restart C still holds the same pins.
-    let pinned_a = c.member_key_fingerprint(id, me_a);
+    let pinned_a = c.community(id).member(me_a).fingerprint();
     c.close();
     let c = client(dir.path(), "c", &smp);
     let deadline = c.now_ms() + 30_000;
-    while !c.communities().contains(&id) && c.now_ms() < deadline {
+    while !c.communities().iter().any(|x| x.id() == id) && c.now_ms() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(c.member_key_fingerprint(id, me_a), pinned_a);
+    assert_eq!(c.community(id).member(me_a).fingerprint(), pinned_a);
 
     vb.leave().unwrap();
     va.leave().unwrap();
