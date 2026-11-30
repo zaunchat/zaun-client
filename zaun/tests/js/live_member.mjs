@@ -10,7 +10,10 @@ const env = (k) => {
   return v;
 };
 const smp = env("ZAUN_LIVE_SMP");
-if (!/@127\.0\.0\.1:\d+$/.test(smp)) throw new Error("live tests only use a local relay");
+const xftp = env("ZAUN_LIVE_XFTP");
+for (const r of [smp, xftp]) {
+  if (!/@127\.0\.0\.1:\d+$/.test(r)) throw new Error("live tests only use local servers");
+}
 const link = env("ZAUN_LIVE_LINK"); // a secret: never printed
 const channel = env("ZAUN_LIVE_CHANNEL");
 const owner = env("ZAUN_LIVE_OWNER");
@@ -39,7 +42,8 @@ const event = (client, name, test, ms, what) =>
     what,
   );
 
-const start = (more) => Client.start({ name: "Node", key, relays: [smp], commandTimeout: 30000, ...more });
+const start = (more) =>
+  Client.start({ name: "Node", key, relays: [smp, xftp], commandTimeout: 30000, ...more });
 
 // Join, post, hear the owner's reply.
 let client = await start({});
@@ -61,6 +65,22 @@ say(`sent ${sent.message_id}`);
 const reply = await event(client, "message", (m) => m.reply_to === sent.message_id, 30000, "the reply");
 say(`reply ${reply.content}`);
 if (reply.author !== owner) throw new Error("the reply is not the owner's");
+
+// Attachments both ways: Node uploads and posts one, then downloads the owner's.
+const note = new TextEncoder().encode("a file from node");
+const uploaded = await client.upload(community, channel, note, "note.txt");
+const posted = await client.sendWithAttachments(community, channel, "with a file", [uploaded]);
+say(`attached ${posted.message_id}`);
+const theirs = await event(client, "message", (m) => m.attachments.length > 0 && m.author === owner, 60000, "the owner's file");
+const got = await client.download(community, channel, theirs.attachments[0]);
+say(`downloaded ${got.name} ${new TextDecoder().decode(got.bytes)}`);
+const tampered = { ...theirs.attachments[0], size: theirs.attachments[0].size + 1 };
+try {
+  await client.download(community, channel, tampered);
+  throw new Error("a download that does not match resolved");
+} catch (e) {
+  say(`mismatch ${e.code}`);
+}
 
 // The cache and a refusal with the host's code.
 const members = await client.fetchMembers(community);

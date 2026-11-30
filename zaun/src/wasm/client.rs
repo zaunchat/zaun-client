@@ -599,6 +599,148 @@ impl ZaunClient {
         )
     }
 
+    /// Uploads `bytes` as an attachment named `name` (`mime` guessed from the name if not
+    /// given) for a post in `channel`, and resolves with its id once the host stored it; post
+    /// it with `sendWithAttachments`. The bytes go as a SimpleX file over this member's
+    /// post-quantum connection to the host, checked by size and SHA3-256 there.
+    #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
+    pub fn upload(
+        &self,
+        community: &str,
+        channel: &str,
+        bytes: Vec<u8>,
+        name: &str,
+        mime: Option<String>,
+    ) -> js_sys::Promise {
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
+        let (c, ch) = match target {
+            Ok(t) => t,
+            Err(e) => return rejected(&e),
+        };
+        let shared = Rc::clone(&self.shared);
+        let name = crate::files::safe_name(name);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let mime = mime.unwrap_or_else(|| crate::files::guess_mime(&name).to_owned());
+            let size = bytes.len() as u64;
+            let offer = (shared.cache.lock().ok())
+                .and_then(|cache| cache.get(&c).and_then(|x| x.attachments.clone()));
+            if let Some(offer) = offer {
+                crate::files::check_upload(&shared.upload_servers, &offer, size)
+                    .map_err(|e| error(&e))?;
+            }
+            let sha3_256 = zaun_community_protocol::crypto::content_hash(&bytes).to_vec();
+            let body = zaun_community_protocol::command::attachment::Upload {
+                name,
+                size,
+                mime,
+                sha3_256,
+            };
+            let uploading = shared.command(c, Some(ch), body).await?;
+            let id = uploading.attachment_id;
+            let staged = shared.sx.files_put(&id.to_b64(), bytes)?;
+            let now = u64::try_from(super::shared::wall_ms()).unwrap_or(0);
+            let left = i64::try_from(uploading.expires_at.saturating_sub(now) + 30_000)
+                .unwrap_or(i64::MAX);
+            let wait = left.min(shared.transfer_timeout_ms);
+            let done = shared
+                .answer(
+                    |reply| Request::Upload {
+                        community: c,
+                        id,
+                        staged,
+                        reply,
+                    },
+                    wait,
+                    "the upload",
+                )
+                .await;
+            if done.is_err() {
+                shared.tell_driver(Request::Forget(id));
+            }
+            done.map(|id| id.to_b64().into())
+        })
+    }
+
+    /// Posts `content` with attachments uploaded before (their ids).
+    #[wasm_bindgen(js_name = sendWithAttachments, unchecked_return_type = "Promise<any>")]
+    pub fn send_with_attachments(
+        &self,
+        community: &str,
+        channel: &str,
+        content: &str,
+        attachments: Vec<String>,
+    ) -> js_sys::Promise {
+        let body = json!({ "content": content, "attachments": attachments });
+        self.in_channel(community, channel, "message.send", body)
+    }
+
+    /// Downloads one of a message's `attachments` (as the `message` event carries it) and
+    /// resolves with `{ name, bytes }` once its size and SHA3-256 match the attachment's.
+    #[wasm_bindgen(unchecked_return_type = "Promise<{ name: string, bytes: Uint8Array }>")]
+    pub fn download(&self, community: &str, channel: &str, attachment: JsValue) -> js_sys::Promise {
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
+        let (c, ch) = match target {
+            Ok(t) => t,
+            Err(e) => return rejected(&e),
+        };
+        let a: zaun_community_protocol::command::object::Attachment =
+            match serde_json::from_value(from_js(&attachment)) {
+                Ok(a) => a,
+                Err(_) => return rejected(&failure("bad_argument", "not an attachment")),
+            };
+        let shared = Rc::clone(&self.shared);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let id = a.attachment_id;
+            let name = crate::files::safe_name(&a.name);
+            let sx = shared.sx.handle();
+            let expected = (a.size, a.sha3_256.clone());
+            let arrival = shared.ask(
+                |reply| Request::Expect {
+                    community: c,
+                    attachment: Box::new(a),
+                    dest: std::path::PathBuf::new(),
+                    reply,
+                },
+                move |path: std::path::PathBuf| {
+                    let (_, bytes) = sx
+                        .files_take(&path)
+                        .ok_or(Error::Transfer("the file is no longer in memory"))?;
+                    let out = js_sys::Object::new();
+                    let _ = js_sys::Reflect::set(&out, &"name".into(), &name.as_str().into());
+                    let bytes = js_sys::Uint8Array::from(bytes.as_slice());
+                    let _ = js_sys::Reflect::set(&out, &"bytes".into(), &bytes);
+                    Ok(out.into())
+                },
+                shared.transfer_timeout_ms,
+                "the download",
+            );
+            let body = zaun_community_protocol::command::attachment::Download { attachment_id: id };
+            let checked = match shared.command(c, Some(ch), body).await {
+                Ok(h) if h.size == expected.0 && h.sha3_256 == expected.1 => Ok(()),
+                Ok(_) => Err(error(&Error::Transfer(
+                    "the host's attachment differs from the message's",
+                ))),
+                Err(e) => Err(e),
+            };
+            let got = match checked {
+                Ok(()) => JsFuture::from(arrival).await,
+                Err(e) => {
+                    // Forgotten below, it settles soon; nobody else is waiting for it.
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let _ = JsFuture::from(arrival).await;
+                    });
+                    Err(e)
+                }
+            };
+            if got.is_err() {
+                shared.tell_driver(Request::Forget(id));
+            }
+            got
+        })
+    }
+
     /// The whole store, Zaun's communities and keys included, sealed under the key, for
     /// `Client.start({snapshot})` later.
     pub fn save(&self) -> Result<Vec<u8>, JsValue> {
@@ -664,6 +806,7 @@ impl ZaunClient {
         let timeouts = (
             millis(options, "commandTimeout", 60_000),
             millis(options, "joinTimeout", 120_000),
+            millis(options, "transferTimeout", 600_000),
         );
         let (out, events) = crossbeam_channel::bounded(4096);
         let cache = crate::driver::Shared::default();
@@ -676,7 +819,18 @@ impl ZaunClient {
         let store = Store::new(port.clone());
         let join_ms = u64::try_from(timeouts.1).unwrap_or(120_000);
         let driver = Driver::new(port.clone(), store, shares, out, join_ms);
-        let shared = Rc::new(Shared::new(port, driver, cache, events, timeouts));
+        let relays: Vec<String> = js_sys::Reflect::get(options, &"relays".into())
+            .ok()
+            .filter(js_sys::Array::is_array)
+            .map(|a| {
+                js_sys::Array::from(&a)
+                    .iter()
+                    .filter_map(|r| r.as_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let servers = crate::files::upload_servers(&relays);
+        let shared = Rc::new(Shared::new(port, driver, cache, events, timeouts, servers));
         let weak = Rc::downgrade(&shared);
         sx.listen(Box::new(move |heard| {
             if let Some(shared) = weak.upgrade() {

@@ -16,6 +16,42 @@ use crate::error::{Error, Result};
 use crate::files;
 
 impl Driver {
+    /// Drops a staged upload: a file on disk, or the bytes in the WebAssembly runtime's
+    /// file memory.
+    fn discard(&self, staged: &Path) {
+        #[cfg(not(target_arch = "wasm32"))]
+        files::discard(staged);
+        #[cfg(target_arch = "wasm32")]
+        drop(self.sx.0.files_take(staged));
+    }
+
+    /// Checks a received file against the attachment's size and hash: natively it then moves
+    /// into `dest`; in WebAssembly it stays in file memory, where the caller takes it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::unused_self, reason = "the WebAssembly build needs the client")]
+    fn deliver(&self, received: &Path, a: &Attachment, dest: &Path) -> Result<PathBuf> {
+        files::deliver(received, a, dest)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn deliver(&self, received: &Path, a: &Attachment, _dest: &Path) -> Result<PathBuf> {
+        let ok = self.sx.0.files_with(received, |bytes| {
+            bytes.len() as u64 == a.size
+                && zaun_community_protocol::crypto::content_hash(bytes).as_slice()
+                    == a.sha3_256.as_slice()
+        });
+        match ok {
+            Some(true) => Ok(received.to_owned()),
+            Some(false) => {
+                drop(self.sx.0.files_take(received));
+                Err(Error::Transfer(
+                    "the file does not match the attachment's size and hash",
+                ))
+            }
+            None => Err(Error::Transfer("the file is no longer in memory")),
+        }
+    }
+
     fn host_of(&self, community: CommunityId) -> Option<i64> {
         self.links
             .values()
@@ -31,7 +67,7 @@ impl Driver {
         reply: Sender<Result<AttachmentId>>,
     ) {
         let Some(friend) = self.host_of(community) else {
-            files::discard(&staged);
+            self.discard(&staged);
             let _ = reply.send(Err(Error::UnknownCommunity));
             return;
         };
@@ -44,7 +80,7 @@ impl Driver {
             text: caption(id),
         };
         if let Err(e) = self.sx.request(request) {
-            files::discard(&staged);
+            self.discard(&staged);
             let _ = reply.send(Err(Error::Simplex(e)));
             return;
         }
@@ -83,7 +119,7 @@ impl Driver {
 
     pub(crate) fn forget(&mut self, id: AttachmentId) {
         if let Some(u) = self.uploads.remove(&id) {
-            files::discard(&u.staged);
+            self.discard(&u.staged);
         }
         self.downloads.remove(&id);
     }
@@ -93,7 +129,7 @@ impl Driver {
         let Some(u) = self.uploads.remove(&a.attachment_id) else {
             return;
         };
-        files::discard(&u.staged);
+        self.discard(&u.staged);
         let result = if a.availability == Availability::Stored {
             Ok(a.attachment_id)
         } else {
@@ -141,7 +177,7 @@ impl Driver {
         else {
             return;
         };
-        let result = files::deliver(path, &d.attachment, &d.dest);
+        let result = self.deliver(path, &d.attachment, &d.dest);
         let _ = d.reply.send(result);
     }
 
@@ -162,12 +198,12 @@ impl Driver {
         };
         if ok {
             if let Some(u) = self.uploads.get(&id).filter(|u| u.friend == friend) {
-                files::discard(&u.staged);
+                self.discard(&u.staged);
             }
             return;
         }
         if let Some(u) = self.uploads.remove(&id) {
-            files::discard(&u.staged);
+            self.discard(&u.staged);
             let _ = u.reply.send(Err(Error::Transfer("the upload failed")));
         }
     }

@@ -1,10 +1,12 @@
 //! For a Rust layer built into the same module (zaun-client): what it hears and how it acts,
 //! without going through JS.
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use wasm_bindgen::JsValue;
 
 use super::client::Client;
+use super::convert::{closed, error};
 use super::shared::Shared;
 use crate::roster::Note;
 use crate::store::StoreError;
@@ -146,6 +148,34 @@ impl Client {
     #[doc(hidden)]
     pub fn kv_keys(&self, ns: &str, prefix: &[u8]) -> Result<Vec<Vec<u8>>, StoreError> {
         self.with_store(|s| s.keys_with_prefix(ns, prefix))
+    }
+
+    /// Keeps `bytes` in the client's file memory under a path of their own, for a
+    /// `SendFile` request to send.
+    ///
+    /// # Errors
+    /// Too large for the file limit, too many files held, or `closed`.
+    #[doc(hidden)]
+    pub fn files_put(&self, name: &str, bytes: Vec<u8>) -> Result<PathBuf, JsValue> {
+        let core = self.shared.core.try_borrow().map_err(|_| closed())?;
+        let core = core.as_ref().ok_or_else(closed)?;
+        (core.files.mem.put(name, bytes, false)).map_err(|e| error(e.code.name(), e.detail))
+    }
+
+    /// The name and bytes of a file in memory (one put there, or one received), which
+    /// leave memory.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn files_take(&self, path: &Path) -> Option<(String, Vec<u8>)> {
+        let core = self.shared.core.try_borrow().ok()?;
+        core.as_ref()?.files.mem.take(path)
+    }
+
+    /// Runs `f` on the bytes of a file in memory, which stay there.
+    #[doc(hidden)]
+    pub fn files_with<R>(&self, path: &Path, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        let core = self.shared.core.try_borrow().ok()?;
+        core.as_ref()?.files.mem.with_bytes(path, f)
     }
 
     fn with_store<T>(

@@ -62,6 +62,10 @@ pub(super) struct Shared {
     pub(super) started: RefCell<Option<(js_sys::Function, JsValue)>>,
     pub(super) timeout_ms: i64,
     pub(super) join_timeout_ms: i64,
+    /// How long an attachment's upload or download may take.
+    pub(super) transfer_timeout_ms: i64,
+    /// The XFTP servers this client's uploads go to, from its relays.
+    pub(super) upload_servers: Vec<simplex_client::xftp::XftpServer>,
     /// The saved communities were restored; the engine's `Ready` comes once per start.
     restored: Cell<bool>,
     busy: Cell<bool>,
@@ -78,7 +82,8 @@ impl Shared {
         driver: Driver,
         cache: crate::driver::Shared,
         events: Receiver<Event>,
-        (timeout_ms, join_timeout_ms): (i64, i64),
+        (timeout_ms, join_timeout_ms, transfer_timeout_ms): (i64, i64, i64),
+        upload_servers: Vec<simplex_client::xftp::XftpServer>,
     ) -> Self {
         Self {
             sx: port.0.handle(),
@@ -95,6 +100,8 @@ impl Shared {
             started: RefCell::new(None),
             timeout_ms,
             join_timeout_ms,
+            transfer_timeout_ms,
+            upload_servers,
             restored: Cell::new(false),
             busy: Cell::new(false),
             again: Cell::new(false),
@@ -138,6 +145,64 @@ impl Shared {
         self.requests.borrow_mut().push_back(make(tx));
         self.run();
         promise
+    }
+
+    /// Hands the driver `request` with no answer awaited.
+    pub(super) fn tell_driver(&self, request: Request) {
+        if !self.closed.get() {
+            self.requests.borrow_mut().push_back(request);
+            self.run();
+        }
+    }
+
+    /// [`ask`](Self::ask) awaited from Rust, for calls of several steps: the driver's answer
+    /// itself, or what JS would get as the rejection.
+    pub(super) async fn answer<T: 'static>(
+        &self,
+        make: impl FnOnce(crossbeam_channel::Sender<crate::Result<T>>) -> Request,
+        wait_ms: i64,
+        what: &'static str,
+    ) -> Result<T, JsValue> {
+        let slot: std::rc::Rc<RefCell<Option<T>>> = std::rc::Rc::default();
+        let keep = std::rc::Rc::clone(&slot);
+        let done = move |v: T| {
+            *keep.borrow_mut() = Some(v);
+            Ok(JsValue::UNDEFINED)
+        };
+        wasm_bindgen_futures::JsFuture::from(self.ask(make, done, wait_ms, what)).await?;
+        let got = slot.borrow_mut().take();
+        got.ok_or_else(|| error(&Error::Closed))
+    }
+
+    /// A typed command awaited from Rust: its decoded response, or the refusal.
+    pub(super) async fn command<B>(
+        &self,
+        community: zaun_community_protocol::ids::CommunityId,
+        channel: Option<zaun_community_protocol::ids::ChannelId>,
+        body: B,
+    ) -> Result<B::Response, JsValue>
+    where
+        B: zaun_community_protocol::command::Body + Send + 'static,
+        B::Response: serde::de::DeserializeOwned + 'static,
+    {
+        let send: crate::driver::SendFn = Box::new(
+            move |s: &mut zaun_community_protocol::client::Session, now: u64| {
+                s.send(&body, Some(community), channel, now)
+            },
+        );
+        let r: zaun_community_protocol::client::Response = self
+            .answer(
+                |reply| Request::Command {
+                    community,
+                    send,
+                    reply,
+                },
+                self.timeout_ms,
+                B::NAME,
+            )
+            .await?;
+        r.decode::<B>()
+            .map_err(|e| error(&crate::error::refused(B::NAME, e)))
     }
 
     /// Runs every waiting input to completion, then settles answers and tells JS, then again

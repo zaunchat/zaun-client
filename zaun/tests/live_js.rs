@@ -19,6 +19,16 @@ use zaun_client::{Client, Event};
 use zaun_community_engine::CreationPolicy;
 use zaun_host::{Host, HostConfig, Passphrase};
 
+fn local_xftp() -> Option<String> {
+    let xftp = std::env::var("ZAUN_LIVE_XFTP").ok()?;
+    let host = xftp.rsplit_once('@').map(|(_, h)| h).unwrap_or_default();
+    assert!(
+        host.starts_with("127.0.0.1:"),
+        "live tests only use a local file server, got {host}"
+    );
+    Some(xftp)
+}
+
 fn local_smp() -> Option<String> {
     let smp = std::env::var("ZAUN_LIVE_SMP").ok()?;
     let host = smp.rsplit_once('@').map(|(_, h)| h).unwrap_or_default();
@@ -40,9 +50,10 @@ fn wait<T>(c: &Client, secs: u64, what: &str, mut pick: impl FnMut(Event) -> Opt
 }
 
 #[test]
-#[ignore = "needs a local smp-server (ZAUN_LIVE_SMP), Node.js and the built JS package"]
+#[ignore = "needs a local smp-server and xftp-server (ZAUN_LIVE_SMP, ZAUN_LIVE_XFTP), Node.js and the built JS package"]
 fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
-    let Some(smp) = local_smp() else { return };
+    let smp = local_smp().expect("set ZAUN_LIVE_SMP");
+    let xftp = local_xftp().expect("set ZAUN_LIVE_XFTP");
     let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("pkg/node/zaun_client.js");
     assert!(pkg.exists(), "run scripts/build-zaun-js.sh first");
     let dir = tempfile::tempdir().unwrap();
@@ -56,12 +67,15 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
         vec![smp.clone()],
     );
     config.creation = CreationPolicy::Open;
+    config.xftp_servers = vec![xftp.clone()];
     let host = Host::start(config).unwrap();
 
     let owner = Client::builder(dir.path().join("owner"))
         .name("Owner")
         .key("zaun-client-live-test-only")
         .relay(&smp)
+        .relay(&xftp)
+        .transfer_timeout(Duration::from_secs(120))
         .log(std::io::sink())
         .start()
         .unwrap();
@@ -79,6 +93,7 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
         .arg("tests/js/live_member.mjs")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("ZAUN_LIVE_SMP", &smp)
+        .env("ZAUN_LIVE_XFTP", &xftp)
         .env("ZAUN_LIVE_LINK", &link)
         .env("ZAUN_LIVE_CHANNEL", general.to_b64())
         .env("ZAUN_LIVE_OWNER", me.to_b64())
@@ -104,6 +119,26 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
     assert_eq!(m.content, "hello from node");
     owner.reply(id, general, m.id, "welcome node").unwrap();
     assert_eq!(next(), "reply welcome node");
+
+    // Node's attachment reaches the owner intact; the owner's reaches Node.
+    let attached = next();
+    let attached = attached.strip_prefix("attached ").unwrap().to_owned();
+    let m = wait(&owner, 60, "the post with Node's file", |e| match e {
+        Event::Message(m) if m.id.to_b64() == attached => Some(m),
+        _ => None,
+    });
+    let got = owner
+        .download(id, general, &m.attachments[0], dir.path().join("got"))
+        .unwrap();
+    assert_eq!(std::fs::read(&got).unwrap(), b"a file from node");
+    let mine = dir.path().join("owner.txt");
+    std::fs::write(&mine, b"a file from the owner").unwrap();
+    let up = owner.upload(id, general, &mine).unwrap();
+    owner
+        .send_with_attachments(id, general, "here is mine", &[up])
+        .unwrap();
+    assert_eq!(next(), "downloaded owner.txt a file from the owner");
+    assert_eq!(next(), "mismatch transfer");
     assert_eq!(next(), "members 2");
     assert_eq!(next(), "refused FORBIDDEN member.kick");
 
