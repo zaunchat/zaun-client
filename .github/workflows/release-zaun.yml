@@ -1,0 +1,93 @@
+name: Release zaun-client
+
+# A release of zaun-client (the `zaun` crate and its JS package) from a `zaun-vX.Y.Z` tag that
+# matches zaun/Cargo.toml and zaun/package.json: the tree is tested once more, the JS package
+# is built and packed, and the files go to the tag's GitHub release (made as a draft first, with
+# its notes, if it does not exist yet). `v*` tags are simplex-client's (release.yml). This fork
+# runs workflows only by hand, so it can be started with the tag as input.
+on:
+  push:
+    tags: ["zaun-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The zaun-vX.Y.Z tag to release"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-zaun-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: The tag matches the versions
+        run: |
+          v="${TAG#zaun-v}"
+          grep -qx "version = \"$v\"" zaun/Cargo.toml
+          test "$(node -p 'require("./zaun/package.json").version')" = "$v"
+
+      - name: Test
+        run: |
+          cargo test --locked -p zaun-client
+          cargo clippy --locked -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Install binaryen (wasm-opt)
+        run: |
+          v=133
+          f="binaryen-version_$v-x86_64-linux.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$f" "https://github.com/WebAssembly/binaryen/releases/download/version_$v/$f"
+          echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_$v/bin" >> "$GITHUB_PATH"
+
+      - name: Build the JS package
+        env:
+          REQUIRE_WASM_OPT: "1"
+        run: scripts/build-zaun-js.sh
+      - name: Test the JS package
+        run: npm test
+        working-directory: zaun
+
+      - name: Package
+        run: |
+          v="${TAG#zaun-v}"
+          mkdir dist
+          (cd zaun && npm pack --ignore-scripts --pack-destination ../dist)
+          cp zaun/pkg/web/zaun_client_bg.wasm "dist/zaun-client-$v.wasm"
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -l dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "zaun-client ${TAG#zaun-v}" \
+              --notes "zaun-client ${TAG#zaun-v}: the Zaun community client library for Rust and JavaScript."
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false
