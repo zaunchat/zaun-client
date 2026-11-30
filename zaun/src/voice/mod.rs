@@ -39,6 +39,7 @@ mod player;
 mod policy;
 mod relay;
 mod signal;
+mod stay;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -49,10 +50,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use zaun_community_protocol::command::object::{Opaque, VoiceParticipant};
+use zaun_community_protocol::command::object::Opaque;
 use zaun_community_protocol::command::voice::{Join, Joined, Leave, Moderate, Update};
-use zaun_community_protocol::event::{Event as Catalogue, VoiceLeftReason};
-use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, VoiceSessionId};
+use zaun_community_protocol::event::Event as Catalogue;
+use zaun_community_protocol::ids::{ChannelId, CommunityId, VoiceSessionId};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
@@ -126,52 +127,7 @@ pub struct VoiceOptions {
     pub self_deaf: bool,
 }
 
-/// What happens in a voice session.
-#[derive(Debug, Clone)]
-pub enum VoiceEvent {
-    /// Someone joined the channel (no key package: that stays inside the session).
-    Joined(VoiceParticipant),
-    /// Someone changed mute or deafen, or a moderator did.
-    Updated(VoiceParticipant),
-    /// Someone left the channel.
-    Left {
-        /// The member.
-        member: MemberId,
-        /// Why.
-        reason: VoiceLeftReason,
-    },
-    /// The media connection to a participant is up.
-    Connected(MemberId),
-    /// An Opus frame from a participant, decrypted.
-    Audio {
-        /// Who spoke.
-        member: MemberId,
-        /// The Opus frame.
-        frame: Vec<u8>,
-    },
-    /// This member's keys moved to a new epoch (someone joined or left).
-    Rekeyed(u32),
-    /// The host listed another key for `member` than the one this client saw first, so the
-    /// participant was skipped: no media and no keys go to it. Either the member replaced its
-    /// key, or the host is putting itself in the member's place; compare
-    /// [`Client::member_key_fingerprint`] with the member out of band.
-    KeyChanged {
-        /// The member whose key changed.
-        member: MemberId,
-    },
-    /// The session ended: left, moved or disconnected by a moderator, the host went away, or
-    /// the media relay ended the allocation (never replaced by a direct path).
-    /// When moved, rejoin in `moved_to` with [`Client::join_voice`].
-    Ended {
-        /// Why, when the host said.
-        reason: Option<VoiceLeftReason>,
-        /// The channel a moderator moved this member to.
-        moved_to: Option<ChannelId>,
-    },
-    /// Something was skipped safely (a peer whose key package did not verify, a refused
-    /// signal); the text names no key or address.
-    Warning(String),
-}
+pub use stay::VoiceEvent;
 
 /// One stay in a voice channel. Dropping it leaves the channel.
 pub struct VoiceSession {

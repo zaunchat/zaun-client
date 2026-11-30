@@ -27,19 +27,12 @@ use zaun_community_protocol::event::{VoiceKeys, VoiceLeft, VoiceSignal};
 use zaun_community_protocol::ids::{MemberId, VoiceSessionId};
 
 use super::VoiceEvent;
-use super::keys::{AddError, StayKeys};
+use super::keys::StayKeys;
 use super::policy::{self, Paths};
 use super::relay::{Relay, RelayNews, TurnServer, Wire};
 use super::signal::Signal;
+use super::stay::{Act, HostInput, Stay};
 use super::worker::Cmd;
-
-/// How long a new epoch waits before sealing, so peers can install it first (RFC 9605
-/// §4.4.1): the host relays keys in about a tenth of a second.
-const ACTIVATE_AFTER: Duration = Duration::from_millis(400);
-/// Signals kept for a voice session not yet known (it joins in the same breath).
-const EARLY_SIGNALS: usize = 8;
-/// Voice sessions whose early signals are kept.
-const EARLY_SESSIONS: usize = 16;
 /// The longest the thread sleeps without a reason.
 const IDLE: Duration = Duration::from_millis(500);
 /// How long one TURN server has to give an allocation.
@@ -127,9 +120,8 @@ impl Out<'_> {
 }
 
 struct Media {
-    me: MemberId,
-    my_session: VoiceSessionId,
-    keys: StayKeys,
+    /// The roster, keys and rules; this thread is its transport.
+    stay: Stay,
     paths: Paths,
     socket: Arc<UdpSocket>,
     local: SocketAddr,
@@ -141,13 +133,6 @@ struct Media {
     /// The TURN client's clock starts here.
     base: Instant,
     links: BTreeMap<VoiceSessionId, Link>,
-    early: BTreeMap<VoiceSessionId, Vec<Signal>>,
-    self_mute: bool,
-    self_deaf: bool,
-    server_mute: bool,
-    server_deaf: bool,
-    can_speak: bool,
-    activate_at: Option<Instant>,
     rtp: u64,
     events: Sender<VoiceEvent>,
     cmds: Sender<Cmd>,
@@ -185,20 +170,20 @@ pub(crate) fn spawn(
     let stop = Arc::new(AtomicBool::new(false));
     let reader = spawn_reader(Arc::clone(&socket), tx, Arc::clone(&stop))
         .map_err(|e| format!("thread: {e}"))?;
-    let me_part = start
-        .joined
-        .participants
-        .iter()
-        .find(|p| p.member_id == start.me);
     let turn = start
         .turn
         .into_iter()
         .filter(|s| s.addr.is_ipv4() == local.is_ipv4())
         .collect();
+    let stay = Stay::new(
+        start.me,
+        &start.joined,
+        start.keys,
+        start.self_mute,
+        start.self_deaf,
+    );
     let mut media = Media {
-        me: start.me,
-        my_session: start.joined.voice_session,
-        keys: start.keys,
+        stay,
         paths: start.paths,
         socket,
         local,
@@ -208,13 +193,6 @@ pub(crate) fn spawn(
         relay_lost: false,
         base: now(),
         links: BTreeMap::new(),
-        early: BTreeMap::new(),
-        self_mute: start.self_mute,
-        self_deaf: start.self_deaf,
-        server_mute: me_part.is_some_and(|p| p.server_mute),
-        server_deaf: me_part.is_some_and(|p| p.server_deaf),
-        can_speak: me_part.is_none_or(|p| p.can_speak),
-        activate_at: None,
         rtp: 0,
         events,
         cmds,
@@ -373,48 +351,60 @@ impl Media {
     }
 
     fn update_can_send(&self) {
-        let ok = !self.self_mute && !self.server_mute && self.can_speak;
-        self.can_send.store(ok, Ordering::Relaxed);
+        self.can_send.store(self.stay.can_send(), Ordering::Relaxed);
     }
 
-    fn deafened(&self) -> bool {
-        self.self_deaf || self.server_deaf
+    fn wall(&self) -> u64 {
+        (self.wall)()
     }
 
     /// The participants already in the channel: verify each and offer it a connection.
     fn begin(&mut self, joined: &Joined) {
         self.update_can_send();
-        for p in &joined.participants {
-            if p.voice_session == self.my_session || p.member_id == self.me {
-                continue;
-            }
-            if self.add_peer(p) {
-                self.offer(p.voice_session);
-            }
-        }
-        self.rekey();
+        let acts = self.stay.begin(joined, self.wall());
+        self.act(acts);
     }
 
-    fn add_peer(&mut self, p: &VoiceParticipant) -> bool {
-        match self.keys.add(p) {
-            Ok(true) => {
-                let link = Link {
-                    member: p.member_id,
-                    rtc: self.new_rtc(),
-                    mid: None,
-                    pending: None,
-                    connected: false,
-                    timeout: now(),
-                };
-                self.links.insert(p.voice_session, link);
-                true
-            }
-            Ok(false) => false,
-            Err(e) => {
-                self.emit(refusal(p.member_id, e));
-                false
+    /// Carries out what the stay decided; `false` once the stay is over.
+    fn act(&mut self, acts: Vec<Act>) -> bool {
+        for a in acts {
+            match a {
+                Act::Open {
+                    session,
+                    member,
+                    offer,
+                } => {
+                    let link = Link {
+                        member,
+                        rtc: self.new_rtc(),
+                        mid: None,
+                        pending: None,
+                        connected: false,
+                        timeout: now(),
+                    };
+                    self.links.insert(session, link);
+                    if offer {
+                        self.offer(session);
+                    }
+                }
+                Act::Close(session) => {
+                    if let Some(mut link) = self.links.remove(&session) {
+                        link.rtc.disconnect();
+                    }
+                }
+                Act::Signal(session, signal) => self.on_signal(session, signal),
+                Act::Keys(body) => {
+                    let _ = self.cmds.send(Cmd::Keys(body));
+                }
+                Act::Event(e) => self.emit(e),
+                Act::End(e) => {
+                    self.emit(e);
+                    return false;
+                }
             }
         }
+        self.update_can_send();
+        true
     }
 
     fn new_rtc(&self) -> Rtc {
@@ -466,28 +456,6 @@ impl Media {
         self.send_signal(member, session, &Signal::Offer { sdp });
     }
 
-    fn rekey(&mut self) {
-        if !self.keys.needs_rekey() {
-            return;
-        }
-        match self.keys.rekey((self.wall)()) {
-            Ok((epoch, body)) => {
-                match body {
-                    Some(body) => {
-                        let _ = self.cmds.send(Cmd::Keys(body));
-                        self.activate_at = Some(now() + ACTIVATE_AFTER);
-                    }
-                    None => {
-                        self.keys.activate();
-                        self.activate_at = None;
-                    }
-                }
-                self.emit(VoiceEvent::Rekeyed(epoch));
-            }
-            Err(e) => self.emit(VoiceEvent::Warning(format!("rekey failed: {e}"))),
-        }
-    }
-
     fn run(&mut self, rx: &Receiver<Input>, held: Vec<Input>) {
         for input in held {
             if !self.step(input) {
@@ -507,11 +475,13 @@ impl Media {
                 });
             }
             let t = now();
+            let activate = (self.stay.next_deadline())
+                .map(|at| t + Duration::from_millis(at.saturating_sub(self.wall())));
             let deadline = self
                 .links
                 .values()
                 .map(|l| l.timeout)
-                .chain(self.activate_at)
+                .chain(activate)
                 .chain(self.relay.as_ref().and_then(Relay::wake))
                 .min()
                 .unwrap_or(t + IDLE)
@@ -532,104 +502,30 @@ impl Media {
 
     /// Acts on one input; `false` when the stay is over.
     fn step(&mut self, input: Input) -> bool {
-        match input {
-            Input::Stop => false,
-            Input::HostGone => {
-                self.emit(VoiceEvent::Ended {
-                    reason: None,
-                    moved_to: None,
-                });
-                false
+        let host = match input {
+            Input::Stop => return false,
+            Input::Udp { from, data } => {
+                self.on_udp(from, &data);
+                return true;
             }
-            // Only this stay's own end: leaving another channel to join this one names the old one.
-            Input::Left(l) if l.voice_session == self.my_session => {
-                self.emit(VoiceEvent::Ended {
-                    reason: Some(l.reason),
-                    moved_to: l.moved_to,
-                });
-                false
+            Input::Audio { frame, samples } => {
+                self.send_frame(&frame, samples);
+                return true;
             }
-            input => {
-                self.on_input(input);
-                true
-            }
-        }
-    }
-
-    fn on_input(&mut self, input: Input) {
-        match input {
-            Input::Udp { from, data } => self.on_udp(from, &data),
-            Input::Joined(p) => {
-                if p.member_id != self.me && self.add_peer(&p) {
-                    self.take_early(p.voice_session);
-                    self.rekey();
-                }
-                self.emit(VoiceEvent::Joined(public(p)));
-            }
-            Input::Updated(p) => {
-                if p.member_id == self.me {
-                    self.server_mute = p.server_mute;
-                    self.server_deaf = p.server_deaf;
-                    self.can_speak = p.can_speak;
-                    self.update_can_send();
-                }
-                self.emit(VoiceEvent::Updated(public(p)));
-            }
-            Input::Left(l) => {
-                if let Some(mut link) = self.links.remove(&l.voice_session) {
-                    link.rtc.disconnect();
-                }
-                self.early.remove(&l.voice_session);
-                if self.keys.remove(&l.voice_session).is_some() {
-                    self.rekey();
-                }
-                self.emit(VoiceEvent::Left {
-                    member: l.member_id,
-                    reason: l.reason,
-                });
-            }
-            Input::Signal(s) => match Signal::decode(s.data.as_bytes()) {
-                Some(signal) if self.links.contains_key(&s.voice_session) => {
-                    self.on_signal(s.voice_session, signal);
-                }
-                Some(signal) => self.keep_early(s.voice_session, signal),
-                None => self.emit(VoiceEvent::Warning("a signal did not decode".into())),
-            },
-            Input::Keys(k) => {
-                if let Err(e) = self.keys.accept(
-                    &k.voice_session,
-                    k.sender_keys.as_bytes(),
-                    k.wrapped.as_bytes(),
-                ) {
-                    self.emit(VoiceEvent::Warning(format!(
-                        "a participant's keys were refused ({e})"
-                    )));
-                }
-            }
-            Input::Audio { frame, samples } => self.send_frame(&frame, samples),
             Input::SetSelf { mute, deaf } => {
-                self.self_mute = mute.unwrap_or(self.self_mute);
-                self.self_deaf = deaf.unwrap_or(self.self_deaf);
+                self.stay.set_self(mute, deaf);
                 self.update_can_send();
+                return true;
             }
-            Input::HostGone | Input::Stop => {}
-        }
-    }
-
-    fn keep_early(&mut self, session: VoiceSessionId, signal: Signal) {
-        if !self.early.contains_key(&session) && self.early.len() >= EARLY_SESSIONS {
-            return;
-        }
-        let list = self.early.entry(session).or_default();
-        if list.len() < EARLY_SIGNALS {
-            list.push(signal);
-        }
-    }
-
-    fn take_early(&mut self, session: VoiceSessionId) {
-        for s in self.early.remove(&session).unwrap_or_default() {
-            self.on_signal(session, s);
-        }
+            Input::HostGone => HostInput::Gone,
+            Input::Joined(p) => HostInput::Joined(p),
+            Input::Updated(p) => HostInput::Updated(p),
+            Input::Left(l) => HostInput::Left(l),
+            Input::Signal(s) => HostInput::Signal(s),
+            Input::Keys(k) => HostInput::Keys(k),
+        };
+        let acts = self.stay.on_host(host, self.wall());
+        self.act(acts)
     }
 
     fn on_signal(&mut self, session: VoiceSessionId, signal: Signal) {
@@ -742,10 +638,8 @@ impl Media {
 
     fn on_time(&mut self) {
         let t = now();
-        if self.activate_at.is_some_and(|a| a <= t) {
-            self.keys.activate();
-            self.activate_at = None;
-        }
+        let wall = self.wall();
+        self.stay.on_time(wall);
         let due: Vec<VoiceSessionId> = self
             .links
             .iter()
@@ -764,7 +658,7 @@ impl Media {
         if !self.can_send.load(Ordering::Relaxed) {
             return;
         }
-        let Ok(sealed) = self.keys.seal(frame) else {
+        let Some(sealed) = self.stay.seal(frame) else {
             // No epoch active yet: the first key is still on its way to the peers.
             return;
         };
@@ -797,10 +691,9 @@ impl Media {
 
     /// Runs one connection until it wants a timeout: sends what it sends, acts on its events.
     fn drain(&mut self, session: VoiceSessionId) {
-        let deaf = self.deafened();
         let Media {
             links,
-            keys,
+            stay,
             socket,
             local,
             paths,
@@ -832,7 +725,7 @@ impl Media {
                         _ => {}
                     }
                 }
-                Ok(Output::Event(e)) => on_event(link, &session, keys, &out, deaf, e),
+                Ok(Output::Event(e)) => on_event(link, &session, stay, &out, e),
                 Err(_) => {
                     link.connected = false;
                     link.timeout = now() + IDLE;
@@ -843,14 +736,7 @@ impl Media {
     }
 }
 
-fn on_event(
-    link: &mut Link,
-    session: &VoiceSessionId,
-    keys: &mut StayKeys,
-    out: &Out<'_>,
-    deaf: bool,
-    e: Event,
-) {
+fn on_event(link: &mut Link, session: &VoiceSessionId, stay: &mut Stay, out: &Out<'_>, e: Event) {
     match e {
         Event::Connected => {
             link.connected = true;
@@ -860,39 +746,13 @@ fn on_event(
             link.connected = false;
         }
         Event::MediaAdded(m) if m.kind == MediaKind::Audio => link.mid = Some(m.mid),
-        Event::MediaData(d) if !deaf && Some(d.mid) == link.mid => {
-            if let Ok(frame) = keys.open(session, &d.data) {
-                out.emit(VoiceEvent::Audio {
-                    member: link.member,
-                    frame,
-                });
+        Event::MediaData(d) if Some(d.mid) == link.mid => {
+            if let Some((member, frame)) = stay.open(session, &d.data) {
+                out.emit(VoiceEvent::Audio { member, frame });
             }
         }
         _ => {}
     }
-}
-
-/// What the application hears about a participant that was skipped.
-fn refusal(member: MemberId, e: AddError) -> VoiceEvent {
-    match e {
-        AddError::Missing => VoiceEvent::Warning(
-            "a participant came without a key package or member key; skipped".into(),
-        ),
-        AddError::Refused(e) => VoiceEvent::Warning(format!(
-            "a participant's key package was refused ({e}); skipped"
-        )),
-        AddError::KeyChanged => VoiceEvent::KeyChanged { member },
-        AddError::Unpinned(e) => VoiceEvent::Warning(format!(
-            "a participant's key could not be pinned ({e}); skipped"
-        )),
-    }
-}
-
-/// A participant as the application sees it: the key material stays in the session.
-fn public(mut p: VoiceParticipant) -> VoiceParticipant {
-    p.key_package = None;
-    p.member_public_key = None;
-    p
 }
 
 /// The address of the default route, found without sending anything.
@@ -932,25 +792,4 @@ fn spawn_reader(
                 }
             }
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_changed_key_is_reported_with_its_member_and_nothing_else_names_one() {
-        let member = MemberId::from_bytes([2; 16]);
-        assert!(matches!(
-            refusal(member, AddError::KeyChanged),
-            VoiceEvent::KeyChanged { member: m } if m == member
-        ));
-        for e in [
-            AddError::Missing,
-            AddError::Refused(zaun_community_protocol::crypto::voice::VoiceError::Replay),
-            AddError::Unpinned("disk full".into()),
-        ] {
-            assert!(matches!(refusal(member, e), VoiceEvent::Warning(_)));
-        }
-    }
 }
