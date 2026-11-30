@@ -36,7 +36,10 @@ export type SendStatusEvent = {
 
 /// A running client in this tab or process. Methods return Promises that reject with
 /// `{code, detail}`; the objects events carry (`Message`, `Friend`, …) act through it.
-#[wasm_bindgen]
+/// Built with `embedded-js`, JS knows it as `SimplexClient`, so a module that embeds it (as
+/// zaun-client's does) can call its own class `Client`.
+#[cfg_attr(not(feature = "embedded-js"), wasm_bindgen)]
+#[cfg_attr(feature = "embedded-js", wasm_bindgen(js_name = SimplexClient))]
 pub struct Client {
     pub(super) shared: Rc<Shared>,
 }
@@ -53,11 +56,19 @@ fn store_error(e: &StoreError) -> JsValue {
     error(code, e)
 }
 
-#[wasm_bindgen]
+#[cfg_attr(not(feature = "embedded-js"), wasm_bindgen)]
+#[cfg_attr(feature = "embedded-js", wasm_bindgen(js_class = SimplexClient))]
 impl Client {
     /// Opens the store (empty, or from `options.snapshot`) and starts the engine. Relays are
     /// dialled through `options.tunnel`, or over TCP on Node.js and Bun.
-    #[wasm_bindgen(unchecked_return_type = "Promise<Client>")]
+    #[cfg_attr(
+        not(feature = "embedded-js"),
+        wasm_bindgen(unchecked_return_type = "Promise<Client>")
+    )]
+    #[cfg_attr(
+        feature = "embedded-js",
+        wasm_bindgen(unchecked_return_type = "Promise<SimplexClient>")
+    )]
     pub fn start(options: JsValue) -> js_sys::Promise {
         match Self::open(&options) {
             Ok(client) => js_sys::Promise::resolve(&JsValue::from(client)),

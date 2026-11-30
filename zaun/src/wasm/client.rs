@@ -1,4 +1,4 @@
-//! The `ZaunClient` class JS gets: start, events, the cache, typed calls, `command` for any
+//! The `Client` class JS gets (`ZaunClient` in Rust): start, events, the cache, typed calls, `command` for any
 //! other, save and close.
 
 use std::rc::Rc;
@@ -38,7 +38,7 @@ export type ZaunError = { code: string; detail: string; command?: string; body?:
 /// A Zaun client in this tab or process: one SimpleX client underneath and a post-quantum
 /// connection per community to its host. Methods return Promises that reject with a
 /// `ZaunError`.
-#[wasm_bindgen]
+#[wasm_bindgen(js_name = Client)]
 pub struct ZaunClient {
     shared: Rc<Shared>,
 }
@@ -85,14 +85,14 @@ fn simplex_options(options: &JsValue) -> Result<JsValue, JsValue> {
     Ok(copy.into())
 }
 
-#[wasm_bindgen]
+#[wasm_bindgen(js_class = Client)]
 impl ZaunClient {
     /// Starts the SimpleX client (`key`, `name`, `relays`, `tunnel`, `snapshot`, `changes`,
     /// … as `simplex-client`'s `Client.start` takes them) and the Zaun driver over it.
     /// `commandTimeout` (60 000 ms) bounds each command, `joinTimeout` (120 000 ms) a join or
     /// a community creation. It resolves once the store is loaded: `saved()` then lists the
     /// communities kept in it, which reconnect by themselves, each saying `ready`.
-    #[wasm_bindgen(unchecked_return_type = "Promise<ZaunClient>")]
+    #[wasm_bindgen(unchecked_return_type = "Promise<Client>")]
     pub fn start(options: JsValue) -> js_sys::Promise {
         let client = match Self::open(&options) {
             Ok(client) => client,
@@ -161,7 +161,7 @@ impl ZaunClient {
         p
     }
 
-    /// The SimpleX client underneath, for what Zaun does not wrap.
+    /// The SimpleX client underneath (`SimplexClient`), for what Zaun does not wrap.
     #[wasm_bindgen(getter)]
     pub fn simplex(&self) -> simplex_client::wasm::Client {
         self.shared.sx.handle()
@@ -600,7 +600,7 @@ impl ZaunClient {
     }
 
     /// The whole store, Zaun's communities and keys included, sealed under the key, for
-    /// `ZaunClient.start({snapshot})` later.
+    /// `Client.start({snapshot})` later.
     pub fn save(&self) -> Result<Vec<u8>, JsValue> {
         self.flush_state();
         self.shared.sx.save()

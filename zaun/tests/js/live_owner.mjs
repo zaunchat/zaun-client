@@ -2,7 +2,7 @@
 // sets it up, invites a native member and talks with it, then restarts from its own saves.
 // Steered by the Rust test through stdin and stdout. Not run on its own.
 import fs from "node:fs";
-import { ZaunClient } from "zaun-client";
+import { Client } from "zaun-client";
 
 const env = (k) => {
   const v = process.env[k];
@@ -19,48 +19,48 @@ const key = "zaun-client-live-test-only";
 const say = (line) => process.stdout.write(`${line}\n`);
 const within = (p, ms, what) =>
   Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`no ${what} in ${ms} ms`)), ms))]);
-const event = (zaun, name, test, ms, what) =>
+const event = (client, name, test, ms, what) =>
   within(
     new Promise((resolve) => {
       const f = (v) => {
         if (!test(v)) return;
-        zaun.off(name, f);
+        client.off(name, f);
         resolve(v);
       };
-      zaun.on(name, f);
+      client.on(name, f);
     }),
     ms,
     what,
   );
-const start = (more) => ZaunClient.start({ name: "Node owner", key, relays: [smp], ...more });
-const keep = (zaun) => zaun.on("change", () => fs.writeFileSync(file, zaun.save()));
+const start = (more) => Client.start({ name: "Node owner", key, relays: [smp], ...more });
+const keep = (client) => client.on("change", () => fs.writeFileSync(file, client.save()));
 
-let zaun = await start({});
-keep(zaun);
-const ready = event(zaun, "ready", () => true, 60000, "ready");
-const community = await zaun.createCommunity(hostAddress, hostKey, "JS owned", "Node owner");
+let client = await start({});
+keep(client);
+const ready = event(client, "ready", () => true, 60000, "ready");
+const community = await client.createCommunity(hostAddress, hostKey, "JS owned", "Node owner");
 await ready;
-if (!zaun.community(community).is_owner) throw new Error("not the owner");
+if (!client.community(community).is_owner) throw new Error("not the owner");
 say(`created ${community}`);
 
-const lounge = await zaun.createChannel(community, "lounge", "text", null);
+const lounge = await client.createChannel(community, "lounge", "text", null);
 say(`channel ${lounge.channel_id}`);
-const role = await zaun.createRole(community, "helpers", "0");
+const role = await client.createRole(community, "helpers", "0");
 say(`role ${role.name}`);
-const link = await zaun.createInvite(community, 1, 3600);
+const link = await client.createInvite(community, 1, 3600);
 say(`invite ${link}`); // read by the Rust test, which never prints it
 
-const hi = await event(zaun, "message", (m) => m.content === "hi owner", 60000, "the member's post");
-await zaun.reply(community, hi.channel, hi.id, "hi member");
+const hi = await event(client, "message", (m) => m.content === "hi owner", 60000, "the member's post");
+await client.reply(community, hi.channel, hi.id, "hi member");
 say("replied");
 
-zaun.close();
-zaun = await start({ snapshot: fs.readFileSync(file) });
-keep(zaun);
-say(`saved ${zaun.saved().join(",")}`);
-await event(zaun, "ready", (r) => r.community === community, 60000, "ready after the restart");
-if (!zaun.community(community).is_owner) throw new Error("not the owner after the restart");
-const back = await zaun.sendMessage(community, lounge.channel_id, "owner back");
+client.close();
+client = await start({ snapshot: fs.readFileSync(file) });
+keep(client);
+say(`saved ${client.saved().join(",")}`);
+await event(client, "ready", (r) => r.community === community, 60000, "ready after the restart");
+if (!client.community(community).is_owner) throw new Error("not the owner after the restart");
+const back = await client.sendMessage(community, lounge.channel_id, "owner back");
 say(`sent ${back.message_id}`);
-zaun.close();
+client.close();
 process.exit(0);

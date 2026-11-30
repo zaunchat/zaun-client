@@ -24,6 +24,8 @@ native = ["dep:rusqlite", "dep:zstd"]
 # The in-memory SMP server and agent test doubles (`agent::testing`) and
 # `ClientBuilder::start_in_memory`, for end-to-end tests without a network.
 testing = ["native"]
+# The JS class is `SimplexClient`, for a module that embeds this client (zaun-client's).
+embedded-js = ["wasm"]
 wasm = ["getrandom/wasm_js", "getrandom04/wasm_js", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 
 [dependencies]

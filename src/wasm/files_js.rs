@@ -143,7 +143,8 @@ impl Message {
     }
 }
 
-#[wasm_bindgen]
+#[cfg_attr(not(feature = "embedded-js"), wasm_bindgen)]
+#[cfg_attr(feature = "embedded-js", wasm_bindgen(js_class = SimplexClient))]
 impl Client {
     /// The largest file sent or received, in bytes; 64 MiB unless set, and never above the
     /// official client's 1 GiB (`limits::MAX_FILE_SIZE`). Memory holds at most four times this

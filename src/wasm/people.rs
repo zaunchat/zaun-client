@@ -7,7 +7,8 @@ use super::objects::{Friend, Group};
 use super::waiters::Want;
 use crate::types::Request;
 
-#[wasm_bindgen]
+#[cfg_attr(not(feature = "embedded-js"), wasm_bindgen)]
+#[cfg_attr(feature = "embedded-js", wasm_bindgen(js_class = SimplexClient))]
 impl Client {
     /// A one-time invitation link for one person.
     /// `{ incognito: true }`: whoever joins knows the user by a random name only.

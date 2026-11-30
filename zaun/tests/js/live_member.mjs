@@ -2,7 +2,7 @@
 // and a local relay, steered by the Rust test through stdin and stdout. Not run on its own.
 import fs from "node:fs";
 import readline from "node:readline";
-import { ZaunClient } from "zaun-client";
+import { Client } from "zaun-client";
 
 const env = (k) => {
   const v = process.env[k];
@@ -25,73 +25,73 @@ const hear = async (want) => {
 };
 const within = (p, ms, what) =>
   Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`no ${what} in ${ms} ms`)), ms))]);
-const event = (zaun, name, test, ms, what) =>
+const event = (client, name, test, ms, what) =>
   within(
     new Promise((resolve) => {
       const f = (v) => {
         if (!test(v)) return;
-        zaun.off(name, f);
+        client.off(name, f);
         resolve(v);
       };
-      zaun.on(name, f);
+      client.on(name, f);
     }),
     ms,
     what,
   );
 
-const start = (more) => ZaunClient.start({ name: "Node", key, relays: [smp], commandTimeout: 30000, ...more });
+const start = (more) => Client.start({ name: "Node", key, relays: [smp], commandTimeout: 30000, ...more });
 
 // Join, post, hear the owner's reply.
-let zaun = await start({});
+let client = await start({});
 // Saving from inside a `change` handler, which can run in the middle of the client's own work.
 let saves = 0;
-zaun.on("change", () => {
-  zaun.save();
+client.on("change", () => {
+  client.save();
   saves += 1;
 });
-const ready = event(zaun, "ready", () => true, 60000, "ready");
-const community = await zaun.join(link, "Node member");
+const ready = event(client, "ready", () => true, 60000, "ready");
+const community = await client.join(link, "Node member");
 await ready;
 if (saves === 0) throw new Error("no change event while joining");
 say(`joined ${community}`);
-const snapshot = zaun.save();
+const snapshot = client.save();
 
-const sent = await zaun.sendMessage(community, channel, "hello from node");
+const sent = await client.sendMessage(community, channel, "hello from node");
 say(`sent ${sent.message_id}`);
-const reply = await event(zaun, "message", (m) => m.reply_to === sent.message_id, 30000, "the reply");
+const reply = await event(client, "message", (m) => m.reply_to === sent.message_id, 30000, "the reply");
 say(`reply ${reply.content}`);
 if (reply.author !== owner) throw new Error("the reply is not the owner's");
 
 // The cache and a refusal with the host's code.
-const members = await zaun.fetchMembers(community);
+const members = await client.fetchMembers(community);
 say(`members ${members}`);
-const c = zaun.community(community);
+const c = client.community(community);
 if (!c.channels[channel] || c.is_owner) throw new Error("the cache is wrong");
 try {
-  await zaun.kick(community, owner, "no");
+  await client.kick(community, owner, "no");
   throw new Error("a member kicked the owner");
 } catch (e) {
   say(`refused ${e.code} ${e.command}`);
 }
 
 // A restart from the snapshot and what changed since: ready again, without a new join.
-const changes = zaun.saveChanges();
-zaun.close();
+const changes = client.saveChanges();
+client.close();
 fs.writeFileSync(`${dir}/node.snapshot`, snapshot);
-zaun = await start({ snapshot: fs.readFileSync(`${dir}/node.snapshot`), changes: [changes], commandTimeout: 3000 });
-say(`saved ${zaun.saved().join(",")}`);
-await event(zaun, "ready", (r) => r.community === community, 60000, "ready after the restart");
-say(`restored ${zaun.communities().join(",")}`);
-const back = await zaun.sendMessage(community, channel, "back from node");
+client = await start({ snapshot: fs.readFileSync(`${dir}/node.snapshot`), changes: [changes], commandTimeout: 3000 });
+say(`saved ${client.saved().join(",")}`);
+await event(client, "ready", (r) => r.community === community, 60000, "ready after the restart");
+say(`restored ${client.communities().join(",")}`);
+const back = await client.sendMessage(community, channel, "back from node");
 say(`sent ${back.message_id}`);
 
 // With the host gone, a command times out.
 await hear("host stopped");
 try {
-  await zaun.sendMessage(community, channel, "into the void");
+  await client.sendMessage(community, channel, "into the void");
   throw new Error("a send without a host resolved");
 } catch (e) {
   say(`late ${e.code}`);
 }
-zaun.close();
+client.close();
 process.exit(0);
