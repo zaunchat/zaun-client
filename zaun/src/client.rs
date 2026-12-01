@@ -165,12 +165,22 @@ impl Client {
         self.lock().get(id).cloned()
     }
 
+    /// `f` over a community's cache, under the lock and without copying it: what the object
+    /// handles read. `f` must not lock the cache again.
+    pub(crate) fn read<T>(
+        &self,
+        id: &CommunityId,
+        f: impl FnOnce(&CommunityData) -> T,
+    ) -> Option<T> {
+        self.lock().get(id).map(f)
+    }
+
     /// Waits until `community`'s cache has loaded (its first [`Event::Ready`]), at most the
     /// join timeout; the community is joined either way.
     fn loaded(&self, id: CommunityId) -> Community {
         let deadline =
             self.now_ms() + u64::try_from(self.inner.join_timeout.as_millis()).unwrap_or(0);
-        while self.now_ms() < deadline && !self.data(&id).is_some_and(|c| c.loaded) {
+        while self.now_ms() < deadline && self.read(&id, |c| c.loaded) != Some(true) {
             std::thread::sleep(Duration::from_millis(20));
         }
         self.community(id)

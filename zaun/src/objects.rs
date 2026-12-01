@@ -59,46 +59,62 @@ impl Community {
         self.client.data(&self.id)
     }
 
+    /// `f` over the cache, without copying it; `None` when this client does not belong to
+    /// the community (any more).
+    fn read<T>(&self, f: impl FnOnce(&CommunityData) -> T) -> Option<T> {
+        self.client.read(&self.id, f)
+    }
+
     /// Its name, from the descriptor the host's welcome proved (empty before).
     #[must_use]
     pub fn name(&self) -> String {
-        self.data().map(|c| c.name).unwrap_or_default()
+        self.read(|c| c.name.clone()).unwrap_or_default()
     }
 
     /// Its description, from the same descriptor.
     #[must_use]
     pub fn description(&self) -> Option<String> {
-        self.data().and_then(|c| c.description)
+        self.read(|c| c.description.clone()).flatten()
     }
 
     /// Whether this client owns it.
     #[must_use]
     pub fn is_owner(&self) -> bool {
-        self.data().is_some_and(|c| c.is_owner)
+        self.read(|c| c.is_owner).unwrap_or(false)
+    }
+
+    /// This client's member id in it.
+    fn my_id(&self) -> Option<MemberId> {
+        self.read(|c| c.me)
     }
 
     /// This client as a member of it.
     #[must_use]
     pub fn me(&self) -> Option<Member> {
-        self.data().map(|c| self.member(c.me))
+        self.my_id().map(|me| self.member(me))
     }
 
     /// Its channels and categories this member can see, in order.
     #[must_use]
     pub fn channels(&self) -> Vec<Channel> {
-        let Some(c) = self.data() else {
-            return Vec::new();
-        };
-        c.ordered_channels()
+        let ids = self.read(|c| {
+            let list = c.ordered_channels().into_iter();
+            list.map(|ch| ch.channel_id).collect::<Vec<_>>()
+        });
+        ids.unwrap_or_default()
             .into_iter()
-            .map(|ch| self.channel(ch.channel_id))
+            .map(|id| self.channel(id))
             .collect()
     }
 
     /// The first channel named `name` (names are not unique).
     #[must_use]
     pub fn channel_by_name(&self, name: &str) -> Option<Channel> {
-        self.channels().into_iter().find(|c| c.name() == name)
+        let id = self.read(|c| {
+            let mut list = c.ordered_channels().into_iter();
+            list.find(|ch| ch.name == name).map(|ch| ch.channel_id)
+        });
+        id.flatten().map(|id| self.channel(id))
     }
 
     /// The channel `id`, known to the cache or not.
@@ -113,18 +129,18 @@ impl Community {
     /// Its roles, highest first.
     #[must_use]
     pub fn roles(&self) -> Vec<Role> {
-        let Some(c) = self.data() else {
-            return Vec::new();
-        };
-        let mut roles: Vec<&RoleData> = c.roles.values().collect();
-        roles.sort_by_key(|r| std::cmp::Reverse(r.position));
-        roles.into_iter().map(|r| self.role(r.role_id)).collect()
+        let ids = self.read(|c| ordered_roles(c).map(|r| r.role_id).collect::<Vec<_>>());
+        ids.unwrap_or_default()
+            .into_iter()
+            .map(|id| self.role(id))
+            .collect()
     }
 
     /// The first role named `name`.
     #[must_use]
     pub fn role_by_name(&self, name: &str) -> Option<Role> {
-        self.roles().into_iter().find(|r| r.name() == name)
+        let id = self.read(|c| ordered_roles(c).find(|r| r.name == name).map(|r| r.role_id));
+        id.flatten().map(|id| self.role(id))
     }
 
     /// The role `id`, known to the cache or not.
@@ -140,10 +156,11 @@ impl Community {
     /// all.
     #[must_use]
     pub fn members(&self) -> Vec<Member> {
-        let Some(c) = self.data() else {
-            return Vec::new();
-        };
-        c.members.keys().map(|m| self.member(*m)).collect()
+        let ids = self.read(|c| c.members.keys().copied().collect::<Vec<_>>());
+        ids.unwrap_or_default()
+            .into_iter()
+            .map(|m| self.member(m))
+            .collect()
     }
 
     /// The member `id`, known to the cache or not.
@@ -261,6 +278,13 @@ impl Community {
     }
 }
 
+/// Roles highest first (a stable sort, so equal positions keep id order).
+fn ordered_roles(c: &CommunityData) -> impl Iterator<Item = &RoleData> {
+    let mut roles: Vec<&RoleData> = c.roles.values().collect();
+    roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+    roles.into_iter()
+}
+
 impl fmt::Display for Community {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.name())
@@ -302,31 +326,39 @@ impl Channel {
     /// The cache's copy, or `None` when the cache does not have it (any more).
     #[must_use]
     pub fn data(&self) -> Option<ChannelData> {
-        self.community.data()?.channels.get(&self.id).cloned()
+        self.read(Clone::clone)
+    }
+
+    /// `f` over the cache's copy, without copying it.
+    fn read<T>(&self, f: impl FnOnce(&ChannelData) -> T) -> Option<T> {
+        self.community
+            .read(|c| c.channels.get(&self.id).map(f))
+            .flatten()
     }
 
     /// Its name (empty when the cache does not have it).
     #[must_use]
     pub fn name(&self) -> String {
-        self.data().map(|c| c.name).unwrap_or_default()
+        self.read(|c| c.name.clone()).unwrap_or_default()
     }
 
     /// Text when the cache does not have it.
     #[must_use]
     pub fn kind(&self) -> ChannelKind {
-        self.data().map_or(ChannelKind::Text, |c| c.kind)
+        self.read(|c| c.kind).unwrap_or(ChannelKind::Text)
     }
 
     /// Its topic.
     #[must_use]
     pub fn topic(&self) -> Option<String> {
-        self.data().and_then(|c| c.topic)
+        self.read(|c| c.topic.clone()).flatten()
     }
 
     /// The category it is in.
     #[must_use]
     pub fn parent(&self) -> Option<Self> {
-        self.data()?.parent_id.map(|id| self.community.channel(id))
+        let parent = self.read(|c| c.parent_id).flatten();
+        parent.map(|id| self.community.channel(id))
     }
 
     /// Whether it is a voice (or stage) channel.
@@ -411,8 +443,8 @@ impl Channel {
     /// Who is in this voice channel now (no key material).
     #[must_use]
     pub fn participants(&self) -> Vec<VoiceParticipant> {
-        self.data()
-            .and_then(|c| c.voice_participants)
+        self.read(|c| c.voice_participants.clone())
+            .flatten()
             .unwrap_or_default()
     }
 
@@ -432,8 +464,8 @@ impl Channel {
     /// As [`join`](Self::join).
     pub fn join_with(&self, options: VoiceOptions) -> Result<VoiceSession> {
         if self
-            .data()
-            .is_some_and(|c| !matches!(c.kind, ChannelKind::Voice | ChannelKind::Stage))
+            .read(|c| c.kind)
+            .is_some_and(|k| !matches!(k, ChannelKind::Voice | ChannelKind::Stage))
         {
             return Err(Error::Voice("not a voice channel".into()));
         }
@@ -457,8 +489,8 @@ impl Channel {
             sequence: sent.sequence,
             author: self
                 .community
-                .data()
-                .map_or_else(|| MemberId::from_bytes([0; 16]), |c| c.me),
+                .my_id()
+                .unwrap_or_else(|| MemberId::from_bytes([0; 16])),
             content,
             embeds,
             reply_to,
@@ -510,33 +542,39 @@ impl Member {
     /// ([`Community::fetch_members`]).
     #[must_use]
     pub fn data(&self) -> Option<MemberData> {
-        self.community.data()?.members.get(&self.id).cloned()
+        self.read(Clone::clone)
+    }
+
+    /// `f` over the cache's copy, without copying it.
+    fn read<T>(&self, f: impl FnOnce(&MemberData) -> T) -> Option<T> {
+        self.community
+            .read(|c| c.members.get(&self.id).map(f))
+            .flatten()
     }
 
     /// Their name in this community.
     #[must_use]
     pub fn display_name(&self) -> String {
-        self.data().map(|m| m.display_name).unwrap_or_default()
+        self.read(|m| m.display_name.clone()).unwrap_or_default()
     }
 
     /// Whether this member is this client.
     #[must_use]
     pub fn is_me(&self) -> bool {
-        self.community.data().is_some_and(|c| c.me == self.id)
+        self.community.my_id() == Some(self.id)
     }
 
     /// Their roles.
     #[must_use]
     pub fn roles(&self) -> Vec<Role> {
-        self.data()
-            .map(|m| m.role_ids.iter().map(|r| self.community.role(*r)).collect())
-            .unwrap_or_default()
+        let ids = self.read(|m| m.role_ids.clone()).unwrap_or_default();
+        ids.into_iter().map(|r| self.community.role(r)).collect()
     }
 
     /// When a timeout ends, ms since the epoch; `None` when not timed out.
     #[must_use]
     pub fn timed_out_until(&self) -> Option<u64> {
-        let until = self.data()?.timeout_until?;
+        let until = self.read(|m| m.timeout_until).flatten()?;
         (until > self.community.client.now_ms()).then_some(until)
     }
 
@@ -546,8 +584,8 @@ impl Member {
     pub fn permissions(&self, channel: Option<&Channel>) -> Permissions {
         let now = self.community.client.now_ms();
         self.community
-            .data()
-            .and_then(|c| c.permissions(&self.id, channel.map(|ch| &ch.id), now))
+            .read(|c| c.permissions(&self.id, channel.map(|ch| &ch.id), now))
+            .flatten()
             .map_or(Permissions::empty(), |r| r.effective)
     }
 
@@ -556,8 +594,8 @@ impl Member {
     pub fn can(&self, permission: Permissions, channel: Option<&Channel>) -> bool {
         let now = self.community.client.now_ms();
         self.community
-            .data()
-            .is_some_and(|c| c.can(&self.id, channel.map(|ch| &ch.id), permission, now))
+            .read(|c| c.can(&self.id, channel.map(|ch| &ch.id), permission, now))
+            .unwrap_or(false)
     }
 
     /// Gives this member `role`.
@@ -673,19 +711,26 @@ impl Role {
     /// The cache's copy, or `None` when the cache does not have it.
     #[must_use]
     pub fn data(&self) -> Option<RoleData> {
-        self.community.data()?.roles.get(&self.id).cloned()
+        self.read(Clone::clone)
+    }
+
+    /// `f` over the cache's copy, without copying it.
+    fn read<T>(&self, f: impl FnOnce(&RoleData) -> T) -> Option<T> {
+        self.community
+            .read(|c| c.roles.get(&self.id).map(f))
+            .flatten()
     }
 
     /// Its name (empty when the cache does not have it).
     #[must_use]
     pub fn name(&self) -> String {
-        self.data().map(|r| r.name).unwrap_or_default()
+        self.read(|r| r.name.clone()).unwrap_or_default()
     }
 
     /// Its permissions.
     #[must_use]
     pub fn permissions(&self) -> Permissions {
-        self.data().map_or(Permissions::empty(), |r| r.permissions)
+        self.read(|r| r.permissions).unwrap_or(Permissions::empty())
     }
 
     /// Deletes the role.
@@ -775,10 +820,7 @@ impl Message {
     /// Whether this client wrote it.
     #[must_use]
     pub fn is_mine(&self) -> bool {
-        self.channel
-            .community
-            .data()
-            .is_some_and(|c| c.me == self.author)
+        self.channel.community.my_id() == Some(self.author)
     }
 
     /// Its position in the channel.

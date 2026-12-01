@@ -69,6 +69,9 @@ mod wire;
 
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod perf_tests;
 
 pub use api::HandOff;
 pub use budget::TEXT_BUDGET;

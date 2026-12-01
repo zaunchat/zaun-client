@@ -10,7 +10,7 @@ mod restore;
 mod run;
 mod state;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use run::Driver;
 pub(crate) use run::Shares;
 #[cfg(target_arch = "wasm32")]
