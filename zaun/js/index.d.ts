@@ -84,10 +84,100 @@ export class Community {
 
 export interface FileToSend {
   name: string;
-  data: Uint8Array;
+  data: Uint8Array | ArrayBuffer | Blob;
+  /** Guessed from the name when not given. */
   contentType?: string;
 }
-export type MessageOptions = string | { content?: string; files?: FileToSend[]; reply?: Message | string };
+
+/** An embed's picture: a file to upload with the message (PNG, JPEG, GIF or WebP), a
+ * `"attachment://name"` naming one of the message's `files`, or an attachment (an
+ * Attachment, or its id). Never a URL: nothing is ever fetched from a third party. */
+export type PictureSource = FileToSend | Blob | Attachment | string;
+
+/** An embed as the protocol has it; pictures are attachment ids of the same message. */
+export interface EmbedData {
+  title?: string;
+  description?: string;
+  /** The title's link, `https://` only. */
+  url?: string;
+  /** `0xRRGGBB`. */
+  color?: number;
+  /** ms since the epoch. */
+  timestamp?: number;
+  author?: { name: string; url?: string; icon?: string };
+  footer?: { text: string; icon?: string };
+  image?: string;
+  thumbnail?: string;
+  fields?: { name: string; value: string; inline?: boolean }[];
+}
+
+export interface EmbedFieldData {
+  name: string;
+  value: string;
+  inline?: boolean;
+}
+
+/** A rich embed, built like discord.js's. Up to 10 per message; limits as the protocol's
+ * (title 256, description 4 096, 25 fields, 6 000 characters in all). */
+export class EmbedBuilder {
+  constructor(data?: EmbedData | Embed);
+  static from(other: EmbedBuilder | Embed | EmbedData): EmbedBuilder;
+  /** The protocol's fields; pictures still to upload are not in it yet. */
+  readonly data: EmbedData;
+  setTitle(title: string | null): this;
+  setDescription(description: string | null): this;
+  /** `https://` only. */
+  setURL(url: string | null): this;
+  setColor(color: number | `#${string}` | [number, number, number] | null): this;
+  /** Now when not given. */
+  setTimestamp(time?: Date | number | null): this;
+  setAuthor(author: { name: string; url?: string; icon?: PictureSource } | null): this;
+  setFooter(footer: { text: string; icon?: PictureSource } | null): this;
+  setImage(picture: PictureSource | null): this;
+  setThumbnail(picture: PictureSource | null): this;
+  addFields(...fields: (EmbedFieldData | EmbedFieldData[])[]): this;
+  setFields(...fields: (EmbedFieldData | EmbedFieldData[])[]): this;
+  spliceFields(index: number, deleteCount: number, ...fields: (EmbedFieldData | EmbedFieldData[])[]): this;
+  toJSON(): EmbedData;
+}
+
+/** An embed on a message, as received. Pictures are the message's attachments (`null` when
+ * the message object does not have them, as on an edit's event; `data` has their ids). */
+export class Embed {
+  readonly message: Message;
+  readonly data: EmbedData;
+  readonly title: string | null;
+  readonly description: string | null;
+  readonly url: string | null;
+  readonly color: number | null;
+  readonly hexColor: string | null;
+  readonly timestamp: Date | null;
+  readonly fields: { name: string; value: string; inline: boolean }[];
+  readonly author: { name: string; url: string | null; icon: Attachment | null } | null;
+  readonly footer: { text: string; icon: Attachment | null } | null;
+  readonly image: Attachment | null;
+  readonly thumbnail: Attachment | null;
+  toJSON(): EmbedData;
+}
+
+/** Text, an embed, or a whole message. Content may be empty beside embeds or files; files
+ * and embed pictures are 10 at most in all. */
+export type MessageOptions =
+  | string
+  | EmbedBuilder
+  | {
+      content?: string;
+      embeds?: (EmbedBuilder | EmbedData)[];
+      files?: (FileToSend | Blob)[];
+      reply?: Message | string;
+    };
+
+/** New text, an embed, or `{ content?, embeds? }`: text not given stays; `embeds` replaces
+ * them all (`[]` removes them) and may show only attachments the message has. */
+export type MessageEditOptions =
+  | string
+  | EmbedBuilder
+  | { content?: string; embeds?: (EmbedBuilder | EmbedData)[] | null };
 
 export class Channel {
   readonly client: Client;
@@ -136,8 +226,14 @@ export class Message {
   readonly editedAt: Date | null;
   readonly replyTo: string | null;
   readonly attachments: Collection<string, Attachment>;
+  /** Its embeds; on a partial message `null` when the event did not say (an edit that left
+   * them as they were). */
+  embeds: Embed[] | null;
+  /** Known only by what an event said (no history is kept): its id, and for an edit its new
+   * text and author. It still acts: reply, edit, delete, react. */
+  readonly partial: boolean;
   reply(options: MessageOptions): Promise<Message>;
-  edit(content: string): Promise<Message>;
+  edit(options: MessageEditOptions): Promise<Message>;
   delete(): Promise<void>;
   react(emoji: string): Promise<void>;
   unreact(emoji: string): Promise<void>;
@@ -179,7 +275,10 @@ export interface VoiceEvents {
   updated: [participant: any];
   left: [event: { member: Member; reason: unknown }];
   connected: [event: { member: Member }];
+  /** Browsers: a participant's audio, to play. */
   track: [event: { member: Member; stream: MediaStream }];
+  /** Node.js and Bun: one opened Opus frame (48 kHz) from a participant. */
+  audio: [event: { member: Member; frame: Uint8Array }];
   rekeyed: [event: { epoch: number }];
   keyChanged: [event: { member: Member }];
   ended: [event: { reason: unknown; moved_to: string | null }];
@@ -193,7 +292,13 @@ export class VoiceConnection {
   stats(): { sent: number; received: number; refused: number };
   on<E extends keyof VoiceEvents>(name: E, f: (...args: VoiceEvents[E]) => void): this;
   off<E extends keyof VoiceEvents>(name: E, f: (...args: VoiceEvents[E]) => void): this;
+  /** Browsers: sends `track`, or nothing with null. */
   setTrack(track: MediaStreamTrack | null): void;
+  /** Node.js and Bun: sends one Opus packet, sealed for each peer, in real time; returns to
+   * how many peers it went. */
+  sendAudio(frame: Uint8Array): number;
+  /** Node.js and Bun: plays an Ogg Opus file (bytes, or a path in Node.js) in real time. */
+  play(file: Uint8Array | string): { finished: Promise<void>; stop(): void };
   mute(on?: boolean): Promise<void>;
   unmute(): Promise<void>;
   deafen(on?: boolean): Promise<void>;
@@ -206,10 +311,15 @@ export interface VoiceState {
   channel: Channel | null;
   joined: boolean;
   left: boolean;
-  selfMute: boolean;
-  selfDeaf: boolean;
-  serverMute: boolean;
-  serverDeaf: boolean;
+  /** Why they left; null unless `left`. */
+  reason: string | null;
+  /** Where a moderator moved them; null unless `left`. */
+  movedTo: Channel | null;
+  /** Mute and deafen: null when they left (a leave does not say). */
+  selfMute: boolean | null;
+  selfDeaf: boolean | null;
+  serverMute: boolean | null;
+  serverDeaf: boolean | null;
 }
 
 export interface ClientEvents {

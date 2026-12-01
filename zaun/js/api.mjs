@@ -10,8 +10,9 @@
 //   const lounge = community.channels.find((c) => c.name === "lounge");
 //   const voice = await lounge.join({ track });
 
-/** Builds the API over `raw` (the module's exports); `ready` loads the module first. */
-export function create(raw, ready) {
+/** Builds the API over `raw` (the module's exports); `ready` loads the module first, and
+ * `prepareVoice` (when given) readies the runtime's voice transport before a first join. */
+export function create(raw, ready, prepareVoice = async () => {}) {
   /** A Map with the helpers discord.js's Collection has. */
   class Collection extends Map {
     find(f) {
@@ -100,6 +101,248 @@ export function create(raw, ready) {
   }
 
   const date = (ms) => (ms == null ? null : new Date(Number(ms)));
+
+  const bad = (detail) => new ZaunError({ code: "bad_argument", detail });
+  /** Runs a synchronous raw call, turning what it throws into a ZaunError. */
+  const now = (f) => {
+    try {
+      return f();
+    } catch (e) {
+      throw e instanceof Error ? e : new ZaunError(e);
+    }
+  };
+  const isBlob = (v) => typeof Blob !== "undefined" && v instanceof Blob;
+
+  /** A file's bytes: a Uint8Array, an ArrayBuffer, another view, or a Blob. */
+  async function bytesOf(data) {
+    if (data instanceof Uint8Array) return data;
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    if (isBlob(data)) return new Uint8Array(await data.arrayBuffer());
+    throw bad("a file's data is a Uint8Array, an ArrayBuffer or a Blob");
+  }
+
+  /** A file to upload: `{ name, data, contentType? }`, or a Blob/File (its own name and
+   * type). `source` is what was given, so the same file named twice is uploaded once. */
+  function fileOf(f) {
+    if (isBlob(f)) return { name: f.name || "file", data: f, contentType: f.type || null, source: f };
+    if (f && typeof f === "object" && "data" in f) {
+      return { name: f.name || "file", data: f.data, contentType: f.contentType ?? null, source: f };
+    }
+    throw bad("a file is { name, data, contentType? } or a Blob");
+  }
+
+  /** The media type a file is uploaded with: its own, or one guessed from its name as the
+   * client does (`guess_mime`). */
+  const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
+  const typeOf = (f) => f.contentType || IMAGE_TYPES[/\.([^.]+)$/.exec(f.name)?.[1]?.toLowerCase()] || "application/octet-stream";
+  /** Hosts show embed pictures that load nothing else: images, but not SVG. */
+  const isPicture = (type) => /^image\//i.test(type) && !/^image\/svg/i.test(type);
+
+  /** The embed fields that hold a picture, as the protocol names them. */
+  const SLOTS = ["image", "thumbnail", "author.icon", "footer.icon"];
+  const getSlot = (d, slot) => (slot.includes(".") ? d[slot.split(".")[0]]?.icon : d[slot]);
+  function setSlot(d, slot, id) {
+    const [owner] = slot.split(".");
+    if (!slot.includes(".")) {
+      if (id == null) delete d[slot];
+      else d[slot] = id;
+    } else if (d[owner]) {
+      if (id == null) delete d[owner].icon;
+      else d[owner].icon = id;
+    }
+  }
+
+  /** What a picture names: `{ id }` for an attachment (an Attachment, or its id), `{ name }`
+   * for `"attachment://name"` (a file of the same message), `{ file }` for a file to upload.
+   * Never a URL: nothing is ever fetched from a third party. */
+  function pictureOf(p) {
+    if (p instanceof Attachment) return { id: p.id };
+    if (typeof p === "string") {
+      if (p.startsWith("attachment://")) return { name: p.slice("attachment://".length) };
+      if (/^[a-z][a-z0-9+.-]*:/i.test(p)) {
+        throw bad("an embed's picture is a file or an attachment, never a URL");
+      }
+      return { id: p };
+    }
+    return { file: fileOf(p) };
+  }
+
+  /** A rich embed, built like discord.js's: `new EmbedBuilder().setTitle("…").addFields(…)`.
+   * A picture (`setImage`, `setThumbnail`, an author's or footer's `icon`) is a file
+   * (`{ name, data, contentType? }` or a Blob), `"attachment://name"` for one of the
+   * message's `files`, or an Attachment: it goes up as one of the message's attachments. */
+  class EmbedBuilder {
+    #pictures = new Map();
+    constructor(data = {}) {
+      const plain = data instanceof Embed ? data.data : data;
+      this.data = JSON.parse(JSON.stringify(plain ?? {}));
+    }
+    /** A builder from an embed (an Embed, a builder or its data), to send again or change. */
+    static from(other) {
+      const b = new EmbedBuilder(other instanceof EmbedBuilder ? other.data : other);
+      if (other instanceof EmbedBuilder) for (const [k, v] of other.#pictures) b.#pictures.set(k, v);
+      return b;
+    }
+    /** The pictures still to upload or to find by name, by slot. */
+    static _pictures(b) {
+      return b.#pictures;
+    }
+    #text(key, v) {
+      if (v == null) delete this.data[key];
+      else this.data[key] = String(v);
+      return this;
+    }
+    #picture(slot, p) {
+      this.#pictures.delete(slot);
+      setSlot(this.data, slot, null);
+      if (p == null) return this;
+      const ref = pictureOf(p);
+      if (ref.id) setSlot(this.data, slot, ref.id);
+      else this.#pictures.set(slot, ref);
+      return this;
+    }
+    setTitle(title) {
+      return this.#text("title", title);
+    }
+    setDescription(description) {
+      return this.#text("description", description);
+    }
+    /** The title's link (`https://` only); a reader opens it by choice. */
+    setURL(url) {
+      return this.#text("url", url);
+    }
+    /** `0xRRGGBB`, `"#RRGGBB"`, `[r, g, b]`, or `null`. */
+    setColor(color) {
+      if (color == null) {
+        delete this.data.color;
+        return this;
+      }
+      let n = color;
+      if (typeof color === "string") n = Number.parseInt(color.replace(/^#/, ""), 16);
+      else if (Array.isArray(color)) n = (color[0] << 16) | (color[1] << 8) | color[2];
+      if (!Number.isInteger(n) || n < 0 || n > 0xffffff) throw bad("a colour is 0x000000–0xFFFFFF");
+      this.data.color = n;
+      return this;
+    }
+    /** A time it shows: a Date or ms (now when not given), `null` for none. */
+    setTimestamp(time = Date.now()) {
+      if (time == null) delete this.data.timestamp;
+      else this.data.timestamp = Math.trunc(time instanceof Date ? time.getTime() : Number(time));
+      return this;
+    }
+    /** `{ name, url?, icon? }`, or `null`. */
+    setAuthor(author) {
+      this.#pictures.delete("author.icon");
+      if (author == null) {
+        delete this.data.author;
+        return this;
+      }
+      if (author.iconURL) throw bad("an embed's icon is a file or an attachment (`icon`), never a URL");
+      this.data.author = { name: String(author.name) };
+      if (author.url != null) this.data.author.url = String(author.url);
+      return this.#picture("author.icon", author.icon);
+    }
+    /** `{ text, icon? }`, or `null`. */
+    setFooter(footer) {
+      this.#pictures.delete("footer.icon");
+      if (footer == null) {
+        delete this.data.footer;
+        return this;
+      }
+      if (footer.iconURL) throw bad("an embed's icon is a file or an attachment (`icon`), never a URL");
+      this.data.footer = { text: String(footer.text) };
+      return this.#picture("footer.icon", footer.icon);
+    }
+    /** The large picture, or `null`. */
+    setImage(picture) {
+      return this.#picture("image", picture);
+    }
+    /** The small picture in the corner, or `null`. */
+    setThumbnail(picture) {
+      return this.#picture("thumbnail", picture);
+    }
+    /** Adds fields: `{ name, value, inline? }`, given one by one or as arrays. */
+    addFields(...fields) {
+      this.data.fields = [...(this.data.fields ?? []), ...fields.flat().map(field)];
+      return this;
+    }
+    setFields(...fields) {
+      this.data.fields = fields.flat().map(field);
+      return this;
+    }
+    spliceFields(index, deleteCount, ...fields) {
+      const list = [...(this.data.fields ?? [])];
+      list.splice(index, deleteCount, ...fields.flat().map(field));
+      this.data.fields = list;
+      return this;
+    }
+    /** The embed as the protocol has it; pictures still to upload are not in it yet. */
+    toJSON() {
+      return JSON.parse(JSON.stringify(this.data));
+    }
+  }
+  const field = (f) => ({ name: String(f.name), value: String(f.value), inline: Boolean(f.inline) });
+
+  /** What a message sends: text, embeds, files, and the message it answers. */
+  function messageOptions(options) {
+    if (typeof options === "string") return { content: options };
+    if (options instanceof EmbedBuilder) return { embeds: [options] };
+    return options ?? {};
+  }
+
+  /** Everything a post or an edit sends, checked before anything is uploaded: each file
+   * once (`uploads`), and each embed's data with the upload each picture waits for.
+   * `attachments` is the message's own (an edit), whose pictures are found by name and
+   * which uploads nothing. */
+  function plan(o, attachments = null) {
+    const uploads = [];
+    const add = (f) => {
+      const i = uploads.findIndex((u) => u.source === f.source);
+      if (i >= 0) return i;
+      uploads.push(f);
+      return uploads.length - 1;
+    };
+    if (attachments && o.files?.length) throw bad("an edit uploads nothing; post the files anew");
+    for (const f of o.files ?? []) add(fileOf(f));
+    const ids = new Set();
+    const embeds = (o.embeds ?? []).map((e) => {
+      const b = e instanceof EmbedBuilder ? e : new EmbedBuilder(e);
+      const data = b.toJSON();
+      const waits = [];
+      for (const [slot, ref] of EmbedBuilder._pictures(b)) {
+        if (ref.name !== undefined && attachments) {
+          const a = attachments.find((x) => x.name === ref.name);
+          if (!a) throw bad(`embeds.${slot}: attachment://${ref.name} is not one of the message's attachments`);
+          setSlot(data, slot, a.id);
+          continue;
+        }
+        if (attachments) throw bad(`embeds.${slot}: an edit uploads nothing; give one of the message's attachments`);
+        const i = ref.name !== undefined ? uploads.findIndex((u) => u.name === ref.name) : add(ref.file);
+        if (i < 0) throw bad(`embeds.${slot}: attachment://${ref.name} names none of the message's files`);
+        if (!isPicture(typeOf(uploads[i]))) {
+          throw bad(`embeds.${slot}: ${uploads[i].name} is not a PNG, JPEG, GIF or WebP picture`);
+        }
+        waits.push([slot, i]);
+      }
+      for (const slot of SLOTS) if (getSlot(data, slot)) ids.add(getSlot(data, slot));
+      return { data, waits };
+    });
+    if (!attachments && uploads.length + ids.size > 10) {
+      throw bad("attachments: at most 10 files and pictures in all");
+    }
+    return { uploads, embeds };
+  }
+
+  /** The embeds with each waiting picture's id: `ids[i]` is `uploads[i]`'s. */
+  const fill = (embeds, ids) =>
+    embeds.map(({ data, waits }) => {
+      const d = JSON.parse(JSON.stringify(data));
+      for (const [slot, i] of waits) setSlot(d, slot, ids[i]);
+      return d;
+    });
+  /** A well-formed attachment id standing in for a picture not uploaded yet. */
+  const PLACEHOLDER = "A".repeat(22);
 
   class Base {
     #client;
@@ -241,6 +484,57 @@ export function create(raw, ready) {
     }
   }
 
+  /** An embed on a message, as received. A picture is one of the message's attachments
+   * (`null` when this object does not have them, as for an edit's event); `data` has the
+   * protocol's fields, ids included. */
+  class Embed {
+    constructor(message, data) {
+      this.message = message;
+      this.data = data;
+    }
+    get title() {
+      return this.data.title ?? null;
+    }
+    get description() {
+      return this.data.description ?? null;
+    }
+    get url() {
+      return this.data.url ?? null;
+    }
+    get color() {
+      return this.data.color ?? null;
+    }
+    get hexColor() {
+      return this.data.color == null ? null : `#${this.data.color.toString(16).padStart(6, "0")}`;
+    }
+    get timestamp() {
+      return date(this.data.timestamp);
+    }
+    get fields() {
+      return (this.data.fields ?? []).map(field);
+    }
+    #attachment(id) {
+      return id ? (this.message.attachments.get(id) ?? null) : null;
+    }
+    get author() {
+      const a = this.data.author;
+      return a ? { name: a.name, url: a.url ?? null, icon: this.#attachment(a.icon) } : null;
+    }
+    get footer() {
+      const f = this.data.footer;
+      return f ? { text: f.text, icon: this.#attachment(f.icon) } : null;
+    }
+    get image() {
+      return this.#attachment(this.data.image);
+    }
+    get thumbnail() {
+      return this.#attachment(this.data.thumbnail);
+    }
+    toJSON() {
+      return this.data;
+    }
+  }
+
   class Message extends Base {
     constructor(channel, data) {
       super(channel.client);
@@ -256,6 +550,13 @@ export function create(raw, ready) {
       this.attachments = new Collection();
       for (const a of data.attachments ?? []) this.attachments.set(a.attachment_id, new Attachment(this, a));
       this.reactions = data.reactions ?? [];
+      /** Known only by what an event said (no history is kept): its id, and for an edit its
+       * new text and author. It still acts: reply, edit, delete, react. */
+      this.partial = data.partial ?? false;
+      /** Its embeds; on a partial message `null` when the event did not say (an edit that
+       * left them as they were). */
+      this.embeds =
+        data.embeds == null && this.partial ? null : (data.embeds ?? []).map((e) => new Embed(this, e));
     }
     get author() {
       return this.authorId ? new Member(this.community, this.authorId) : null;
@@ -264,13 +565,28 @@ export function create(raw, ready) {
     get mine() {
       return this.authorId !== null && this.authorId === this.community.data?.me;
     }
-    /** Answers this message in its channel. */
-    reply(content) {
-      return this.channel.send(typeof content === "string" ? { content, reply: this } : { ...content, reply: this });
+    /** Answers this message in its channel: text, an EmbedBuilder, or `{ content, embeds,
+     * files }`. */
+    reply(options) {
+      return this.channel.send({ ...messageOptions(options), reply: this });
     }
-    async edit(content) {
-      await call(this.client.raw.editMessage(this.community.id, this.channel.id, this.id, content));
+    /** Edits this message (one of this member's): new text, or `{ content?, embeds? }`.
+     * Text not given stays (a partial message needs it); `embeds` replaces them all (`[]`
+     * removes them), and their pictures must be attachments the message has (an Attachment,
+     * its id, or `"attachment://name"`). */
+    async edit(options) {
+      const o = messageOptions(options);
+      let content = o.content;
+      if (content == null) {
+        if (this.partial) throw bad("a partial message's text is not known; give `content`");
+        content = this.content;
+      }
+      const edit = { content };
+      if (o.embeds != null) edit.embeds = fill(plan(o, [...this.attachments.values()]).embeds, []);
+      if (edit.embeds?.length) now(() => this.client.raw.checkEmbeds(this.community.id, edit.embeds));
+      await call(this.client.raw.editMessageWith(this.community.id, this.channel.id, this.id, edit));
       this.content = content;
+      if (edit.embeds) this.embeds = edit.embeds.map((e) => new Embed(this, e));
       return this;
     }
     async delete() {
@@ -353,39 +669,52 @@ export function create(raw, ready) {
       return out;
     }
     /**
-     * Posts a message: a string, or `{ content, files, reply }` where each file is
-     * `{ name, data, contentType? }` (`data` a Uint8Array) and `reply` a Message.
+     * Posts a message: a string, an EmbedBuilder, or `{ content, embeds, files, reply }`
+     * where each file is `{ name, data, contentType? }` (`data` a Uint8Array, an ArrayBuffer
+     * or a Blob) or a Blob, and `reply` a Message. Embeds and files are checked first; then
+     * each file and embed picture is uploaded once, and one message names them all.
      */
     async send(options) {
-      const o = typeof options === "string" ? { content: options } : options;
+      const o = messageOptions(options);
       const content = o.content ?? "";
       const raw = this.client.raw;
       const c = this.community.id;
-      let sent;
-      if (o.files?.length) {
-        const ids = [];
-        for (const f of o.files) {
-          ids.push(await call(raw.upload(c, this.id, f.data, f.name, f.contentType ?? null)));
-        }
-        sent = await call(raw.sendWithAttachments(c, this.id, content, ids));
-      } else if (o.reply) {
-        sent = await call(raw.reply(c, this.id, o.reply.id ?? o.reply, content));
-      } else {
-        sent = await call(raw.sendMessage(c, this.id, content));
+      const p = plan(o);
+      if (p.embeds.length) now(() => raw.checkEmbeds(c, fill(p.embeds, p.uploads.map(() => PLACEHOLDER))));
+      const ids = [];
+      for (const f of p.uploads) {
+        ids.push(await call(raw.upload(c, this.id, await bytesOf(f.data), f.name, f.contentType ?? null)));
       }
+      const embeds = fill(p.embeds, ids);
+      const attachments = [...ids];
+      for (const e of embeds) {
+        for (const slot of SLOTS) {
+          const id = getSlot(e, slot);
+          if (id && !attachments.includes(id)) attachments.push(id);
+        }
+      }
+      const reply = o.reply ? (o.reply.id ?? o.reply) : null;
+      const body = { content };
+      if (embeds.length) body.embeds = embeds;
+      if (attachments.length) body.attachments = attachments;
+      if (reply) body.reply_to = reply;
+      const sent = await call(raw.sendMessageWith(c, this.id, body));
       return new Message(this, {
         message_id: sent.message_id,
         sequence: sent.sequence,
         timestamp: sent.timestamp,
         content,
+        embeds,
         author: this.community.data?.me,
-        reply_to: o.reply ? (o.reply.id ?? o.reply) : null,
+        reply_to: reply,
       });
     }
     /** Joins this voice channel; see VoiceConnection. `options`: `{ track, selfMute,
-     * selfDeaf, allowDirect }`. */
+     * selfDeaf, allowDirect }` (`track` in browsers; Node.js and Bun send with `play` or
+     * `sendAudio`). */
     async join(options = {}) {
       if (!this.isVoice()) throw new ZaunError({ code: "voice", detail: "not a voice channel" });
+      await prepareVoice();
       const v = await call(this.client.raw.joinVoice(this.community.id, this.id, options));
       return new VoiceConnection(this, v);
     }
@@ -523,7 +852,8 @@ export function create(raw, ready) {
     stats() {
       return this.#raw.stats();
     }
-    /** `joined`, `updated`, `left`, `connected`, `track`, `rekeyed`, `keyChanged`, `ended`,
+    /** `joined`, `updated`, `left`, `connected`, `track` (browsers), `audio` (`{member,
+     * frame}`: an opened Opus frame; Node.js and Bun), `rekeyed`, `keyChanged`, `ended`,
      * `warning`; `member` fields are Member objects. */
     on(name, f) {
       const g = (e) => {
@@ -541,8 +871,44 @@ export function create(raw, ready) {
       if (g) this.#raw.off(name, g);
       return this;
     }
+    /** Browsers: sends `track` (a microphone's, or any audio track), or nothing with null. */
     setTrack(track) {
       this.#raw.setTrack(track ?? null);
+    }
+    /** Node.js and Bun: sends one Opus packet (48 kHz), sealed for each peer; returns to how
+     * many it went (none while muted or before the keys are in place). Call it in real time:
+     * one packet per its duration, as `play` does. */
+    sendAudio(frame) {
+      return this.#raw.sendAudio(frame);
+    }
+    /** Node.js and Bun: plays an Ogg Opus file (`.opus`; bytes, or a path in Node.js) in real
+     * time. Returns `{ finished, stop() }`; `finished` resolves when it ends or is stopped. */
+    play(file) {
+      let stopped = false;
+      let wake = () => {};
+      const stop = () => {
+        stopped = true;
+        wake();
+      };
+      const finished = (async () => {
+        const bytes =
+          typeof file === "string" ? await (await import("node:fs/promises")).readFile(file) : file;
+        const packets = raw.opusPackets(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        const start = performance.now();
+        let at = 0;
+        for (const packet of packets) {
+          if (stopped) break;
+          const due = start + at / 48;
+          const wait = due - performance.now();
+          if (wait > 0) await new Promise((ok) => ((wake = ok), setTimeout(ok, wait)));
+          if (stopped) break;
+          this.#raw.sendAudio(packet);
+          at += raw.opusSamples(packet) || 960;
+        }
+      })();
+      // A caller that never awaits `finished` must not crash the process when it fails.
+      finished.catch(() => {});
+      return { finished, stop };
     }
     async mute(on = true) {
       await call(this.#raw.setSelf(on, null));
@@ -755,16 +1121,20 @@ export function create(raw, ready) {
       if (!name) return;
       switch (name) {
         case "messageUpdate":
-          return this.#emit(name, new Message(channel, { ...e, author: u.actor }));
+          return this.#emit(name, new Message(channel, { ...e, author: u.actor, partial: true }));
         case "messageDelete":
-          return this.#emit(name, new Message(channel, e), actor);
+          return this.#emit(name, new Message(channel, { ...e, partial: true }), actor);
         case "messageDeleteBulk":
-          return this.#emit(name, e.message_ids.map((id) => new Message(channel, { message_id: id })), channel);
+          return this.#emit(
+            name,
+            e.message_ids.map((id) => new Message(channel, { message_id: id, partial: true })),
+            channel,
+          );
         case "messageReactionAdd":
         case "messageReactionRemove":
           return this.#emit(
             name,
-            { emoji: e.emoji, message: new Message(channel, { message_id: e.message_id }) },
+            { emoji: e.emoji, message: new Message(channel, { message_id: e.message_id, partial: true }) },
             new Member(community, e.member_id),
           );
         case "channelCreate":
@@ -787,15 +1157,20 @@ export function create(raw, ready) {
           return this.#emit(name, community);
         case "voiceStateUpdate": {
           const p = e.participant ?? e;
+          const left = u.type === "voice.left";
+          // A leave says why, and nothing about mute or deafen: those are null then.
+          const flag = (v) => (left ? null : (v ?? false));
           return this.#emit(name, {
             member: new Member(community, p.member_id),
             channel: e.channel_id ? new Channel(community, e.channel_id) : channel,
             joined: u.type === "voice.joined",
-            left: u.type === "voice.left",
-            selfMute: p.self_mute ?? false,
-            selfDeaf: p.self_deaf ?? false,
-            serverMute: p.server_mute ?? false,
-            serverDeaf: p.server_deaf ?? false,
+            left,
+            reason: left ? (e.reason ?? null) : null,
+            movedTo: left && e.moved_to ? new Channel(community, e.moved_to) : null,
+            selfMute: flag(p.self_mute),
+            selfDeaf: flag(p.self_deaf),
+            serverMute: flag(p.server_mute),
+            serverDeaf: flag(p.server_deaf),
           });
         }
         default:
@@ -821,6 +1196,8 @@ export function create(raw, ready) {
     Member,
     Role,
     Attachment,
+    Embed,
+    EmbedBuilder,
     VoiceConnection,
     Collection,
     Permissions,

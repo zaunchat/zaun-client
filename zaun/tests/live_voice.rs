@@ -203,7 +203,7 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
         }
     }
     let left_epoch = left_epoch.expect("A rekeyed when C left");
-    std::thread::sleep(Duration::from_millis(600)); // past the activation delay
+    std::thread::sleep(Duration::from_millis(600)); // B says it has the keys, then they seal
     let (_, after) = until_heard(&owner, &va, &vb, me_a, "after-c-left", |_| {});
     println!("voice: after C left, A moved to epoch {left_epoch}; B heard A within {after} ms");
 
@@ -246,6 +246,10 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(c.community(id).member(me_a).fingerprint(), pinned_a);
+
+    // Epochs seal only once their peers have them: no frame failed through the joins and
+    // the leave.
+    assert_eq!((va.frames_refused(), vb.frames_refused()), (0, 0));
 
     vb.leave().unwrap();
     va.leave().unwrap();

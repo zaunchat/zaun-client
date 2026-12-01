@@ -262,3 +262,153 @@ fn an_attachment_is_uploaded_posted_and_downloaded_through_a_real_host() {
     member.close();
     drop(host);
 }
+
+#[test]
+#[ignore = "needs a local smp-server and xftp-server: set ZAUN_LIVE_SMP and ZAUN_LIVE_XFTP"]
+fn an_embed_with_pictures_is_posted_edited_and_read_back_through_a_real_host() {
+    use zaun_client::{EditMessage, EmbedBuilder, MessageOptions, Picture};
+
+    let (Some(smp), Some(xftp)) = (local_smp(), local_xftp()) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.xftp_servers = vec![xftp.clone()];
+    config.creation = CreationPolicy::Open;
+    let host = Host::start(config).unwrap();
+
+    let owner = files_client(dir.path(), "owner", &smp, &xftp);
+    let community = owner
+        .create_community(host.address(), host_public, "Embeds", "Owner")
+        .unwrap();
+    let general = community.channels()[0].clone();
+    let member = files_client(dir.path(), "member", &smp, &xftp);
+    let theirs = member
+        .join(&community.create_invite(0, None).unwrap(), "Member")
+        .unwrap();
+    // The hello offered `embeds` and the host's welcome agreed.
+    assert!(theirs.data().unwrap().supports("embeds"));
+
+    // A member (with @everyone's EMBED_LINKS and ATTACH_FILES) posts an embed with no text:
+    // its pictures go up as attachments, the map once though it is shown twice.
+    let map: Vec<u8> = (0..20 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let map_path = dir.path().join("map.png");
+    std::fs::write(&map_path, &map).unwrap();
+    let embed = EmbedBuilder::new()
+        .title("Weather")
+        .url("https://example.com/weather")
+        .description("Sunny all day")
+        .color(0x3366ff)
+        .timestamp(1_700_000_000_000)
+        .author(
+            "Forecast bot",
+            None,
+            Some(Picture::bytes("bot.webp", vec![7; 512])),
+        )
+        .field("High", "24", true)
+        .field("Low", "13", true)
+        .image(Picture::file(&map_path))
+        .footer("zaun", Some(Picture::file(&map_path)));
+    let sent = theirs
+        .channel(general.id())
+        .send(MessageOptions::new().embed(embed))
+        .unwrap();
+    assert_eq!(sent.content(), "");
+    let image = sent.embeds()[0].image.unwrap();
+
+    let m = wait(&owner, 60, "the post with the embed", |e| match e {
+        Event::MessageCreate(m) if m.id() == sent.id() => Some(m),
+        _ => None,
+    });
+    assert_eq!(m.content(), "");
+    let [e] = m.embeds() else {
+        panic!("one embed, got {:?}", m.embeds())
+    };
+    assert_eq!(e.title.as_deref(), Some("Weather"));
+    assert_eq!(e.url.as_deref(), Some("https://example.com/weather"));
+    assert_eq!(
+        (e.color, e.timestamp),
+        (Some(0x3366ff), Some(1_700_000_000_000))
+    );
+    assert_eq!(e.fields.len(), 2);
+    assert_eq!(e.image, Some(image));
+    assert_eq!(e.footer.as_ref().unwrap().icon, Some(image));
+    assert_eq!(m.attachments().len(), 2, "the map and the bot's icon");
+    let picture = m.attachment(image).unwrap();
+    assert_eq!(
+        (picture.name(), picture.content_type()),
+        ("map.png", "image/png")
+    );
+    let icon = m
+        .attachment(e.author.as_ref().unwrap().icon.unwrap())
+        .unwrap();
+    assert_eq!(icon.content_type(), "image/webp");
+    let saved = picture.download(dir.path().join("downloads")).unwrap();
+    assert_eq!(std::fs::read(saved).unwrap(), map);
+
+    // History has the embeds too.
+    let history = community.channel(general.id()).messages(None, 10).unwrap();
+    let posted = history.iter().find(|h| h.id() == sent.id()).unwrap();
+    assert_eq!(posted.embeds(), m.embeds());
+
+    // The author edits the embeds (the pictures must be the message's own), then removes
+    // them, keeping the text; each edit's event says what became of them.
+    let mut mine = sent.clone();
+    mine.edit(
+        EditMessage::new()
+            .content("see the map")
+            .embed(EmbedBuilder::new().title("Updated").image(image)),
+    )
+    .unwrap();
+    let (content, embeds) = wait(&owner, 30, "the embed edit", |e| match e {
+        Event::MessageUpdate {
+            message,
+            content,
+            embeds,
+            ..
+        } if message.id() == sent.id() => Some((content, embeds)),
+        _ => None,
+    });
+    assert_eq!(content, "see the map");
+    let embeds = embeds.unwrap();
+    assert_eq!(embeds[0].title.as_deref(), Some("Updated"));
+    assert_eq!(embeds[0].image, Some(image));
+    let new_picture = mine.edit(
+        EditMessage::new().embed(
+            EmbedBuilder::new()
+                .title("x")
+                .image(Picture::file(&map_path)),
+        ),
+    );
+    assert!(
+        matches!(new_picture, Err(zaun_client::Error::Protocol(_))),
+        "{new_picture:?}"
+    );
+    mine.edit(EditMessage::new().clear_embeds()).unwrap();
+    let (content, embeds) = wait(&owner, 30, "the embeds' removal", |e| match e {
+        Event::MessageUpdate {
+            message,
+            content,
+            embeds,
+            ..
+        } if message.id() == sent.id() => Some((content, embeds)),
+        _ => None,
+    });
+    assert_eq!(
+        (content.as_str(), embeds),
+        ("see the map", Some(Vec::new()))
+    );
+    assert!(mine.embeds().is_empty());
+
+    owner.close();
+    member.close();
+    drop(host);
+}

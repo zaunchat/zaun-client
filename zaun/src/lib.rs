@@ -26,6 +26,10 @@
 //! # Ok::<(), zaun_client::Error>(())
 //! ```
 //!
+//! Messages carry rich embeds as discord.js's do: build one with [`EmbedBuilder`] and post it
+//! with [`MessageOptions`]. Its pictures are files uploaded as the message's attachments, never
+//! remote URLs, so no reader's client fetches anything from a third party.
+//!
 //! Voice channels join like discord.js's: `channel.join()?` gives a [`VoiceSession`], and an
 //! [`AudioPlayer`] subscribed to it plays files for a music bot.
 //!
@@ -39,7 +43,10 @@ mod builder;
 mod cache;
 #[cfg(not(target_arch = "wasm32"))]
 mod client;
+#[cfg(not(target_arch = "wasm32"))]
+mod compose;
 mod driver;
+mod embed;
 mod error;
 mod event;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,11 +77,13 @@ pub use builder::ClientBuilder;
 pub use cache::CommunityData;
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::Client;
+#[cfg(not(target_arch = "wasm32"))]
+pub use compose::{EditMessage, EmbedBuilder, MessageOptions, Picture};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
-pub use events::{Event, Reaction, VoiceState};
+pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
 #[cfg(not(target_arch = "wasm32"))]
-pub use objects::{Attachment, Channel, Community, Member, Message, Role};
+pub use objects::{Attachment, Channel, Community, Member, Message, PartialMessage, Role};
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 #[cfg(not(target_arch = "wasm32"))]
@@ -85,3 +94,6 @@ pub use voice::{
 
 /// The Zaun community protocol: ids, commands, events, permission bits and the client session.
 pub use zaun_community_protocol as protocol;
+/// A message's rich embed as the protocol has it ([`Message::embeds`]); build one to send with
+/// [`EmbedBuilder`].
+pub use zaun_community_protocol::command::object::{Embed, EmbedAuthor, EmbedField, EmbedFooter};

@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zaun_community_protocol::bits::Permissions;
+use zaun_community_protocol::command::message;
 use zaun_community_protocol::command::object::{
-    Attachment as AttachmentData, Channel as ChannelData, Member as MemberData, Role as RoleData,
-    VoiceParticipant,
+    Attachment as AttachmentData, Channel as ChannelData, Embed, Member as MemberData,
+    Role as RoleData, VoiceParticipant,
 };
 use zaun_community_protocol::ids::{
     AttachmentId, ChannelId, CommunityId, HostId, MemberId, MessageId, RoleId,
@@ -21,6 +22,7 @@ use zaun_community_protocol::model::ChannelKind;
 use crate::api::HandOff;
 use crate::cache::CommunityData;
 use crate::client::Client;
+use crate::compose::{EditMessage, MessageOptions};
 use crate::error::{Error, Result};
 use crate::voice::{VoiceOptions, VoiceSession};
 
@@ -339,23 +341,19 @@ impl Channel {
         self.kind() == ChannelKind::Category
     }
 
-    /// Posts `content`.
+    /// Posts a message: text (`channel.send("hi")`), or [`MessageOptions`] with embeds,
+    /// files and the message it answers. An embed's pictures and the files are uploaded
+    /// first, each once, over this member's post-quantum connection to the host.
     ///
     /// # Errors
-    /// The host refused (no `SEND_MESSAGES`, slowmode, too long) or did not answer.
-    pub fn send(&self, content: &str) -> Result<Message> {
-        let sent = self
-            .community
-            .client
-            .send_message(self.community.id, self.id, content)?;
-        Ok(self.sent(
-            sent.message_id,
-            sent.sequence,
-            sent.timestamp,
-            content,
-            None,
-            Vec::new(),
-        ))
+    /// A broken embed or more than 10 files and pictures ([`Error::Protocol`], before
+    /// anything is uploaded); embeds to a host that does not keep them
+    /// ([`Error::Unsupported`]); a failed upload; or the host refused (no `SEND_MESSAGES`,
+    /// `EMBED_LINKS` or `ATTACH_FILES`, slowmode, too long) or did not answer.
+    pub fn send(&self, options: impl Into<MessageOptions>) -> Result<Message> {
+        let o = options.into();
+        let (sent, embeds) = self.community.client.post(self.community.id, self.id, &o)?;
+        Ok(self.sent(&sent, o.content, o.reply_to, embeds))
     }
 
     /// Posts `content` with the files at `paths` attached (each uploaded first, over this
@@ -371,14 +369,7 @@ impl Channel {
             ids.push(client.upload(self.community.id, self.id, p)?);
         }
         let sent = client.send_with_attachments(self.community.id, self.id, content, &ids)?;
-        Ok(self.sent(
-            sent.message_id,
-            sent.sequence,
-            sent.timestamp,
-            content,
-            None,
-            Vec::new(),
-        ))
+        Ok(self.sent(&sent, content.to_owned(), None, Vec::new()))
     }
 
     /// Up to `limit` messages before sequence `before` (the newest without it), oldest first.
@@ -399,6 +390,7 @@ impl Channel {
                 sequence: m.sequence,
                 author: m.author_id,
                 content: m.content,
+                embeds: m.embeds,
                 reply_to: m.reply_to,
                 attachments: m.attachments,
                 timestamp: m.created_at,
@@ -450,27 +442,28 @@ impl Channel {
             .join_voice(self.community.id, self.id, options)
     }
 
+    /// The message just posted, as the host's receipt and what was sent say. Its
+    /// attachments are not at hand (only their ids were), so it lists none.
     fn sent(
         &self,
-        id: MessageId,
-        sequence: u64,
-        timestamp: u64,
-        content: &str,
+        sent: &message::Sent,
+        content: String,
         reply_to: Option<MessageId>,
-        attachments: Vec<AttachmentData>,
+        embeds: Vec<Embed>,
     ) -> Message {
         Message {
             channel: self.clone(),
-            id,
-            sequence,
+            id: sent.message_id,
+            sequence: sent.sequence,
             author: self
                 .community
                 .data()
                 .map_or_else(|| MemberId::from_bytes([0; 16]), |c| c.me),
-            content: content.to_owned(),
+            content,
+            embeds,
             reply_to,
-            attachments,
-            timestamp,
+            attachments: Vec::new(),
+            timestamp: sent.timestamp,
         }
     }
 }
@@ -720,6 +713,7 @@ pub struct Message {
     pub(crate) sequence: u64,
     pub(crate) author: MemberId,
     pub(crate) content: String,
+    pub(crate) embeds: Vec<Embed>,
     pub(crate) reply_to: Option<MessageId>,
     pub(crate) attachments: Vec<AttachmentData>,
     pub(crate) timestamp: u64,
@@ -747,10 +741,17 @@ impl Message {
         self.id
     }
 
-    /// Its text.
+    /// Its text (empty when it has embeds or attachments instead).
     #[must_use]
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    /// Its rich embeds. A picture names one of [`attachments`](Self::attachments)
+    /// ([`attachment`](Self::attachment) finds it); nothing is fetched from elsewhere.
+    #[must_use]
+    pub fn embeds(&self) -> &[Embed] {
+        &self.embeds
     }
 
     /// The channel it is in.
@@ -810,32 +811,48 @@ impl Message {
             .collect()
     }
 
-    /// Answers this message in its channel.
+    /// One of its attachments, by id: an embed's picture, say.
+    #[must_use]
+    pub fn attachment(&self, id: AttachmentId) -> Option<Attachment> {
+        self.attachments().into_iter().find(|a| a.id() == id)
+    }
+
+    /// Answers this message in its channel: text, or [`MessageOptions`].
     ///
     /// # Errors
     /// As [`Channel::send`].
-    pub fn reply(&self, content: &str) -> Result<Self> {
-        let c = &self.channel.community;
-        let sent = c.client.reply(c.id, self.channel.id, self.id, content)?;
-        Ok(self.channel.sent(
-            sent.message_id,
-            sent.sequence,
-            sent.timestamp,
-            content,
-            Some(self.id),
-            Vec::new(),
-        ))
+    pub fn reply(&self, options: impl Into<MessageOptions>) -> Result<Self> {
+        self.channel.send(options.into().reply_to(self.id))
     }
 
-    /// Replaces the text of this message (one of this member's).
+    /// Edits this message (one of this member's): new text (`message.edit("…")`), or an
+    /// [`EditMessage`] that also replaces or removes the embeds. Text not given stays.
+    /// Pictures of new embeds must be attachments the message already has.
     ///
     /// # Errors
-    /// The host refused or did not answer.
-    pub fn edit(&mut self, content: &str) -> Result<()> {
+    /// A picture still to upload or a broken embed ([`Error::Protocol`]), embeds to a host
+    /// that does not keep them ([`Error::Unsupported`]), or the host refused or did not
+    /// answer.
+    pub fn edit(&mut self, options: impl Into<EditMessage>) -> Result<()> {
+        let o = options.into();
+        let content = o.content.unwrap_or_else(|| self.content.clone());
+        let own: Vec<AttachmentId> = self.attachments.iter().map(|a| a.attachment_id).collect();
+        // A message this client just posted does not list its attachments (only their ids
+        // were at hand), so the host alone checks its pictures.
+        let own = (!own.is_empty()).then_some(own.as_slice());
         let c = &self.channel.community;
-        c.client
-            .edit_message(c.id, self.channel.id, self.id, content)?;
-        content.clone_into(&mut self.content);
+        let embeds = c.client.edit_with(
+            c.id,
+            self.channel.id,
+            self.id,
+            &content,
+            o.embeds.as_deref(),
+            own,
+        )?;
+        self.content = content;
+        if let Some(embeds) = embeds {
+            self.embeds = embeds;
+        }
         Ok(())
     }
 
@@ -872,6 +889,133 @@ impl Message {
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.content)
+    }
+}
+
+/// A message known only by its id, as an edit, a deletion or a reaction names it: the client
+/// keeps no message history, so its text and author are not at hand. It acts like a
+/// [`Message`].
+#[derive(Clone)]
+pub struct PartialMessage {
+    pub(crate) channel: Channel,
+    pub(crate) id: MessageId,
+}
+
+impl fmt::Debug for PartialMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PartialMessage")
+            .field("id", &self.id)
+            .field("channel", &self.channel.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for PartialMessage {
+    fn eq(&self, other: &Self) -> bool {
+        (self.channel == other.channel) && self.id == other.id
+    }
+}
+
+impl PartialMessage {
+    /// Its id.
+    #[must_use]
+    pub const fn id(&self) -> MessageId {
+        self.id
+    }
+
+    /// Its channel.
+    #[must_use]
+    pub const fn channel(&self) -> &Channel {
+        &self.channel
+    }
+
+    /// Its community.
+    #[must_use]
+    pub const fn community(&self) -> &Community {
+        &self.channel.community
+    }
+
+    /// Answers this message in its channel: text, or [`MessageOptions`].
+    ///
+    /// # Errors
+    /// As [`Channel::send`].
+    pub fn reply(&self, options: impl Into<MessageOptions>) -> Result<Message> {
+        self.channel.send(options.into().reply_to(self.id))
+    }
+
+    /// Edits this message (one of this member's): new text, or an [`EditMessage`] with its
+    /// text and new embeds (whose pictures must be attachments the message already has).
+    ///
+    /// # Errors
+    /// No text given ([`Error::Protocol`]: a partial message does not know its own, and the
+    /// protocol replaces it), or as [`Message::edit`].
+    pub fn edit(&self, options: impl Into<EditMessage>) -> Result<()> {
+        let o = options.into();
+        let Some(content) = o.content else {
+            return Err(Error::Protocol(
+                "message.edit: a partial message's text is not known; give the text".into(),
+            ));
+        };
+        let c = &self.channel.community;
+        c.client
+            .edit_with(
+                c.id,
+                self.channel.id,
+                self.id,
+                &content,
+                o.embeds.as_deref(),
+                None,
+            )
+            .map(drop)
+    }
+
+    /// Deletes this message (one's own, or any with `MANAGE_MESSAGES`).
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn delete(&self) -> Result<()> {
+        let c = &self.channel.community;
+        c.client
+            .delete_message(c.id, self.channel.id, self.id)
+            .map(drop)
+    }
+
+    /// Adds `emoji` as this member.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn react(&self, emoji: &str) -> Result<()> {
+        let c = &self.channel.community;
+        c.client.react(c.id, self.channel.id, self.id, emoji)
+    }
+
+    /// Takes this member's `emoji` off.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn unreact(&self, emoji: &str) -> Result<()> {
+        let c = &self.channel.community;
+        c.client.unreact(c.id, self.channel.id, self.id, emoji)
+    }
+}
+
+impl From<&Message> for PartialMessage {
+    fn from(m: &Message) -> Self {
+        Self {
+            channel: m.channel.clone(),
+            id: m.id,
+        }
+    }
+}
+
+impl Channel {
+    /// The message `id` in this channel, to act on without fetching it.
+    #[must_use]
+    pub fn message(&self, id: MessageId) -> PartialMessage {
+        PartialMessage {
+            channel: self.clone(),
+            id,
+        }
     }
 }
 

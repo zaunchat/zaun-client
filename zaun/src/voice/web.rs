@@ -1,8 +1,10 @@
 //! Voice in WebAssembly: the stay's rules, keys, policy and signals shared with the native
 //! build, and the routes the driver hands the host's voice events through. The transport is
-//! the browser's WebRTC (`wasm/voice.rs` and `js/voice.js`).
+//! the browser's WebRTC (`wasm/voice.rs` and `js/voice.js`), or werift in Node.js and Bun
+//! (`js/voice-node.mjs`), which plays Ogg Opus read here.
 
 pub(crate) mod keys;
+pub(crate) mod ogg;
 pub(crate) mod policy;
 pub(crate) mod signal;
 pub(crate) mod stay;

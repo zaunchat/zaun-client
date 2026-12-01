@@ -10,10 +10,21 @@ use crate::budget::TEXT_BUDGET;
 use crate::error::Error;
 
 pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig)) -> Session {
+    Session::new(session_config(host, config))
+}
+
+/// Every session's configuration: this client's text budget and the capabilities it offers in
+/// `session.hello` (the protocol's, plus `embeds`), then `config`'s changes.
+fn session_config(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig)) -> SessionConfig {
     let mut c = SessionConfig::new(host, None);
     c.text_budget = TEXT_BUDGET;
+    for cap in crate::embed::CAPABILITIES {
+        if !c.capabilities.iter().any(|have| have == cap) {
+            c.capabilities.push((*cap).to_owned());
+        }
+    }
     config(&mut c);
-    Session::new(c)
+    c
 }
 
 impl Driver {
@@ -287,5 +298,18 @@ pub(crate) fn fail_waiters(
             }
             Waiter::Snapshot(_) | Waiter::Reauth(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zaun_community_protocol::ids::HostId;
+
+    use super::*;
+
+    #[test]
+    fn the_hello_offers_embeds_beside_the_protocols_own_capabilities() {
+        let c = session_config(ExpectedHost::Id(HostId::from_bytes([7; 32])), |_| {});
+        assert_eq!(c.capabilities, ["frag", "embeds"]);
     }
 }

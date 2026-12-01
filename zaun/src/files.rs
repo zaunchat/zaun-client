@@ -13,7 +13,7 @@ use simplex_client::types::has_file_servers;
 use simplex_client::xftp::{XftpServer, preset_servers};
 use zaun_community_protocol::command::object::{Attachment, UploadFailure};
 use zaun_community_protocol::command::session::HostAttachments;
-use zaun_community_protocol::crypto::Sha3Hasher;
+use zaun_community_protocol::crypto::{Sha3Hasher, content_hash};
 
 use crate::error::{Error, Result};
 
@@ -94,15 +94,7 @@ pub fn measure(path: &Path) -> io::Result<(u64, [u8; 32])> {
 /// Copies `from` into `<dir>/zaun-uploads/` (mode 0700) and measures the copy, so what is
 /// declared is exactly what is sent.
 pub(crate) fn stage(dir: &Path, from: &Path) -> Result<(PathBuf, u64, [u8; 32])> {
-    let folder = dir.join(UPLOADS);
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&folder).map_err(store)?;
-    let name = zaun_community_protocol::ids::AttachmentId::random()
-        .map_err(|_| Error::Protocol("no randomness".into()))?;
-    let staged = folder.join(name.to_b64());
+    let staged = staging_path(dir)?;
     fs::copy(from, &staged).map_err(store)?;
     match measure(&staged) {
         Ok((size, hash)) => Ok((staged, size, hash)),
@@ -111,6 +103,27 @@ pub(crate) fn stage(dir: &Path, from: &Path) -> Result<(PathBuf, u64, [u8; 32])>
             Err(store(e))
         }
     }
+}
+
+/// Writes `data` into `<dir>/zaun-uploads/` (mode 0700) and measures it, as [`stage`] does
+/// for a file.
+pub(crate) fn stage_bytes(dir: &Path, data: &[u8]) -> Result<(PathBuf, u64, [u8; 32])> {
+    let staged = staging_path(dir)?;
+    fs::write(&staged, data).map_err(store)?;
+    Ok((staged, data.len() as u64, content_hash(data)))
+}
+
+/// A fresh path in `<dir>/zaun-uploads/`, the folder made (mode 0700) when missing.
+fn staging_path(dir: &Path) -> Result<PathBuf> {
+    let folder = dir.join(UPLOADS);
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&folder).map_err(store)?;
+    let name = zaun_community_protocol::ids::AttachmentId::random()
+        .map_err(|_| Error::Protocol("no randomness".into()))?;
+    Ok(folder.join(name.to_b64()))
 }
 
 /// Deletes a staged or received file; gone already is fine.
@@ -239,7 +252,6 @@ mod tests {
     }
 
     use zaun_community_protocol::command::object::Availability;
-    use zaun_community_protocol::crypto::content_hash;
     use zaun_community_protocol::ids::AttachmentId;
 
     fn attachment(name: &str, bytes: &[u8]) -> Attachment {
@@ -301,5 +313,9 @@ mod tests {
         assert!(src.exists());
         assert_eq!(guess_mime("CAT.PNG"), "image/png");
         assert_eq!(guess_mime("noext"), "application/octet-stream");
+        let (staged, size, hash) = stage_bytes(dir.path(), b"purr").unwrap();
+        assert!(staged.starts_with(dir.path().join(UPLOADS)));
+        assert_eq!((size, hash), (4, content_hash(b"purr")));
+        assert_eq!(fs::read(&staged).unwrap(), b"purr");
     }
 }

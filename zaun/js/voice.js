@@ -3,19 +3,102 @@
 // the stay's hooks, which seal outgoing frames and open incoming ones in WebAssembly (SFrame
 // with keys that never leave it). A frame the hooks give nothing for is dropped: muted,
 // deafened, no key yet, or one that does not open. Signalling, keys and policy are the stay's.
+//
+// Frames reach the hooks through WebRTC Encoded Transform: the standard RTCRtpScriptTransform
+// (Firefox, Safari, recent Chromium), whose worker hands each frame to this thread and back,
+// or Chromium's older createEncodedStreams. The worker comes from a blob: URL, so a page with
+// a Content-Security-Policy needs `worker-src blob:`.
 
 /** How long ICE gathering may take before the description goes out as it is. */
 const GATHER_MS = 8000;
 
+/** Where a runtime without WebRTC (Node.js, Bun) puts the transport it brings (voice-node.mjs),
+ * or why it has none. */
+const OTHER = Symbol.for("zaun-client.voice-transport");
+const other = () => globalThis[OTHER];
+
+/** Which encoded-transform API this runtime has: "script", "streams", or null. Tests may force
+ * one with `globalThis.ZAUN_VOICE_TRANSFORM`. */
+function transformApi() {
+  const script = typeof RTCRtpScriptTransform === "function";
+  const streams =
+    typeof RTCRtpSender === "function" && typeof RTCRtpSender.prototype.createEncodedStreams === "function";
+  const forced = globalThis.ZAUN_VOICE_TRANSFORM;
+  if (forced === "script") return script ? "script" : null;
+  if (forced === "streams") return streams ? "streams" : null;
+  return script ? "script" : streams ? "streams" : null;
+}
+
 /** Why this runtime cannot carry an encrypted voice stay, or null when it can. */
 export function voiceSupport() {
   if (typeof RTCPeerConnection !== "function") {
-    return "voice needs WebRTC, which this runtime does not have (use a browser, or the Rust crate)";
+    const t = other();
+    if (t?.Peers) return null;
+    return (
+      t?.missing ??
+      "voice needs WebRTC, which this runtime does not have (use a browser, the Rust crate, or Node.js with werift)"
+    );
   }
-  if (typeof RTCRtpSender.prototype.createEncodedStreams !== "function") {
-    return "this browser cannot encrypt voice frames end to end (no encoded streams)";
+  if (!transformApi()) {
+    return "this browser cannot encrypt voice frames end to end (no WebRTC Encoded Transform)";
   }
   return null;
+}
+
+// The worker of RTCRtpScriptTransform: each frame goes to the page's thread, which seals or
+// opens it in WebAssembly, and comes back (or is dropped) in order.
+const WORKER = `
+const waiting = new Map();
+let next = 0;
+onmessage = (e) => {
+  const done = waiting.get(e.data.id);
+  if (done) {
+    waiting.delete(e.data.id);
+    done(e.data.out);
+  }
+};
+onrtctransform = (event) => {
+  const t = event.transformer;
+  const { side, session } = t.options;
+  t.readable
+    .pipeThrough(
+      new TransformStream({
+        async transform(frame, out) {
+          const id = next++;
+          const data = new Uint8Array(frame.data);
+          const result = await new Promise((done) => {
+            waiting.set(id, done);
+            postMessage({ id, side, session, data }, [data.buffer]);
+          });
+          if (result) {
+            frame.data = result.buffer;
+            out.enqueue(frame);
+          }
+        },
+      }),
+    )
+    .pipeTo(t.writable)
+    .catch(() => {});
+};
+`;
+
+/** The page's end of the transform worker: answers each frame with the hooks. */
+function transformWorker(hooks) {
+  const url = URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
+  const worker = new Worker(url);
+  URL.revokeObjectURL(url);
+  worker.onmessage = (e) => {
+    const { id, side, session, data } = e.data;
+    let out;
+    try {
+      out = side === "send" ? hooks.seal(session, data) : hooks.open(session, data);
+    } catch {
+      out = undefined;
+    }
+    const copy = out ? new Uint8Array(out) : undefined;
+    worker.postMessage({ id, out: copy }, copy ? [copy.buffer] : []);
+  };
+  return worker;
 }
 
 function gathered(pc) {
@@ -33,6 +116,7 @@ function gathered(pc) {
 
 /** Whether a relay candidate can be had with `config` within `ms`. */
 export async function probeRelay(config, ms) {
+  if (typeof RTCPeerConnection !== "function") return other().probeRelay(config, ms);
   const pc = new RTCPeerConnection({ ...config, iceTransportPolicy: "relay" });
   try {
     pc.addTransceiver("audio", { direction: "sendrecv" });
@@ -73,24 +157,53 @@ function pipe(streams, f) {
 export class Peers {
   /**
    * `config` is the RTCPeerConnection configuration the stay decided (ICE servers and
-   * policy); `hooks` are the stay's: signal(session, json), seal(bytes), open(session, bytes),
+   * policy); `hooks` are the stay's: signal(session, json), seal(session, bytes),
+   * open(session, bytes),
    * connected(session), track(session, stream), failed(session, text).
    */
   constructor(config, hooks, track) {
-    this.config = { ...config, bundlePolicy: "max-bundle", encodedInsertableStreams: true };
+    // Without WebRTC, the runtime's own transport (frames in and out, no tracks).
+    if (typeof RTCPeerConnection !== "function") return new (other().Peers)(config, hooks);
+    this.api = transformApi();
+    this.config = { ...config, bundlePolicy: "max-bundle" };
+    // Only the older API needs the connection told up front.
+    if (this.api === "streams") this.config.encodedInsertableStreams = true;
     this.hooks = hooks;
     this.track = track ?? null;
     this.links = new Map();
+    this.worker = this.api === "script" ? transformWorker(hooks) : null;
+  }
+
+  /** Frames from `receiver` are opened before they are decoded. With the standard API this
+   * is done when the transceiver is made: Chromium never runs a receiver transform that the
+   * offering side sets on `track`. */
+  guardReceiver(session, link, receiver) {
+    if (link.receivers.has(receiver)) return;
+    link.receivers.add(receiver);
+    if (this.api === "script") {
+      receiver.transform = new RTCRtpScriptTransform(this.worker, { side: "recv", session });
+    } else {
+      pipe(receiver.createEncodedStreams(), (bytes) => this.hooks.open(session, bytes));
+    }
+  }
+
+  /** Frames to `sender` are sealed before they are sent. */
+  guardSender(session, sender) {
+    if (this.api === "script") {
+      sender.transform = new RTCRtpScriptTransform(this.worker, { side: "send", session });
+    } else {
+      pipe(sender.createEncodedStreams(), (bytes) => this.hooks.seal(session, bytes));
+    }
   }
 
   link(session) {
     let link = this.links.get(session);
     if (link) return link;
     const pc = new RTCPeerConnection(this.config);
-    link = { pc, guarded: new Set() };
+    link = { pc, guarded: new Set(), receivers: new Set() };
     this.links.set(session, link);
     pc.ontrack = (e) => {
-      pipe(e.receiver.createEncodedStreams(), (bytes) => this.hooks.open(session, bytes));
+      this.guardReceiver(session, link, e.receiver);
       this.hooks.track(session, e.streams[0] ?? new MediaStream([e.track]));
     };
     pc.onconnectionstatechange = () => {
@@ -100,11 +213,13 @@ export class Peers {
     return link;
   }
 
-  /** The sender's frames go through `seal` before anything can be sent. */
-  guard(link, transceiver) {
+  /** The sender's frames go through `seal` before anything can be sent: the transform is in
+   * place before any track is. */
+  guard(session, link, transceiver) {
     if (link.guarded.has(transceiver)) return;
     link.guarded.add(transceiver);
-    pipe(transceiver.sender.createEncodedStreams(), (bytes) => this.hooks.seal(bytes));
+    this.guardSender(session, transceiver.sender);
+    if (this.api === "script") this.guardReceiver(session, link, transceiver.receiver);
     opusOnly(transceiver);
     transceiver.direction = "sendrecv";
     if (this.track) transceiver.sender.replaceTrack(this.track).catch(() => {});
@@ -114,7 +229,7 @@ export class Peers {
     const link = this.link(session);
     if (!offer) return;
     try {
-      this.guard(link, link.pc.addTransceiver("audio", { direction: "sendrecv" }));
+      this.guard(session, link, link.pc.addTransceiver("audio", { direction: "sendrecv" }));
       await link.pc.setLocalDescription(await link.pc.createOffer());
       await gathered(link.pc);
       this.hooks.signal(session, JSON.stringify({ t: "offer", sdp: link.pc.localDescription.sdp }));
@@ -131,7 +246,7 @@ export class Peers {
       if (s.t === "offer") {
         await link.pc.setRemoteDescription({ type: "offer", sdp: s.sdp });
         for (const t of link.pc.getTransceivers()) {
-          if (t.receiver.track.kind === "audio") this.guard(link, t);
+          if (t.receiver.track.kind === "audio") this.guard(session, link, t);
         }
         await link.pc.setLocalDescription(await link.pc.createAnswer());
         await gathered(link.pc);
@@ -151,6 +266,10 @@ export class Peers {
     this.links.delete(session);
   }
 
+  sendFrame() {
+    throw new Error("a browser sends a track: use setTrack");
+  }
+
   setTrack(track) {
     this.track = track ?? null;
     for (const { pc } of this.links.values()) {
@@ -161,5 +280,7 @@ export class Peers {
   closeAll() {
     for (const { pc } of this.links.values()) pc.close();
     this.links.clear();
+    this.worker?.terminate();
+    this.worker = null;
   }
 }

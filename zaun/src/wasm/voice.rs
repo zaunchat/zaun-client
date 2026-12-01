@@ -44,8 +44,10 @@ extern "C" {
     fn signal(this: &Peers, session: &str, json: &str) -> js_sys::Promise;
     #[wasm_bindgen(method)]
     fn close(this: &Peers, session: &str);
-    #[wasm_bindgen(method, js_name = setTrack)]
-    fn set_track(this: &Peers, track: &JsValue);
+    #[wasm_bindgen(method, js_name = setTrack, catch)]
+    fn set_track(this: &Peers, track: &JsValue) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, js_name = sendFrame, catch)]
+    fn send_frame(this: &Peers, frame: &[u8], samples: u32) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, js_name = closeAll)]
     fn close_all(this: &Peers);
 }
@@ -54,11 +56,12 @@ extern "C" {
 const TYPES: &str = r#"
 /** What a `Voice`'s `on` takes: `joined` and `updated` (a participant), `left`
  * (`{member, reason}`), `connected` (`{member}`: media is up), `track` (`{member, stream}`:
- * play it), `rekeyed` (`{epoch}`), `keyChanged` (`{member}`: not the pinned key; no
- * connection), `ended` (`{reason, moved_to}`) and `warning` (`{detail}`). */
+ * play it; browsers), `audio` (`{member, frame}`: one opened Opus frame; Node.js and Bun),
+ * `rekeyed` (`{epoch}`), `keyChanged` (`{member}`: not the pinned key; no connection),
+ * `ended` (`{reason, moved_to}`) and `warning` (`{detail}`). */
 export type VoiceEventName =
-  | "joined" | "updated" | "left" | "connected" | "track" | "rekeyed" | "keyChanged"
-  | "ended" | "warning";
+  | "joined" | "updated" | "left" | "connected" | "track" | "audio" | "rekeyed"
+  | "keyChanged" | "ended" | "warning";
 "#;
 
 /// A stay's pins in the browser: read from the client's copy, saved through the driver, which
@@ -133,9 +136,11 @@ impl VoiceInner {
                 return;
             }
         }
-        if let Ok(mut stay) = self.stay.try_borrow_mut() {
-            stay.on_time(wall);
-        }
+        let acts = match self.stay.try_borrow_mut() {
+            Ok(mut stay) => stay.on_time(wall),
+            Err(_) => Vec::new(),
+        };
+        self.act(acts);
     }
 
     fn act(self: &Rc<Self>, acts: Vec<Act>) {
@@ -160,6 +165,11 @@ impl VoiceInner {
                         drop(p.signal(&session.to_b64(), &json));
                     }
                 }
+                Act::Tell {
+                    session,
+                    member,
+                    signal,
+                } => self.relay_signal(session, member, &signal),
                 Act::Keys(body) => {
                     let me = Rc::clone(self);
                     wasm_bindgen_futures::spawn_local(async move {
@@ -249,6 +259,11 @@ impl VoiceInner {
         let Some(to) = self.stay.try_borrow().ok().and_then(|s| s.member(&session)) else {
             return;
         };
+        self.relay_signal(session, to, &signal);
+    }
+
+    /// Sends `signal` to `to`'s voice session through the host.
+    fn relay_signal(self: &Rc<Self>, session: VoiceSessionId, to: MemberId, signal: &Signal) {
         let Some(data) = signal.encode() else {
             return self.warn("a signal was too large to send");
         };
@@ -268,11 +283,16 @@ impl VoiceInner {
         });
     }
 
-    fn seal(&self, frame: &[u8]) -> Option<Vec<u8>> {
+    fn seal(&self, session: &str, frame: &[u8]) -> Option<Vec<u8>> {
         if self.ended.get() {
             return None;
         }
-        let sealed = self.stay.try_borrow_mut().ok()?.seal(frame)?;
+        let session: VoiceSessionId = serde_json::from_value(session.into()).ok()?;
+        let mut stay = self.stay.try_borrow_mut().ok()?;
+        if !stay.sends_to(&session) {
+            return None;
+        }
+        let sealed = stay.seal(frame)?;
         self.sent.set(self.sent.get() + 1.0);
         Some(sealed)
     }
@@ -325,13 +345,15 @@ fn hooks(inner: &Rc<VoiceInner>) -> (js_sys::Object, Vec<Box<dyn std::any::Any>>
     set("signal", signal.as_ref());
     keep.push(Box::new(signal));
     let w = Rc::downgrade(inner);
-    let seal = Closure::<dyn FnMut(Vec<u8>) -> JsValue>::new(move |frame: Vec<u8>| {
-        w.upgrade()
-            .and_then(|v| v.seal(&frame))
-            .map_or(JsValue::UNDEFINED, |b| {
-                js_sys::Uint8Array::from(b.as_slice()).into()
-            })
-    });
+    let seal = Closure::<dyn FnMut(String, Vec<u8>) -> JsValue>::new(
+        move |session: String, frame: Vec<u8>| {
+            w.upgrade()
+                .and_then(|v| v.seal(&session, &frame))
+                .map_or(JsValue::UNDEFINED, |b| {
+                    js_sys::Uint8Array::from(b.as_slice()).into()
+                })
+        },
+    );
     set("seal", seal.as_ref());
     keep.push(Box::new(seal));
     let w = Rc::downgrade(inner);
@@ -369,6 +391,19 @@ fn hooks(inner: &Rc<VoiceInner>) -> (js_sys::Object, Vec<Box<dyn std::any::Any>>
         });
     set("track", track.as_ref());
     keep.push(Box::new(track));
+    let w = Rc::downgrade(inner);
+    let audio =
+        Closure::<dyn FnMut(String, Vec<u8>)>::new(move |session: String, frame: Vec<u8>| {
+            if let Some(v) = w.upgrade() {
+                let arg = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(&arg, &"member".into(), &v.member_of(&session));
+                let frame = js_sys::Uint8Array::from(frame.as_slice());
+                let _ = js_sys::Reflect::set(&arg, &"frame".into(), &frame);
+                v.emit("audio", &arg);
+            }
+        });
+    set("audio", audio.as_ref());
+    keep.push(Box::new(audio));
     let w = Rc::downgrade(inner);
     let failed =
         Closure::<dyn FnMut(String, String)>::new(move |_session: String, text: String| {
@@ -438,12 +473,34 @@ impl WebVoice {
     }
 
     /// Sends `track` (a microphone's or any `MediaStreamTrack` of audio), or nothing with
-    /// `null`.
+    /// `null`. Browsers only.
+    ///
+    /// # Errors
+    /// In Node.js and Bun, which have no tracks (use `sendAudio`).
     #[wasm_bindgen(js_name = setTrack)]
-    pub fn set_track(&self, track: JsValue) {
-        if let Some(p) = self.inner.peers.borrow().as_ref() {
-            p.set_track(&track);
+    pub fn set_track(&self, track: JsValue) -> Result<(), JsValue> {
+        match self.inner.peers.borrow().as_ref() {
+            Some(p) => p.set_track(&track),
+            None => Ok(()),
         }
+    }
+
+    /// Sends one Opus packet (48 kHz) to everyone in the channel, sealed for each; nothing goes
+    /// while muted or before the keys are in place. Returns to how many peers it went. Node.js
+    /// and Bun only: a browser sends a track.
+    ///
+    /// # Errors
+    /// A packet that is not Opus, or in a browser.
+    #[wasm_bindgen(js_name = sendAudio)]
+    pub fn send_audio(&self, frame: &[u8]) -> Result<u32, JsValue> {
+        let samples = crate::voice::ogg::packet_samples(frame)
+            .ok_or_else(|| failure("voice", "not an Opus packet"))?;
+        let peers = self.inner.peers.borrow();
+        let Some(p) = peers.as_ref() else {
+            return Ok(0);
+        };
+        let sent = p.send_frame(frame, samples)?;
+        Ok(sent.as_f64().map_or(0, |n| n as u32))
     }
 
     /// Mutes or deafens this member (`null` leaves one as it is); the host tells everyone.
@@ -625,4 +682,30 @@ pub(super) async fn join(
     *inner.pending.borrow_mut() = acts;
     shared.wake();
     Ok(WebVoice { inner }.into())
+}
+
+/// The Opus packets of an Ogg Opus file (`.opus`, or `.ogg` with Opus), in order: what
+/// `VoiceConnection.play` sends.
+///
+/// # Errors
+/// Not Ogg Opus, a damaged page, or a packet over the size Opus allows.
+#[wasm_bindgen(js_name = opusPackets, unchecked_return_type = "Uint8Array[]")]
+pub fn opus_packets(file: &[u8]) -> Result<js_sys::Array, JsValue> {
+    let mut reader = crate::voice::ogg::OggOpus::new(std::io::Cursor::new(file));
+    let out = js_sys::Array::new();
+    while let Some(packet) = reader
+        .next_packet()
+        .map_err(|e| failure("voice", format!("not a playable Ogg Opus file: {e}")))?
+    {
+        out.push(&js_sys::Uint8Array::from(packet.as_slice()));
+    }
+    Ok(out)
+}
+
+/// The samples (48 kHz) one Opus packet holds, from its first byte; 0 for one that is not
+/// Opus.
+#[wasm_bindgen(js_name = opusSamples)]
+#[must_use]
+pub fn opus_samples(packet: &[u8]) -> u32 {
+    crate::voice::ogg::packet_samples(packet).unwrap_or(0)
 }

@@ -9,6 +9,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use zaun_community_protocol::client::member::InvitePayload;
 use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
+use zaun_community_protocol::command::object::Embed;
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
 
@@ -332,6 +333,58 @@ impl ZaunClient {
     ) -> js_sys::Promise {
         let body = json!({ "message_id": message, "content": content });
         self.in_channel(community, channel, "message.edit", body)
+    }
+
+    /// Checks `embeds` (the protocol's shape; a picture not uploaded yet may name any
+    /// well-formed attachment id) by the protocol's rules, and that `community`'s host keeps
+    /// embeds: what `send` does before it uploads anything. Throws a `ZaunError`-shaped value
+    /// (`protocol`, `bad_argument`, `unknown_community`, `unsupported`).
+    #[wasm_bindgen(js_name = checkEmbeds)]
+    pub fn check_embeds(&self, community: &str, embeds: JsValue) -> Result<(), JsValue> {
+        let c: CommunityId = id(community, "community")?;
+        self.embeds_for(c, &from_js(&embeds)).map(drop)
+    }
+
+    /// Posts a message as `message.send` takes it: `{ content, embeds?, attachments?,
+    /// reply_to? }`, with attachments uploaded before (`upload`) and every embed picture one
+    /// of them. Embeds are refused (`unsupported`) for a host that does not keep them.
+    #[wasm_bindgen(js_name = sendMessageWith, unchecked_return_type = "Promise<any>")]
+    pub fn send_message_with(
+        &self,
+        community: &str,
+        channel: &str,
+        message: JsValue,
+    ) -> js_sys::Promise {
+        let body = from_js(&message);
+        let checked = id::<CommunityId>(community, "community")
+            .and_then(|c| self.embeds_for(c, &body["embeds"]));
+        match checked {
+            Ok(_) => self.in_channel(community, channel, "message.send", body),
+            Err(e) => rejected(&e),
+        }
+    }
+
+    /// Edits one of this member's messages: `{ content, embeds? }`. Without `embeds` they
+    /// stay; `[]` removes them; new ones may show only attachments the message has.
+    #[wasm_bindgen(js_name = editMessageWith, unchecked_return_type = "Promise<any>")]
+    pub fn edit_message_with(
+        &self,
+        community: &str,
+        channel: &str,
+        message: &str,
+        edit: JsValue,
+    ) -> js_sys::Promise {
+        let edit = from_js(&edit);
+        let mut body = json!({ "message_id": message, "content": edit["content"] });
+        if !edit["embeds"].is_null() {
+            body["embeds"] = edit["embeds"].clone();
+        }
+        let checked = id::<CommunityId>(community, "community")
+            .and_then(|c| self.embeds_for(c, &edit["embeds"]));
+        match checked {
+            Ok(_) => self.in_channel(community, channel, "message.edit", body),
+            Err(e) => rejected(&e),
+        }
     }
 
     /// Deletes a message (one's own, or any with `MANAGE_MESSAGES`).
@@ -922,6 +975,24 @@ impl ZaunClient {
         body: Value,
     ) -> js_sys::Promise {
         named(&self.shared, community, channel, name, body)
+    }
+
+    /// `embeds` (`null`: none) decoded, checked by the protocol's rules and allowed for
+    /// `community`'s host.
+    fn embeds_for(&self, community: CommunityId, embeds: &Value) -> Result<Vec<Embed>, JsValue> {
+        let list: Vec<Embed> = match embeds {
+            Value::Null => Vec::new(),
+            v => serde_json::from_value(v.clone())
+                .map_err(|e| failure("bad_argument", format!("embeds: {e}")))?,
+        };
+        crate::embed::check(&list, None).map_err(|e| error(&e))?;
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .map_err(|_| error(&Error::Closed))?;
+        crate::embed::allowed(cache.get(&community), &list).map_err(|e| error(&e))?;
+        Ok(list)
     }
 
     fn in_community(&self, community: &str, name: &str, body: Value) -> js_sys::Promise {

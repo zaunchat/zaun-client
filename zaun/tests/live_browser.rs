@@ -48,19 +48,41 @@ fn wait<T>(c: &Client, secs: u64, what: &str, mut pick: impl FnMut(Event) -> Opt
     panic!("no {what} within {secs} s");
 }
 
-/// Starts one step of `tests/browser/page.mjs`; `config` goes in on stdin, never in a log,
-/// and later lines through the returned stdin pace the step.
+/// Starts one step of `tests/browser/page.mjs` in Chromium; `config` goes in on stdin, never
+/// in a log, and later lines through the returned stdin pace the step.
 fn browser(step: &str, config: &serde_json::Value) -> (Child, ChildStdin) {
+    browser_in(Engine::Chromium, step, config)
+}
+
+/// Which browser a step runs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    /// `CHROMIUM`, over the DevTools protocol.
+    Chromium,
+    /// `FIREFOX`, over WebDriver BiDi.
+    Firefox,
+}
+
+fn browser_in(engine: Engine, step: &str, config: &serde_json::Value) -> (Child, ChildStdin) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     assert!(
         manifest.join("pkg/web/zaun_client.js").exists(),
         "run scripts/build-zaun-js.sh first"
     );
+    let var = match engine {
+        Engine::Chromium => "CHROMIUM",
+        Engine::Firefox => "FIREFOX",
+    };
     let mut child = Command::new("node")
         .arg("tests/browser/drive.mjs")
         .arg(step)
         .current_dir(manifest)
-        .env("CHROMIUM", std::env::var("CHROMIUM").expect("set CHROMIUM"))
+        .env_remove("CHROMIUM")
+        .env_remove("FIREFOX")
+        .env(
+            var,
+            std::env::var(var).unwrap_or_else(|_| panic!("set {var}")),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -180,7 +202,7 @@ fn pump(
     speakers: &[&VoiceSession],
     listeners: &[&VoiceSession],
     ms: u64,
-    done: impl Fn(&[Heard]) -> bool,
+    mut done: impl FnMut(&[Heard]) -> bool,
 ) -> Vec<Heard> {
     let mut heard = vec![Heard::new(); listeners.len()];
     let end = std::time::Instant::now() + Duration::from_millis(ms);
@@ -219,6 +241,26 @@ fn coturn(sig: &str) {
 #[test]
 #[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), Node.js, Bun, Chromium and the built JS package"]
 fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
+    // The standard RTCRtpScriptTransform, which Chromium has too.
+    talks_through_the_relay(Engine::Chromium, Some("script"));
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), Node.js, Bun, Chromium and the built JS package"]
+fn a_browser_on_the_older_encoded_streams_talks_with_native_members() {
+    talks_through_the_relay(Engine::Chromium, Some("streams"));
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), Node.js, Bun, Firefox (FIREFOX) and the built JS package"]
+fn firefox_talks_with_native_members_through_the_turn_relay_only() {
+    talks_through_the_relay(Engine::Firefox, None);
+}
+
+/// A browser member in a voice channel with two native members, relayed only: media both
+/// ways, nothing while the relay is frozen or the browser muted, no frame that fails to open,
+/// and a rejoin and a close. `transform` forces the browser's encoded-transform API.
+fn talks_through_the_relay(engine: Engine, transform: Option<&str>) {
     let smp = local_smp();
     let turn = std::env::var("ZAUN_LIVE_TURN").expect("set ZAUN_LIVE_TURN");
     assert!(turn.starts_with("turn:127.0.0.1:"), "a local relay only");
@@ -240,16 +282,38 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         .id();
     let second = member(dir.path(), "second", &smp, &owner, id);
     let link = owner.community(id).create_invite(0, None).unwrap();
-    let config = serde_json::json!({ "smp": smp, "link": link, "lounge": lounge.to_b64() });
+    let config = serde_json::json!({
+        "smp": smp, "link": link, "lounge": lounge.to_b64(), "transform": transform,
+    });
 
     // The owner is in the channel first: the browser offers.
     let owner_voice = owner.community(id).channel(lounge).join().unwrap();
-    let (mut page, mut pace) = browser("voice", &config);
-    let mut said = BufReader::new(page.stdout.take().unwrap()).lines();
-    let mut next = || {
-        let line = said.next().expect("the browser ended early").unwrap();
-        println!("browser: {line}");
-        line
+    let (mut page, mut pace) = browser_in(engine, "voice", &config);
+    // The browser's lines arrive on a thread, so native frames keep going while it counts.
+    let (lines, said) = std::sync::mpsc::channel();
+    let out = page.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            println!("browser: {line}");
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = || {
+        said.recv_timeout(Duration::from_secs(90))
+            .expect("the browser ended early")
+    };
+    // Native frames from `speakers` until the browser says its next line.
+    let flowing = |speakers: &[&VoiceSession]| {
+        let mut line = None;
+        // The speakers listen too, so their queues keep draining (and leaves are seen).
+        pump(speakers, speakers, 60_000, |_| {
+            line = line.take().or_else(|| said.try_recv().ok());
+            line.is_some()
+        });
+        line.or_else(|| said.try_recv().ok())
+            .expect("the browser said nothing while frames went")
     };
     let me = next();
     let browser_member = me.strip_prefix("me ").unwrap().to_owned();
@@ -267,7 +331,7 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         from_browser(&heard[0]) > 25,
         "the owner opened the browser's frames"
     );
-    assert_eq!(next(), "flowing 1");
+    assert_eq!(flowing(&[&owner_voice]), "flowing 1");
     assert_eq!(
         owner_voice.frames_refused(),
         0,
@@ -287,9 +351,11 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         from_browser(&heard[1]) > 25,
         "the second member opened the browser's frames"
     );
-    assert_eq!(next(), "flowing 2");
-    // From here the membership holds still until the browser leaves: no frame may fail.
+    assert_eq!(flowing(&[&owner_voice, &second_voice]), "flowing 2");
+    // A new epoch seals only once its peers have the keys, and frames go only to peers the
+    // sealing epoch was made for: not one frame failed through the joins.
     let steady = (owner_voice.frames_refused(), second_voice.frames_refused());
+    assert_eq!(steady, (0, 0), "no frame failed to open around the joins");
 
     // With the relay frozen nothing arrives: the browser has no other path.
     coturn("-STOP");
@@ -341,7 +407,7 @@ fn a_browser_talks_with_native_members_through_the_turn_relay_only() {
         from_browser(&again[0]) > 25,
         "the browser is heard after rejoining"
     );
-    assert_eq!(next(), "flowing again");
+    assert_eq!(flowing(&[&owner_voice]), "flowing again");
     writeln!(pace, "close").unwrap();
     assert_eq!(next(), "closed");
     pump(&[&owner_voice], &[&owner_voice], 1_000, |_| false);

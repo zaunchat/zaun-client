@@ -29,7 +29,7 @@ use zaun_community_protocol::ids::{MemberId, VoiceSessionId};
 use super::VoiceEvent;
 use super::keys::StayKeys;
 use super::policy::{self, Paths};
-use super::relay::{Relay, RelayNews, TurnServer, Wire};
+use super::relay::{Leg, Relay, RelayNews, TurnServer, Wire};
 use super::signal::Signal;
 use super::stay::{Act, HostInput, Stay};
 use super::worker::Cmd;
@@ -45,6 +45,15 @@ pub(crate) enum Input {
     Udp {
         from: SocketAddr,
         data: Vec<u8>,
+    },
+    /// Bytes from the TCP connection to the TURN server `leg` (the allocation attempt).
+    Tcp {
+        leg: u32,
+        data: Vec<u8>,
+    },
+    /// That connection closed.
+    TcpClosed {
+        leg: u32,
     },
     Joined(VoiceParticipant),
     Updated(VoiceParticipant),
@@ -82,6 +91,8 @@ pub(crate) struct Start {
     pub(crate) paths: Paths,
     /// The TURN servers to try in order, when `paths.relay`.
     pub(crate) turn: Vec<TurnServer>,
+    /// The TLS configuration for `turns:` servers, when one is listed.
+    pub(crate) tls: Option<Arc<rustls::ClientConfig>>,
     /// Said to the application once the stay begins (a relay this client cannot use).
     pub(crate) notice: Option<String>,
     pub(crate) host_ip: Option<IpAddr>,
@@ -128,8 +139,13 @@ struct Media {
     socket: Arc<UdpSocket>,
     local: SocketAddr,
     turn: Vec<TurnServer>,
-    /// The TURN server the stay talks to, once one was chosen.
+    tls: Option<Arc<rustls::ClientConfig>>,
+    /// The TURN server the stay talks to over UDP, once one was chosen.
     turn_server: Option<SocketAddr>,
+    /// The allocation attempt whose TCP connection is current; others' bytes are stale.
+    tcp_leg: u32,
+    /// Where the TCP reader hands what it reads.
+    inputs: Sender<Input>,
     relay: Option<Relay>,
     relay_lost: bool,
     /// The TURN client's clock starts here.
@@ -171,6 +187,7 @@ pub(crate) fn spawn(
     let local = socket.local_addr().map_err(|e| format!("socket: {e}"))?;
     let socket = Arc::new(socket);
     let stop = Arc::new(AtomicBool::new(false));
+    let inputs = tx.clone();
     let reader = spawn_reader(Arc::clone(&socket), tx, Arc::clone(&stop))
         .map_err(|e| format!("thread: {e}"))?;
     let turn = start
@@ -191,7 +208,10 @@ pub(crate) fn spawn(
         socket,
         local,
         turn,
+        tls: start.tls,
         turn_server: None,
+        tcp_leg: 0,
+        inputs,
         relay: None,
         relay_lost: false,
         base: now(),
@@ -276,9 +296,24 @@ impl Media {
                 "no TURN relay of the host is reachable over this device's network".into(),
             ));
         }
+        let mut why = None;
         for server in &servers {
-            self.turn_server = Some(server.addr);
-            let mut relay = Relay::allocate(self.local, server, self.base);
+            self.tcp_leg += 1;
+            let (mut relay, reader) =
+                match Relay::allocate(self.local, server, self.base, self.tls.as_ref()) {
+                    Ok(r) => r,
+                    Err(text) => {
+                        why = Some(text);
+                        continue;
+                    }
+                };
+            self.turn_server = (server.leg == Leg::Udp).then_some(server.addr);
+            if let Some(stream) = reader
+                && spawn_tcp_reader(stream, self.inputs.clone(), self.tcp_leg).is_err()
+            {
+                why = Some("the TCP connection to the host's TURN relay could not be read");
+                continue;
+            }
             let give_up = (now() + ALLOCATE_EACH).min(all_by);
             loop {
                 let t = now();
@@ -288,15 +323,28 @@ impl Media {
                     return Ok(());
                 }
                 if news.contains(&RelayNews::Failed) || t >= give_up {
+                    why = relay.failure().or(why);
                     break;
                 }
                 let wake = relay.wake().unwrap_or(t + IDLE).min(give_up);
                 match rx.recv_timeout(wake.saturating_duration_since(t)) {
-                    Ok(Input::Udp { from, data }) if from == server.addr => {
+                    Ok(Input::Udp { from, data }) if Some(from) == self.turn_server => {
                         let _ = relay.recv(from, self.local, &data, now());
                     }
+                    Ok(Input::Tcp { leg, data }) if leg == self.tcp_leg => {
+                        let _ = relay.recv_tcp(&data, now());
+                    }
+                    Ok(Input::TcpClosed { leg }) if leg == self.tcp_leg => {
+                        why = Some(
+                            relay
+                                .failure()
+                                .unwrap_or("the host's TURN relay closed the TCP connection"),
+                        );
+                        break;
+                    }
                     // Nothing else may reach a stay that has not offered anything yet.
-                    Ok(Input::Udp { .. }) | Err(RecvTimeoutError::Timeout) => {}
+                    Ok(Input::Udp { .. } | Input::Tcp { .. } | Input::TcpClosed { .. })
+                    | Err(RecvTimeoutError::Timeout) => {}
                     Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => {
                         return Err(Allocation::Stopped);
                     }
@@ -309,9 +357,11 @@ impl Media {
         }
         self.turn_server = None;
         Err(Allocation::Failed(
-            "the host's TURN relay gave no allocation (unreachable, or it refused the \
-             credentials)"
-                .into(),
+            why.unwrap_or(
+                "the host's TURN relay gave no allocation (unreachable, or it refused the \
+                 credentials)",
+            )
+            .into(),
         ))
     }
 
@@ -397,6 +447,11 @@ impl Media {
                     }
                 }
                 Act::Signal(session, signal) => self.on_signal(session, signal),
+                Act::Tell {
+                    session,
+                    member,
+                    signal,
+                } => self.send_signal(member, session, &signal),
                 Act::Keys(body) => {
                     let _ = self.cmds.send(Cmd::Keys(body));
                 }
@@ -512,6 +567,18 @@ impl Media {
                 self.on_udp(from, &data);
                 return true;
             }
+            Input::Tcp { leg, data } => {
+                if leg == self.tcp_leg {
+                    self.on_tcp(&data);
+                }
+                return true;
+            }
+            Input::TcpClosed { leg } => {
+                if leg == self.tcp_leg && self.relay.is_some() {
+                    self.relay_lost = true;
+                }
+                return true;
+            }
             Input::Audio { frame, samples } => {
                 self.send_frame(&frame, samples);
                 return true;
@@ -541,6 +608,8 @@ impl Media {
         let theirs = match &signal {
             Signal::Offer { sdp } | Signal::Answer { sdp } => policy::candidates(sdp),
             Signal::Candidate { c } => Candidate::from_sdp_string(c).into_iter().collect(),
+            // The stay's own; never handed to a connection.
+            Signal::Keyed { .. } => return,
         };
         self.permit(&theirs);
         let Some(link) = self.links.get_mut(&session) else {
@@ -590,6 +659,7 @@ impl Media {
                 }
                 None
             }
+            Signal::Keyed { .. } => None,
         };
         self.drain(session);
         if let Some(reply) = reply {
@@ -613,6 +683,19 @@ impl Media {
         // Relayed only: nothing but the TURN server may reach this stay.
         if self.paths.host {
             self.feed(from, self.local, data);
+        }
+    }
+
+    /// Bytes from the TURN server's TCP connection: the peers' datagrams it relayed.
+    fn on_tcp(&mut self, data: &[u8]) {
+        let Some(relay) = self.relay.as_mut() else {
+            return;
+        };
+        let Some(relayed) = relay.relayed() else {
+            return;
+        };
+        for (peer, bytes) in relay.recv_tcp(data, now()) {
+            self.feed(peer, relayed, &bytes);
         }
     }
 
@@ -643,7 +726,8 @@ impl Media {
     fn on_time(&mut self) {
         let t = now();
         let wall = self.wall();
-        self.stay.on_time(wall);
+        let acts = self.stay.on_time(wall);
+        self.act(acts);
         let due: Vec<VoiceSessionId> = self
             .links
             .iter()
@@ -673,7 +757,7 @@ impl Media {
         let sessions: Vec<VoiceSessionId> = self
             .links
             .iter()
-            .filter(|(_, l)| l.connected && l.mid.is_some())
+            .filter(|(s, l)| l.connected && l.mid.is_some() && self.stay.sends_to(s))
             .map(|(s, _)| *s)
             .collect();
         for session in sessions {
@@ -783,6 +867,34 @@ fn default_ip() -> Option<IpAddr> {
 }
 
 /// The socket's reader: every datagram goes to the media thread.
+/// Reads the TCP connection to a TURN server until it closes; `leg` names the attempt.
+fn spawn_tcp_reader(
+    mut stream: std::net::TcpStream,
+    tx: Sender<Input>,
+    leg: u32,
+) -> std::io::Result<JoinHandle<()>> {
+    use std::io::Read;
+    std::thread::Builder::new()
+        .name("zaun-voice-turn".into())
+        .spawn(move || {
+            let mut buf = vec![0u8; 16 * 1024];
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => {
+                        let _ = tx.send(Input::TcpClosed { leg });
+                        return;
+                    }
+                    Ok(n) => {
+                        let data = buf[..n].to_vec();
+                        if tx.send(Input::Tcp { leg, data }).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+}
+
 fn spawn_reader(
     socket: Arc<UdpSocket>,
     tx: Sender<Input>,

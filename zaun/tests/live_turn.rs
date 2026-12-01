@@ -311,6 +311,133 @@ fn a_relay_that_refuses_the_credential_fails_the_join_and_never_goes_direct() {
     host.stop();
 }
 
+/// A host whose only relay is `url`, relay-only, with an owner and one more member in a voice
+/// channel: (host, owner, other, community, channel).
+fn relayed_host(
+    dir: &Path,
+    smp: &str,
+    url: &str,
+) -> (
+    Host,
+    Client,
+    Client,
+    CommunityId,
+    zaun_client::protocol::ids::ChannelId,
+) {
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(dir.join("host"), host_key, passphrase, vec![smp.into()]);
+    config.creation = CreationPolicy::Open;
+    config.voice = Some(VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![url.into()],
+            username: Some(TURN_USER.into()),
+            credential: Some(TURN_CREDENTIAL.into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    });
+    let host = Host::start(config).unwrap();
+    let owner = client(dir, "owner", smp);
+    let id = owner
+        .create_community(host.address(), host_public, "Over TCP", "Owner")
+        .unwrap()
+        .id();
+    ready(&owner, id);
+    let lounge = owner
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
+        .unwrap()
+        .id();
+    let other = client(dir, "other", smp);
+    let link = owner.community(id).create_invite(0, None).unwrap();
+    assert_eq!(other.join(&link, "Other").unwrap().id(), id);
+    ready(&other, id);
+    (host, owner, other, id, lounge)
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn with TLS: set ZAUN_LIVE_SMP, ZAUN_LIVE_TURN, \
+            ZAUN_LIVE_TURNS, ZAUN_LIVE_TURNS_CA"]
+fn members_talk_through_a_turn_relay_over_tls_and_over_tcp() {
+    let Some(smp) = local("ZAUN_LIVE_SMP", |v| {
+        v.rsplit_once('@').map_or("", |(_, h)| h)
+    }) else {
+        return;
+    };
+    let Some(turn) = local("ZAUN_LIVE_TURN", |v| v.strip_prefix("turn:").unwrap_or("")) else {
+        return;
+    };
+    let Some(turns) = local("ZAUN_LIVE_TURNS", |v| {
+        v.strip_prefix("turns:").unwrap_or("")
+    }) else {
+        return;
+    };
+    // The test's own authority (made for this run, never committed); DER.
+    let ca = std::fs::read(std::env::var("ZAUN_LIVE_TURNS_CA").unwrap()).unwrap();
+    let pid = std::fs::read_to_string(std::env::var("ZAUN_LIVE_TURN_PIDFILE").unwrap())
+        .unwrap()
+        .trim()
+        .to_owned();
+    let tcp = format!("{turn}?transport=tcp");
+
+    for (leg, url) in [("tls", &turns), ("tcp", &tcp)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, owner, other, id, lounge) = relayed_host(dir.path(), &smp, url);
+        let opts = |ip| VoiceOptions {
+            turn_tls_roots: vec![ca.clone()],
+            ..on(ip, false)
+        };
+        let t0 = owner.now_ms();
+        let vb = owner
+            .community(id)
+            .channel(lounge)
+            .join_with(opts(3))
+            .unwrap();
+        let join_b = owner.now_ms() - t0;
+        let vc = other
+            .community(id)
+            .channel(lounge)
+            .join_with(opts(4))
+            .unwrap();
+        let me_b = owner.community(id).me().unwrap().id();
+        let me_c = other.community(id).me().unwrap().id();
+        let (k, ms) = heard(&other, &vb, &vc, me_b, "b-to-c", Duration::from_secs(30))
+            .unwrap_or_else(|| panic!("{leg}: C never heard B through the relay"));
+        println!("turn {leg}: B joined in {join_b} ms; C heard B's frame {k} after {ms} ms");
+        heard(&owner, &vc, &vb, me_c, "c-to-b", Duration::from_secs(30))
+            .unwrap_or_else(|| panic!("{leg}: B never heard C through the relay"));
+
+        // Frozen, the relay carries nothing, and there is no other path.
+        signal(&pid, "-STOP");
+        std::thread::sleep(Duration::from_millis(300));
+        while vc.next_event(Duration::from_millis(20)).is_some() {}
+        let leaked = heard(&other, &vb, &vc, me_b, "frozen", Duration::from_secs(3));
+        signal(&pid, "-CONT");
+        assert_eq!(leaked, None, "{leg}: C heard B while the relay was frozen");
+        assert_eq!((vb.frames_refused(), vc.frames_refused()), (0, 0));
+        vc.leave().unwrap();
+
+        if leg == "tls" {
+            // Without the test's authority the relay's certificate does not verify: the join
+            // is refused, and the text names neither the address nor the credential.
+            let text = match other.community(id).channel(lounge).join_with(on(5, false)) {
+                Err(Error::Voice(text)) => text,
+                Err(e) => panic!("expected a refusal, got {e}"),
+                Ok(_) => panic!("joined through a relay whose certificate does not verify"),
+            };
+            println!("turn tls: untrusted relay refused: {text}");
+            assert!(text.contains("certificate"), "{text}");
+            assert!(!text.contains("127.0.0.1") && !text.contains(TURN_CREDENTIAL));
+        }
+        vb.leave().unwrap();
+        owner.close();
+        other.close();
+        host.stop();
+    }
+}
+
 /// The ffmpeg processes this test process started.
 fn ffmpeg_children() -> usize {
     let me = std::process::id().to_string();

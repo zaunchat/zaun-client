@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
-import { Client, Permissions, SimplexClient, ZaunError } from "zaun-client";
+import { Client, EmbedBuilder, Permissions, SimplexClient, ZaunError } from "zaun-client";
 
 // A relay address on a local port that nothing listens on: every connect is refused.
 async function deadRelay() {
@@ -50,6 +50,28 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
     client.raw.joinVoice(COMMUNITY, CHANNEL, {}),
     (e) => e.code === "unsupported",
     "voice needs a browser's WebRTC",
+  );
+
+  // Embeds are checked by the protocol's rules before the community is looked up.
+  const raw = (c) => (e) => e.code === c;
+  assert.throws(() => client.raw.checkEmbeds(COMMUNITY, [{}]), (e) => e.code === "protocol" && /embeds/.test(e.detail));
+  assert.throws(() => client.raw.checkEmbeds(COMMUNITY, [{ title: "t", url: "http://x.org" }]), raw("protocol"));
+  assert.throws(() => client.raw.checkEmbeds(COMMUNITY, [{ title: 5 }]), raw("bad_argument"));
+  assert.throws(() => client.raw.checkEmbeds(COMMUNITY, [{ title: "t" }]), raw("unknown_community"));
+  // The stand-in a picture has before its upload decodes as an attachment id.
+  const pictured = [{ title: "t", image: "A".repeat(22), author: { name: "a", icon: "A".repeat(22) } }];
+  assert.throws(() => client.raw.checkEmbeds(COMMUNITY, pictured), raw("unknown_community"));
+  await assert.rejects(
+    stranger.channel(CHANNEL).send({ embeds: [new EmbedBuilder().setTitle("t").setImage({ name: "a.png", data: new Uint8Array([1]) })] }),
+    code("unknown_community"),
+    "checked with its stand-in, then refused for a community this client is not in",
+  );
+  client.raw.checkEmbeds(COMMUNITY, []);
+  await assert.rejects(stranger.channel(CHANNEL).send({ embeds: [new EmbedBuilder()] }), code("protocol"));
+  await assert.rejects(stranger.channel(CHANNEL).send(new EmbedBuilder().setTitle("t")), code("unknown_community"));
+  await assert.rejects(
+    client.raw.sendMessageWith(COMMUNITY, CHANNEL, { content: "", embeds: [{ title: "t" }] }),
+    raw("unknown_community"),
   );
 
   const mods = new Permissions([Permissions.Flags.KickMembers, Permissions.Flags.BanMembers]);

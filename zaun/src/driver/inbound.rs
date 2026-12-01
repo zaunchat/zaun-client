@@ -58,6 +58,7 @@ impl Driver {
                     id: m.message_id,
                     author: m.author_id,
                     content: m.content,
+                    embeds: m.embeds,
                     reply_to: m.reply_to,
                     attachments: m.attachments,
                     timestamp: envelope.timestamp,

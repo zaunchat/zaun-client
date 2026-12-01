@@ -67,7 +67,40 @@ impl Client {
                 .len();
             files::check_upload(self.upload_servers(), &offer, size)?;
         }
-        let (staged, size, hash) = files::stage(&self.inner_dir(), path)?;
+        let staged = files::stage(&self.inner_dir(), path)?;
+        self.upload_staged(community, channel, staged, name, mime)
+    }
+
+    /// [`upload`](Self::upload) of `data` under `name` (made safe), its media type guessed
+    /// from the name.
+    ///
+    /// # Errors
+    /// As [`upload`](Self::upload).
+    pub(crate) fn upload_bytes(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        name: &str,
+        data: &[u8],
+    ) -> Result<AttachmentId> {
+        let name = files::safe_name(name);
+        let mime = files::guess_mime(&name);
+        if let Some(offer) = self.host_attachments(&community) {
+            files::check_upload(self.upload_servers(), &offer, data.len() as u64)?;
+        }
+        let staged = files::stage_bytes(&self.inner_dir(), data)?;
+        self.upload_staged(community, channel, staged, &name, mime)
+    }
+
+    /// Declares a staged file to the host and sends it.
+    fn upload_staged(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        (staged, size, hash): (PathBuf, u64, [u8; 32]),
+        name: &str,
+        mime: &str,
+    ) -> Result<AttachmentId> {
         let declared = self.command(
             community,
             Some(channel),

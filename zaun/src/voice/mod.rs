@@ -106,8 +106,10 @@ pub(crate) fn end(routes: &Routes, community: CommunityId) {
 
 /// How a voice session connects.
 ///
-/// By default media goes through the host's TURN relay (`turn:` over UDP), and peers see only
-/// the relay's address. The relay sees this device's address and the encrypted frames.
+/// By default media goes through the host's TURN relay, and peers see only the relay's
+/// address. The relay sees this device's address and the encrypted frames. The relay is
+/// reached as the host lists it: `turn:` over UDP or TCP, or `turns:` over TLS 1.3 with the
+/// post-quantum X25519MLKEM768 key exchange (a relay without it is refused).
 #[derive(Debug, Clone, Default)]
 pub struct VoiceOptions {
     /// Also offer peers a direct path to this device's own address, when the host allows it
@@ -123,6 +125,9 @@ pub struct VoiceOptions {
     pub self_mute: bool,
     /// Join deafened.
     pub self_deaf: bool,
+    /// Certificate authorities (DER) to trust for `turns:` relays besides the Mozilla roots,
+    /// for a host whose relay has a certificate from a private authority.
+    pub turn_tls_roots: Vec<Vec<u8>>,
 }
 
 pub use stay::VoiceEvent;
@@ -353,6 +358,14 @@ impl Client {
         } else {
             Vec::new()
         };
+        let tls = if turn.iter().any(|s| matches!(s.leg, relay::Leg::Tls(_))) {
+            match relay::tls_config(&options.turn_tls_roots) {
+                Ok(config) => Some(config),
+                Err(text) => return refuse(&text),
+            }
+        } else {
+            None
+        };
         let (out, events) = bounded(EVENT_QUEUE);
         let (cmds, cmd_rx) = unbounded();
         let can_send = Arc::new(AtomicBool::new(false));
@@ -365,6 +378,7 @@ impl Client {
             keys,
             paths,
             turn,
+            tls,
             notice,
             host_ip: options.host_ip,
             self_mute: options.self_mute,

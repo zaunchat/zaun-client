@@ -7,16 +7,29 @@ post messages, manage channels and roles, and moderate, all over private, post-q
 ```rust
 use zaun_client::{Client, Event};
 
-let zaun = Client::builder("./bot").name("Ping bot").key("store passphrase").start()?;
-zaun.join("zaun://join/…", "Ping bot")?; // only the first time; later runs reconnect
+let client = Client::builder("./bot").name("Ping bot").key("store passphrase").start()?;
+client.join("zaun://join/…", "Ping bot")?; // only the first time; later runs reconnect
 
-for event in zaun.events() {
-    if let Event::Message(m) = event {
-        if m.content == "!ping" {
-            zaun.reply(m.community, m.channel, m.id, "pong")?;
+for event in client.events() {
+    if let Event::MessageCreate(message) = event {
+        if message.content() == "!ping" {
+            message.reply("pong")?;
         }
     }
 }
+```
+
+The same API runs in browsers, Node.js and Bun, compiled to WebAssembly (`zaun/js`):
+
+```js
+import { Client, EmbedBuilder } from "zaun-client";
+
+const client = await Client.start({ name: "Ping bot", key: "store passphrase" });
+client.on("messageCreate", async (message) => {
+  if (message.content === "!ping") {
+    await message.reply({ embeds: [new EmbedBuilder().setTitle("pong").setColor(0x3366ff)] });
+  }
+});
 ```
 
 ## What is Zaun?
@@ -54,60 +67,73 @@ file holds no secrets, so a restarted client reconnects on its own.
 
 ## What you can do
 
-| Area | Calls |
+Everything is an object that acts for itself, as in discord.js:
+
+| Object | What it does |
 |---|---|
-| Communities | `join`, `create_community`, `leave`, `communities`, `community` (the cache) |
-| Messages | `send_message`, `reply`, `edit_message`, `delete_message`, `react`, `unreact`, `history` |
-| Attachments | `upload`, `send_with_attachments`, `download` |
-| Structure | `create_channel`, `delete_channel`, `create_role`, `delete_role`, `create_invite` |
-| Members | `fetch_members`, `set_roles`, `kick`, `ban`, `timeout` |
-| Moving hosts | `hand_off` (owner), `follow`; members follow a hand-off by themselves |
-| Voice | `join_voice` (a `VoiceSession`: `send_audio`, `set_self`, `leave`), `moderate_voice` |
-| Permissions | `community.can(member, channel, bits)` and `community.permissions(...)` |
-| Anything else | `command(...)` sends any of the protocol's 69 commands, typed |
+| `Client` | `join`, `create_community`, `communities`, `community`, `events`, `command` (any of the protocol's commands, typed) |
+| `Community` | `channels`, `members`, `fetch_members`, `roles`, `create_channel`, `create_role`, `create_invite`, `leave`, `hand_off`, `follow` |
+| `Channel` | `send` (text, or `MessageOptions` with embeds and files), `messages`, `join` (voice), `delete` |
+| `Message` | `reply`, `edit`, `delete`, `react`, `unreact`, `attachments`, `embeds` |
+| `Member` | `kick`, `ban`, `timeout`, `add_role`, `remove_role`, `can`, `permissions`, `fingerprint` |
+| `Attachment` | `download` |
 
-Events arrive from `events()` (blocking) or `next_event(timeout)`:
-
-- `Ready`: a community is connected and its cache is loaded.
-- `Message`: a new message.
-- `Update`: any other change.
-- `Removed`: you were kicked, banned, or you left.
-- `Moving`, `Moved` and `MoveRefused`: the owner moved the community to a new host; the
-  client reconnects there with the same member id and carries on from its own cursors.
-- `Disconnected`, `Offline` and `Warning`: connection problems and things safely ignored.
+Events arrive from `events()` (blocking) or `next_event(timeout)`, named as in discord.js:
+`Ready`, `MessageCreate`, `MessageUpdate`, `MessageDelete`, `ReactionAdd`, `ChannelCreate`,
+`MemberAdd`, `VoiceStateUpdate`, `CommunityDelete` (you were kicked, banned or left),
+`CommunityMoving`/`CommunityMoved` (the owner moved the community to a new host; the client
+follows with the same member id), `Disconnect`, `Offline` and `Warning`, and the rest. Each
+carries objects you can act on; an edit or deletion names a `PartialMessage`, since the
+client keeps no message history.
 
 **Attachments** travel as SimpleX files over the same post-quantum connection; XFTP
-encrypts each one with a fresh key that only travels inside that connection. `upload`
-returns once the host has checked and stored the file, and `download` checks the size and
+encrypts each one with a fresh key that only travels inside that connection. Sending
+returns once the host has checked and stored the files, and `download` checks the size and
 SHA3-256 before it saves anything:
 
 ```rust
-let photo = zaun.upload(community, channel, "cat.png")?;
-zaun.send_with_attachments(community, channel, "my cat", &[photo])?;
+channel.send_files("my cat", &["cat.png"])?;
 
-// on the other side, from an Event::Message
-let saved = zaun.download(m.community, m.channel, &m.attachments[0], "./downloads")?;
+// on the other side, from an Event::MessageCreate
+let saved = message.attachments()[0].download("./downloads")?;
 ```
 
 With your own SMP relay, add an XFTP relay too (`.relay("xftp://…")`), or there is no file
 server to carry the bytes.
 
-**Voice** is a mesh of WebRTC connections (str0m), one per other participant, and every
-frame is end-to-end encrypted on top of WebRTC's own encryption. Each sender seals its Opus
-frames with SFrame (RFC 9605) under a key that only reaches the others wrapped with X-Wing,
-a post-quantum hybrid, and signed with its member key. Keys change whenever someone joins or
-leaves. The host relays signalling and keys and never sees audio. Your app encodes and plays
-the Opus frames; zaun-client does not touch sound devices:
+**Embeds** work like Discord's: a title, description, link, colour, timestamp, author,
+footer, fields, an image and a thumbnail (`EmbedBuilder` in Rust and JS). Pictures are never
+fetched from the web, which would show readers' IP addresses to whoever runs the server:
+they are attachments of the message, uploaded and end-to-end encrypted like any other file.
+
+**Voice** is a mesh of WebRTC connections, one per other participant, and every frame is
+end-to-end encrypted on top of WebRTC's own encryption. Each sender seals its Opus frames
+with SFrame (RFC 9605) under a key that only reaches the others wrapped with X-Wing, a
+post-quantum hybrid, and signed with its member key. Keys change whenever someone joins or
+leaves. A new key is used once every peer says it has it (or after 3 seconds, for an older
+client that doesn't say so), so no audio is lost when someone joins. The host relays signalling and
+keys and never sees audio.
 
 ```rust
-let voice = zaun.join_voice(community, lounge, VoiceOptions { allow_direct: true, ..Default::default() })?;
-voice.send_audio(&opus_frame);                       // 20 ms frames
+let voice = community.channel(lounge).join()?;           // relayed through the host's TURN
+voice.send_audio(&opus_frame);                             // 20 ms frames
 if let Some(VoiceEvent::Audio { member, frame }) = voice.next_event(timeout) { play(member, &frame) }
 ```
 
-Direct connections show your IP address to the other participants, so a join is refused
-unless you set `allow_direct`. Hosts that list a TURN relay ask for relayed media, which this
-client can't do yet.
+- **Rust** uses str0m and reaches the host's TURN relay over UDP, TCP or TLS (`turns:`, TLS
+  1.3 with the post-quantum X25519MLKEM768 key exchange only). Your app encodes and plays the
+  Opus frames, or uses the built-in `AudioPlayer` for files.
+- **Browsers** use their own WebRTC with an encoded transform (`RTCRtpScriptTransform` in
+  Firefox, Safari and Chromium; Chromium's older encoded streams as a fallback): pass a
+  microphone track to `channel.join({ track })`. Pages with a Content-Security-Policy need
+  `worker-src blob:`.
+- **Node.js and Bun** use werift, a WebRTC stack in JavaScript (`npm install werift@0.27`):
+  `voice.play("song.opus")` plays an Ogg Opus file, `voice.sendAudio(frame)` sends one
+  frame, and `voice.on("audio", …)` hands over the frames others send.
+
+Media goes only through the host's TURN relay unless both the host and your app allow a
+direct connection (`allow_direct`), since a direct connection shows your IP address to the
+other participants.
 
 A member's key is pinned the first time the client sees it; if a host later lists another key for that member, the participant is skipped with `VoiceEvent::KeyChanged`, and `member_key_fingerprint` gives people something to compare out of band.
 
@@ -146,6 +172,11 @@ cargo test -p zaun-client --test live -- --ignored
 cargo test -p zaun-client --test live_voice -- --ignored   # three members in a voice channel
 ```
 
+With a local coturn (`ZAUN_LIVE_TURN`, and `ZAUN_LIVE_TURNS` with its CA for TLS) the
+`live_turn` tests relay voice over UDP, TCP and TLS. `live_browser` runs the JS build in
+Chromium and Firefox (`CHROMIUM`, `FIREFOX`), and `live_js` in Node.js or Bun, each talking
+with native members through the relay.
+
 The live tests start a real `zaun-host` and two clients on a local relay. They run through
 create, invite, join, post, reply, history, roles, a restart and a kick, and, with a local
 `xftp-server` (`ZAUN_LIVE_XFTP=xftp://<fp>@127.0.0.1:<port>`), an attachment uploaded,
@@ -153,12 +184,12 @@ posted, downloaded byte for byte and removed with its message.
 
 ## Status
 
-This is the first version, and the API may still change.
+The API may still change before 1.0.
 
 Not done yet:
 
 - joining two communities that live on the same host;
-- voice through TURN relays (direct connections only for now).
+- Safari is not tested (voice there uses the same standard API as Firefox).
 
 Unofficial and unaudited: it is not affiliated with SimpleX Chat Ltd, and it has not had a
 security review.

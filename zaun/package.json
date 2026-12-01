@@ -1,6 +1,6 @@
 {
   "name": "zaun-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Zaun community client over SimpleX, compiled to WebAssembly: join, post, moderate and cache communities from browsers, Node.js and Bun",
   "license": "AGPL-3.0-only",
   "private": true,
@@ -45,5 +45,13 @@
     "build": "../scripts/build-zaun-js.sh",
     "prepare": "../scripts/build-zaun-js.sh",
     "test": "node --test tests/js/*.test.mjs"
+  },
+  "peerDependencies": {
+    "werift": "~0.27.0"
+  },
+  "peerDependenciesMeta": {
+    "werift": {
+      "optional": true
+    }
   }
 }

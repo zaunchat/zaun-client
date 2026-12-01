@@ -252,3 +252,226 @@ fn a_node_owner_over_wasm_creates_a_community_and_a_native_member_joins() {
     member.close();
     host.stop();
 }
+
+/// Frames `listener` opened from `member` while `speaker` sends a numbered frame every 20 ms
+/// for `ms`, or until `enough` of them; each must open to what was sent.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test paces frames on the wall clock"
+)]
+fn frames_from(
+    speaker: &zaun_client::VoiceSession,
+    listener: &zaun_client::VoiceSession,
+    member: &str,
+    ms: u64,
+    enough: u32,
+) -> u32 {
+    let start = std::time::Instant::now();
+    let (mut n, mut got) = (0u32, 0u32);
+    while start.elapsed() < Duration::from_millis(ms) && got < enough {
+        n += 1;
+        let mut f = vec![0xfc];
+        f.extend_from_slice(format!("native frame {n}").as_bytes());
+        speaker.send_audio(&f);
+        while let Some(e) = listener.next_event(Duration::from_millis(1)) {
+            if let zaun_client::VoiceEvent::Audio { member: m, frame } = e
+                && m.to_b64() == member
+            {
+                assert!(
+                    frame.starts_with(b"\xfcnode frame "),
+                    "a frame from Node opened to something else"
+                );
+                got += 1;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(18));
+    }
+    got
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), Node.js with werift, and the built JS package"]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test paces frames on the wall clock"
+)]
+fn a_node_member_talks_in_voice_through_the_turn_relay_only() {
+    use zaun_client::protocol::command::object::{IcePolicy, IceServer};
+    use zaun_client::protocol::model::ChannelKind;
+    use zaun_community_engine::VoiceConfig;
+
+    let smp = local_smp().expect("set ZAUN_LIVE_SMP");
+    let turn = std::env::var("ZAUN_LIVE_TURN").expect("set ZAUN_LIVE_TURN");
+    assert!(turn.starts_with("turn:127.0.0.1:"), "a local relay only");
+    let pid = std::fs::read_to_string(std::env::var("ZAUN_LIVE_TURN_PIDFILE").unwrap()).unwrap();
+    let coturn = |sig: &str| {
+        let ok = Command::new("kill")
+            .args([sig, pid.trim()])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "kill {sig}");
+    };
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("pkg/node/zaun_client.js");
+    assert!(pkg.exists(), "run scripts/build-zaun-js.sh first");
+    let dir = tempfile::tempdir().unwrap();
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.creation = CreationPolicy::Open;
+    config.voice = Some(VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![turn],
+            username: Some("zaun".into()),
+            credential: Some("test-only".into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    });
+    let host = Host::start(config).unwrap();
+    let owner = Client::builder(dir.path().join("owner"))
+        .name("Owner")
+        .key("zaun-client-live-test-only")
+        .relay(&smp)
+        .log(std::io::sink())
+        .start()
+        .unwrap();
+    let id = owner
+        .create_community(host.address(), host_public, "Node voice", "Owner")
+        .unwrap()
+        .id();
+    wait(&owner, 60, "Ready", |e| {
+        matches!(e, Event::Ready(c) if c.id() == id).then_some(())
+    });
+    let lounge = owner
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
+        .unwrap()
+        .id();
+    let second = Client::builder(dir.path().join("second"))
+        .name("Second")
+        .key("zaun-client-live-test-only")
+        .relay(&smp)
+        .log(std::io::sink())
+        .start()
+        .unwrap();
+    let invite = owner.community(id).create_invite(0, None).unwrap();
+    second.join(&invite, "Second").unwrap();
+    wait(&second, 60, "Ready", |e| {
+        matches!(e, Event::Ready(c) if c.id() == id).then_some(())
+    });
+    let link = owner.community(id).create_invite(0, None).unwrap();
+    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+
+    // `ZAUN_LIVE_JS_RUNTIME=bun` runs the member in Bun instead.
+    let runtime = std::env::var("ZAUN_LIVE_JS_RUNTIME").unwrap_or_else(|_| "node".into());
+    let mut node = Command::new(runtime)
+        .arg("tests/js/live_voice.mjs")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("ZAUN_LIVE_SMP", &smp)
+        .env("ZAUN_LIVE_LINK", &link)
+        .env("ZAUN_LIVE_LOUNGE", lounge.to_b64())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pace = node.stdin.take().unwrap();
+    let (lines, said) = std::sync::mpsc::channel();
+    let out = node.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            println!("node: {line}");
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = || {
+        said.recv_timeout(Duration::from_secs(90))
+            .expect("node ended early")
+    };
+    let me = next();
+    let member = me.strip_prefix("me ").unwrap().to_owned();
+    assert_eq!(next(), "in voice");
+
+    // Both ways through the relay: the owner opens Node's frames, Node opens the owner's.
+    writeln!(pace, "owner").unwrap();
+    let got = frames_from(&owner_voice, &owner_voice, &member, 30_000, 50);
+    assert!(got >= 50, "the owner opened {got} frames from Node");
+    let mut heard = None;
+    let start = std::time::Instant::now();
+    while heard.is_none() && start.elapsed() < Duration::from_secs(30) {
+        frames_from(&owner_voice, &owner_voice, &member, 200, u32::MAX);
+        heard = said.try_recv().ok();
+    }
+    assert_eq!(heard.as_deref(), Some("heard 1"));
+
+    // The second member joins after Node: it offers, Node answers, and media flows both ways.
+    let second_voice = second.community(id).channel(lounge).join().unwrap();
+    writeln!(pace, "second").unwrap();
+    let got = frames_from(&second_voice, &second_voice, &member, 30_000, 50);
+    assert!(got >= 50, "the second member opened {got} frames from Node");
+    let mut heard = None;
+    let start = std::time::Instant::now();
+    while heard.is_none() && start.elapsed() < Duration::from_secs(30) {
+        frames_from(&owner_voice, &owner_voice, &member, 100, u32::MAX);
+        frames_from(&second_voice, &second_voice, &member, 100, u32::MAX);
+        heard = said.try_recv().ok();
+    }
+    assert_eq!(heard.as_deref(), Some("heard 2"));
+
+    // With the relay frozen nothing arrives: Node has no other path.
+    coturn("-STOP");
+    frames_from(&owner_voice, &owner_voice, &member, 1_000, u32::MAX);
+    let frozen = frames_from(&owner_voice, &owner_voice, &member, 3_000, u32::MAX);
+    coturn("-CONT");
+    assert_eq!(frozen, 0, "frames from Node without the relay");
+
+    // Muted, nothing goes out; unmuted, it does again.
+    writeln!(pace, "mute").unwrap();
+    assert_eq!(next(), "muted false");
+    frames_from(&owner_voice, &owner_voice, &member, 1_000, u32::MAX);
+    let muted = frames_from(&owner_voice, &owner_voice, &member, 3_000, u32::MAX);
+    assert_eq!(muted, 0, "frames from a muted Node member");
+    writeln!(pace, "unmute").unwrap();
+    assert_eq!(next(), "unmuted true");
+    let back = frames_from(&owner_voice, &owner_voice, &member, 15_000, 10);
+    assert!(back >= 10, "Node is heard again ({back})");
+
+    writeln!(pace, "leave").unwrap();
+    assert_eq!(
+        next(),
+        "left refused 0",
+        "every native frame opened in Node"
+    );
+    assert_eq!(next(), "done");
+    // Nothing of the stay keeps Node running once the client is closed.
+    let mut exited = None;
+    for _ in 0..100 {
+        exited = node.try_wait().unwrap();
+        if exited.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if exited.is_none() {
+        let _ = node.kill();
+    }
+    assert!(
+        exited.is_some_and(|s| s.success()),
+        "Node did not exit within 10 s of closing"
+    );
+    assert_eq!(owner_voice.frames_refused(), 0, "every Node frame opened");
+    assert_eq!(second_voice.frames_refused(), 0, "every Node frame opened");
+    second_voice.leave().unwrap();
+    owner_voice.leave().unwrap();
+    second.close();
+    owner.close();
+    host.stop();
+}

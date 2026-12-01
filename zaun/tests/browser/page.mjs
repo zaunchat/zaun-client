@@ -34,7 +34,7 @@ const hear = async (want) => {
 const until = async (test, ms, what) => {
   const end = Date.now() + ms;
   while (!test()) {
-    if (Date.now() > end) throw new Error(`no ${what} in ${ms} ms`);
+    if (Date.now() > end) throw new Error(`no ${typeof what === "function" ? what() : what} in ${ms} ms`);
     await new Promise((ok) => setTimeout(ok, 50));
   }
 };
@@ -42,7 +42,8 @@ const until = async (test, ms, what) => {
 const steps = {
   // A member in a voice channel with native members: a tone goes out sealed, their frames
   // come in and open, through the TURN relay only.
-  async voice({ tunnel, smp, link, lounge }) {
+  async voice({ tunnel, smp, link, lounge, transform }) {
+    if (transform) globalThis.ZAUN_VOICE_TRANSFORM = transform;
     const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
     const community = await client.join(link, "Browser member");
     say(`me ${community.me.id}`);
@@ -59,11 +60,15 @@ const steps = {
       a.srcObject = stream;
       a.play().catch(() => {});
     });
-    voice.on("warning", ({ detail }) => console.log(`voice warning: ${detail}`));
+    voice.on("warning", ({ detail }) => console.error(`voice warning: ${detail}`));
     say("in voice");
 
     await hear("owner");
-    await until(() => connected.size >= 1 && voice.stats().received > 25 && voice.stats().sent > 25, 30000, "media with the owner");
+    await until(
+      () => connected.size >= 1 && voice.stats().received > 25 && voice.stats().sent > 25,
+      30000,
+      () => `media with the owner (connected ${connected.size}, ${JSON.stringify(voice.stats())})`,
+    );
     say(`flowing ${connected.size}`);
 
     await hear("second");
@@ -111,9 +116,9 @@ const steps = {
 
   // What this browser's WebRTC does here: a relay candidate from the TURN server, the size of
   // an audio offer, and which encoded-transform API it has.
-  async ice({ turn }) {
+  async ice({ turn, policy = "relay" }) {
     say(`transform script=${typeof RTCRtpScriptTransform} streams=${typeof RTCRtpSender.prototype.createEncodedStreams}`);
-    const pc = new RTCPeerConnection({ iceServers: [turn], iceTransportPolicy: "relay" });
+    const pc = new RTCPeerConnection({ iceServers: [turn], iceTransportPolicy: policy });
     pc.addTransceiver("audio", { direction: "sendrecv" });
     const gathered = new Promise((ok) => {
       pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && ok();
@@ -124,6 +129,7 @@ const steps = {
     const kinds = [...sdp.matchAll(/a=candidate:\S+ \d+ \S+ \d+ \S+ \d+ typ (\w+)/g)].map((m) => m[1]);
     say(`candidates ${kinds.join(",") || "none"}`);
     say(`offer bytes ${new TextEncoder().encode(JSON.stringify({ t: "offer", sdp })).length}`);
+    if (globalThis.SHOW_SDP) say(`sdp ${sdp.replace(/\r\n/g, " | ")}`);
     pc.close();
   },
   async member({ tunnel, smp, link, channel, owner }) {

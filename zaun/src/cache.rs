@@ -42,6 +42,9 @@ pub struct CommunityData {
     /// What the host takes as attachments (its largest file, the file servers it downloads
     /// from), from its last welcome; `None` before one, or when the host did not say.
     pub attachments: Option<HostAttachments>,
+    /// The capabilities this client and the host both support (`frag`, `embeds`, …), from the
+    /// host's last welcome; empty before one. Replaced at each welcome, so it never grows.
+    pub capabilities: Vec<String>,
 }
 
 impl CommunityData {
@@ -58,7 +61,14 @@ impl CommunityData {
             roles: BTreeMap::new(),
             members: BTreeMap::new(),
             attachments: None,
+            capabilities: Vec::new(),
         }
+    }
+
+    /// Whether the host's last welcome listed `capability`.
+    #[must_use]
+    pub fn supports(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
     }
 
     /// The first channel named `name` (channel names are not unique).

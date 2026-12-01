@@ -1,12 +1,13 @@
 //! What a [`Client`] reports, as objects that act for themselves. The cache is already
 //! updated when an event arrives.
 
-use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
-use zaun_community_protocol::ids::{HostId, MessageId};
+use zaun_community_protocol::command::object::Embed;
+use zaun_community_protocol::event::{Event as Catalogue, RemovalReason, VoiceLeftReason};
+use zaun_community_protocol::ids::HostId;
 
 use crate::client::Client;
 use crate::event::Event as Inner;
-use crate::objects::{Channel, Community, Member, Message, Role};
+use crate::objects::{Channel, Community, Member, Message, PartialMessage, Role};
 
 /// One thing that happened.
 #[derive(Debug, Clone)]
@@ -16,21 +17,24 @@ pub enum Event {
     Ready(Community),
     /// A new message.
     MessageCreate(Message),
-    /// A message's text was edited; `message` holds the new text.
+    /// A message was edited by its author.
     MessageUpdate {
-        /// The channel.
-        channel: Channel,
         /// The message.
-        message: MessageId,
+        message: PartialMessage,
+        /// Its author, when the host said (only an author edits).
+        author: Option<Member>,
         /// Its new text.
         content: String,
+        /// Its new embeds; `None` when the edit left them as they were, `Some` of none when
+        /// it removed them all.
+        embeds: Option<Vec<Embed>>,
+        /// When it was edited, ms since the Unix epoch.
+        edited_at: u64,
     },
     /// A message was deleted.
     MessageDelete {
-        /// The channel.
-        channel: Channel,
         /// The message.
-        message: MessageId,
+        message: PartialMessage,
         /// Who deleted it, when the host said.
         by: Option<Member>,
     },
@@ -39,7 +43,7 @@ pub enum Event {
         /// The channel.
         channel: Channel,
         /// The messages.
-        messages: Vec<MessageId>,
+        messages: Vec<PartialMessage>,
     },
     /// Someone added a reaction.
     ReactionAdd(Reaction),
@@ -119,10 +123,8 @@ pub enum Event {
 /// A reaction added or taken off.
 #[derive(Debug, Clone)]
 pub struct Reaction {
-    /// The channel.
-    pub channel: Channel,
     /// The message.
-    pub message: MessageId,
+    pub message: PartialMessage,
     /// The emoji.
     pub emoji: String,
     /// Who reacted.
@@ -138,8 +140,28 @@ pub struct VoiceState {
     pub channel: Channel,
     /// They joined it now.
     pub joined: bool,
-    /// They left it now.
-    pub left: bool,
+    /// They left it now: why, and where to, when a moderator moved them.
+    pub left: Option<VoiceLeave>,
+    /// Their mute and deafen state; `None` when they left.
+    pub mute: Option<VoiceMute>,
+}
+
+/// Why someone left a voice channel.
+#[derive(Debug, Clone)]
+pub struct VoiceLeave {
+    /// Why.
+    pub reason: VoiceLeftReason,
+    /// The channel a moderator moved them to.
+    pub moved_to: Option<Channel>,
+}
+
+/// Someone's mute and deafen state in a voice channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent flags, as the host sends them"
+)]
+pub struct VoiceMute {
     /// Muted by themselves.
     pub self_mute: bool,
     /// Deafened by themselves.
@@ -164,6 +186,7 @@ impl Client {
                     sequence: m.sequence,
                     author: m.author,
                     content: m.content,
+                    embeds: m.embeds,
                     reply_to: m.reply_to,
                     attachments: m.attachments,
                     timestamp: m.timestamp,
@@ -216,29 +239,32 @@ impl Client {
         let member = |id| community.member(id);
         match (event, channel) {
             (Catalogue::MessageUpdated(m), Some(channel)) => Event::MessageUpdate {
-                channel,
-                message: m.message_id,
+                message: channel.message(m.message_id),
+                author: actor,
                 content: m.content,
+                embeds: m.embeds,
+                edited_at: m.edited_at,
             },
             (Catalogue::MessageDeleted(m), Some(channel)) => Event::MessageDelete {
-                channel,
-                message: m.message_id,
+                message: channel.message(m.message_id),
                 by: actor,
             },
             (Catalogue::MessagesBulkDeleted(m), Some(channel)) => Event::MessageDeleteBulk {
+                messages: m
+                    .message_ids
+                    .iter()
+                    .map(|id| channel.message(*id))
+                    .collect(),
                 channel,
-                messages: m.message_ids,
             },
             (Catalogue::ReactionAdded(r), Some(channel)) => Event::ReactionAdd(Reaction {
                 member: member(r.member_id),
-                channel,
-                message: r.message_id,
+                message: channel.message(r.message_id),
                 emoji: r.emoji,
             }),
             (Catalogue::ReactionRemoved(r), Some(channel)) => Event::ReactionRemove(Reaction {
                 member: member(r.member_id),
-                channel,
-                message: r.message_id,
+                message: channel.message(r.message_id),
                 emoji: r.emoji,
             }),
             (Catalogue::CommunityUpdated(_), _) => Event::CommunityUpdate(community),
@@ -267,11 +293,11 @@ impl Client {
                 member: member(v.member_id),
                 channel: community.channel(v.channel_id),
                 joined: false,
-                left: true,
-                self_mute: false,
-                self_deaf: false,
-                server_mute: false,
-                server_deaf: false,
+                left: Some(VoiceLeave {
+                    reason: v.reason,
+                    moved_to: v.moved_to.map(|c| community.channel(c)),
+                }),
+                mute: None,
             }),
             (other, channel) => Event::Raw {
                 community,
@@ -293,10 +319,12 @@ fn voice(
         member: community.member(p.member_id),
         channel: community.channel(channel),
         joined,
-        left: false,
-        self_mute: p.self_mute,
-        self_deaf: p.self_deaf,
-        server_mute: p.server_mute,
-        server_deaf: p.server_deaf,
+        left: None,
+        mute: Some(VoiceMute {
+            self_mute: p.self_mute,
+            self_deaf: p.self_deaf,
+            server_mute: p.server_mute,
+            server_deaf: p.server_deaf,
+        }),
     })
 }

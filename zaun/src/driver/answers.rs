@@ -253,7 +253,8 @@ impl Driver {
         Ok(community)
     }
 
-    /// Copies what the host's last welcome said about attachments into the cache.
+    /// Copies what the host's last welcome said about attachments and capabilities into the
+    /// cache.
     pub(crate) fn note_host(&self, friend: i64) {
         let Some(link) = self.links.get(&friend) else {
             return;
@@ -261,11 +262,14 @@ impl Driver {
         let Some(community) = link.community else {
             return;
         };
-        let offer = link.session.welcome().and_then(|w| w.attachments.clone());
+        let welcome = link.session.welcome();
+        let offer = welcome.and_then(|w| w.attachments.clone());
+        let capabilities = welcome.map(|w| w.capabilities.clone()).unwrap_or_default();
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
             c.attachments = offer;
+            c.capabilities = capabilities;
         }
     }
 

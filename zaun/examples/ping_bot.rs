@@ -53,11 +53,11 @@ fn answer(message: &Message) -> zaun_client::Result<()> {
             let members = message.community().fetch_members()?;
             message
                 .channel()
-                .send(&format!("{} members", members.len()))?;
+                .send(format!("{} members", members.len()))?;
         }
         "!can" => {
             let ok = author.can(Permissions::SEND_MESSAGES, Some(message.channel()));
-            message.reply(&format!(
+            message.reply(format!(
                 "you {} post here",
                 if ok { "can" } else { "cannot" }
             ))?;

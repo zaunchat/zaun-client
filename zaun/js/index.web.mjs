@@ -6,6 +6,6 @@ let loading;
 const api = create(raw, () => (loading ??= init()));
 
 export const {
-  Client, Community, Channel, Message, Member, Role, Attachment, VoiceConnection, Collection,
-  Permissions, ZaunError, RawClient, SimplexClient,
+  Client, Community, Channel, Message, Member, Role, Attachment, Embed, EmbedBuilder,
+  VoiceConnection, Collection, Permissions, ZaunError, RawClient, SimplexClient,
 } = api;

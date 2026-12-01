@@ -1,5 +1,6 @@
-//! What one participant's media connection says to another through `voice.signal`: the SDP
-//! offer or answer (candidates included), as small JSON the host relays without reading.
+//! What one participant says to another through `voice.signal`, as small JSON the host relays
+//! without reading: its media connection's SDP offer or answer (candidates included), and
+//! that it installed the other's new keys.
 
 use serde::{Deserialize, Serialize};
 use zaun_community_protocol::limits::VOICE_SIGNAL_MAX;
@@ -22,6 +23,12 @@ pub(crate) enum Signal {
     Candidate {
         /// The candidate line without `a=`.
         c: String,
+    },
+    /// The keys of `epoch`, which the participant this goes to sent, are installed: it may
+    /// seal with them for the one that says so.
+    Keyed {
+        /// That participant's epoch.
+        epoch: u32,
     },
 }
 
@@ -50,6 +57,8 @@ mod tests {
         let bytes = s.encode().unwrap();
         assert_eq!(Signal::decode(&bytes), Some(s));
         assert_eq!(Signal::decode(b"{\"t\":\"nonsense\"}"), None);
+        let keyed = Signal::Keyed { epoch: 7 };
+        assert_eq!(keyed.encode().unwrap(), br#"{"t":"keyed","epoch":7}"#);
         let big = Signal::Answer {
             sdp: "x".repeat(VOICE_SIGNAL_MAX),
         };
