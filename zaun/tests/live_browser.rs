@@ -477,3 +477,186 @@ fn a_browser_join_fails_when_the_relay_refuses_and_names_nothing() {
     owner.close();
     host.stop();
 }
+
+/// Each line `child` prints, as it comes, on a channel (and echoed with `who`).
+fn lines_of(child: &mut Child, who: &'static str) -> std::sync::mpsc::Receiver<String> {
+    let (lines, said) = std::sync::mpsc::channel();
+    let out = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            println!("{who}: {line}");
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    said
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), Node.js with werift, Bun, Chromium and the built JS package"]
+fn a_browser_a_node_member_and_a_native_member_hear_each_other_through_the_relay() {
+    let smp = local_smp();
+    let turn = std::env::var("ZAUN_LIVE_TURN").expect("set ZAUN_LIVE_TURN");
+    assert!(turn.starts_with("turn:127.0.0.1:"), "a local relay only");
+    assert!(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("pkg/node/zaun_client.js")
+            .exists(),
+        "run scripts/build-zaun-js.sh first"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let voice = VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![turn],
+            username: Some("zaun".into()),
+            credential: Some("test-only".into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    };
+    let (host, owner, id) = owner_and_host(dir.path(), &smp, Some(voice));
+    let native = owner.community(id).me().unwrap().id().to_b64();
+    let lounge = owner
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
+        .unwrap()
+        .id();
+    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+    let wait_line = |said: &std::sync::mpsc::Receiver<String>, who: &str| {
+        said.recv_timeout(Duration::from_secs(90))
+            .unwrap_or_else(|_| panic!("{who} ended early"))
+    };
+    // Native frames while waiting for a line from `said` (the owner always listens, and speaks
+    // when `speaks`), and what the owner heard meanwhile.
+    let with_owner = |said: &std::sync::mpsc::Receiver<String>, speaks: bool| {
+        let mut line = None;
+        let speakers: &[&VoiceSession] = if speaks { &[&owner_voice] } else { &[] };
+        let heard = pump(speakers, &[&owner_voice], 60_000, |_| {
+            line = line.take().or_else(|| said.try_recv().ok());
+            line.is_some()
+        });
+        let line = line
+            .or_else(|| said.try_recv().ok())
+            .expect("no line while the owner pumped");
+        (line, heard.into_iter().next().unwrap())
+    };
+
+    // The browser joins after the owner and offers to it.
+    let link = owner.community(id).create_invite(0, None).unwrap();
+    let config = serde_json::json!({ "smp": smp, "link": link, "lounge": lounge.to_b64() });
+    let (mut page, mut page_pace) = browser("mixed", &config);
+    let page_said = lines_of(&mut page, "browser");
+    let browser_member = wait_line(&page_said, "the browser")
+        .strip_prefix("me ")
+        .unwrap()
+        .to_owned();
+    assert_eq!(wait_line(&page_said, "the browser"), "in voice");
+
+    // Node joins last and offers to both.
+    let link = owner.community(id).create_invite(0, None).unwrap();
+    let mut node = Command::new("node")
+        .arg("tests/js/live_mixed.mjs")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("ZAUN_LIVE_SMP", &smp)
+        .env("ZAUN_LIVE_LINK", &link)
+        .env("ZAUN_LIVE_LOUNGE", lounge.to_b64())
+        .env("ZAUN_LIVE_NATIVE", &native)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut node_pace = node.stdin.take().unwrap();
+    let node_said = lines_of(&mut node, "node");
+    let node_member = wait_line(&node_said, "Node")
+        .strip_prefix("me ")
+        .unwrap()
+        .to_owned();
+    assert_eq!(wait_line(&node_said, "Node"), "in voice");
+    // The two members other than `me`, sorted, as the scripts list them.
+    let others = |me: &str| {
+        let mut o = vec![
+            browser_member.as_str(),
+            native.as_str(),
+            node_member.as_str(),
+        ];
+        o.retain(|m| *m != me);
+        o.sort_unstable();
+        o.join(",")
+    };
+    let from = |h: &Heard, member: &str| {
+        h.iter()
+            .find(|(m, _)| m.to_b64() == member)
+            .map_or(0, |(_, n)| *n)
+    };
+
+    // The browser has a connection to each of the other two.
+    writeln!(page_pace, "connected").unwrap();
+    let (line, _) = with_owner(&page_said, true);
+    assert_eq!(line, format!("connected {}", others(&browser_member)));
+
+    // The native member hears the browser and Node.
+    let heard = pump(&[&owner_voice], &[&owner_voice], 30_000, |h| {
+        from(&h[0], &browser_member) > 25 && from(&h[0], &node_member) > 25
+    });
+    assert!(
+        from(&heard[0], &browser_member) > 25 && from(&heard[0], &node_member) > 25,
+        "the native member heard both: {heard:?}"
+    );
+
+    // Node hears the native member and the browser, and every native frame opened to what
+    // was sent.
+    writeln!(node_pace, "heard").unwrap();
+    let (line, _) = with_owner(&node_said, true);
+    assert_eq!(line, format!("heard {} wrong 0", others(&node_member)));
+
+    // The browser hears the native member: Node is quiet, so every frame it opens now is the
+    // native member's.
+    writeln!(node_pace, "quiet").unwrap();
+    assert_eq!(with_owner(&node_said, true).0, "quiet");
+    pump(&[&owner_voice], &[&owner_voice], 500, |_| false);
+    writeln!(page_pace, "count native").unwrap();
+    let (line, heard) = with_owner(&page_said, true);
+    assert_eq!(line, "counted native");
+    assert_eq!(from(&heard, &node_member), 0, "Node was quiet meanwhile");
+
+    // The browser hears Node: the native member is quiet, so every frame it opens now is
+    // Node's.
+    writeln!(node_pace, "speak").unwrap();
+    assert_eq!(with_owner(&node_said, false).0, "speaking");
+    writeln!(page_pace, "count node").unwrap();
+    let (line, heard) = with_owner(&page_said, false);
+    assert_eq!(line, "counted node");
+    assert!(from(&heard, &node_member) > 0, "Node spoke meanwhile");
+
+    // Not one frame failed to open anywhere, through the joins and since.
+    assert_eq!(
+        owner_voice.frames_refused(),
+        0,
+        "every frame opened natively"
+    );
+    writeln!(node_pace, "leave").unwrap();
+    assert_eq!(
+        with_owner(&node_said, true).0,
+        "left refused 0 wrong 0",
+        "every frame opened in Node"
+    );
+    assert_eq!(wait_line(&node_said, "Node"), "done");
+    writeln!(page_pace, "leave").unwrap();
+    assert_eq!(
+        with_owner(&page_said, true).0,
+        "left refused 0",
+        "every frame opened in the browser"
+    );
+    assert_eq!(wait_line(&page_said, "the browser"), "done");
+    assert!(page.wait().unwrap().success());
+    assert!(node.wait().unwrap().success());
+    assert_eq!(
+        owner_voice.frames_refused(),
+        0,
+        "every frame opened natively"
+    );
+    drop(owner_voice);
+    owner.close();
+    host.stop();
+}

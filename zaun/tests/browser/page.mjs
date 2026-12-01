@@ -100,6 +100,50 @@ const steps = {
     await closing;
   },
 
+  // A member in a voice channel with a native member and a Node member, relayed only: a tone
+  // goes out to both, and the frames that open here are counted while the test lets only one
+  // of them speak at a time.
+  async mixed({ tunnel, smp, link, lounge }) {
+    const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
+    const community = await client.join(link, "Browser member");
+    say(`me ${community.me.id}`);
+    const ctx = new AudioContext();
+    const tone = ctx.createOscillator();
+    const out = ctx.createMediaStreamDestination();
+    tone.connect(out);
+    tone.start();
+    const voice = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0] });
+    const connected = new Set();
+    voice.on("connected", ({ member }) => connected.add(member.id));
+    voice.on("track", ({ stream }) => {
+      const a = new Audio();
+      a.srcObject = stream;
+      a.play().catch(() => {});
+    });
+    voice.on("warning", ({ detail }) => console.error(`voice warning: ${detail}`));
+    say("in voice");
+
+    await hear("connected");
+    await until(() => connected.size >= 2, 30000, () => `two connections (${[...connected].join(",")})`);
+    say(`connected ${[...connected].sort().join(",")}`);
+    for (const who of ["native", "node"]) {
+      await hear(`count ${who}`);
+      const before = voice.stats().received;
+      await until(
+        () => voice.stats().received > before + 50,
+        30000,
+        () => `frames while only ${who} speaks (${JSON.stringify(voice.stats())})`,
+      );
+      say(`counted ${who}`);
+    }
+
+    await hear("leave");
+    const { refused } = voice.stats();
+    await voice.disconnect();
+    say(`left refused ${refused}`);
+    await client.close();
+  },
+
   // A host whose TURN relay refuses the credential: the join fails and says nothing of it.
   async refused({ tunnel, smp, link, lounge }) {
     const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });

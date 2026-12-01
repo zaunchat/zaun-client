@@ -476,3 +476,260 @@ fn a_node_member_talks_in_voice_through_the_turn_relay_only() {
     owner.close();
     host.stop();
 }
+
+/// The packets of a one-stream Ogg file, headers included, read page by page (RFC 3533): the
+/// test's own reading, so it does not lean on the reader `play` uses.
+fn ogg_packets(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let (mut packets, mut partial, mut at) = (Vec::new(), Vec::new(), 0);
+    while at < bytes.len() {
+        assert_eq!(&bytes[at..at + 4], b"OggS", "an Ogg page at {at}");
+        let segments = usize::from(bytes[at + 26]);
+        let mut body = at + 27 + segments;
+        for &lace in &bytes[at + 27..at + 27 + segments] {
+            let lace = usize::from(lace);
+            partial.extend_from_slice(&bytes[body..body + lace]);
+            body += lace;
+            if lace < 255 {
+                packets.push(std::mem::take(&mut partial));
+            }
+        }
+        at = body;
+    }
+    packets
+}
+
+/// Node's frames as `v` opens them for `ms`: markers counted, the rest kept in order.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test waits on the wall clock"
+)]
+fn listen_to(
+    v: &zaun_client::VoiceSession,
+    member: &str,
+    ms: u64,
+    markers: &mut u32,
+    heard: &mut Vec<Vec<u8>>,
+) {
+    let end = std::time::Instant::now() + Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        if let Some(zaun_client::VoiceEvent::Audio { member: m, frame }) =
+            v.next_event(Duration::from_millis(20))
+            && m.to_b64() == member
+        {
+            if frame.starts_with(b"\xfczaun marker ") {
+                *markers += 1;
+            } else {
+                heard.push(frame);
+            }
+        }
+    }
+}
+
+/// A three-second 440 Hz tone as Ogg Opus in 20 ms packets, made by ffmpeg, and its audio
+/// packets (the two header packets dropped).
+fn opus_tone(dir: &Path) -> (std::path::PathBuf, Vec<Vec<u8>>) {
+    let path = dir.join("tone.opus");
+    let made = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi"])
+        .args([
+            "-i",
+            "sine=frequency=440:duration=3",
+            "-ac",
+            "1",
+            "-c:a",
+            "libopus",
+        ])
+        .args([
+            "-b:a",
+            "32k",
+            "-frame_duration",
+            "20",
+            "-application",
+            "audio",
+        ])
+        .arg(&path)
+        .status()
+        .expect("ffmpeg with libopus on PATH");
+    assert!(made.success(), "ffmpeg made the file");
+    let mut packets = ogg_packets(&std::fs::read(&path).unwrap());
+    assert!(packets[0].starts_with(b"OpusHead") && packets[1].starts_with(b"OpusTags"));
+    packets.drain(..2);
+    // ffprobe counts the same audio packets (a packet with side data ends its line in a comma).
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "packet=size",
+        ])
+        .args(["-of", "csv=p=0"])
+        .arg(&path)
+        .output()
+        .expect("ffprobe on PATH");
+    let sizes: Vec<usize> = String::from_utf8(probe.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(',').next().unwrap().trim().parse().unwrap())
+        .collect();
+    assert_eq!(
+        sizes,
+        packets.iter().map(Vec::len).collect::<Vec<_>>(),
+        "ffprobe reads the same packets"
+    );
+    assert!(packets.len() >= 150, "three seconds of 20 ms packets");
+    (path, packets)
+}
+
+#[test]
+#[ignore = "needs a local smp-server and coturn (ZAUN_LIVE_SMP, ZAUN_LIVE_TURN), ffmpeg with libopus and ffprobe, Node.js with werift, and the built JS package"]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test waits on the wall clock"
+)]
+fn a_node_member_plays_an_ogg_opus_file_and_a_native_member_hears_every_packet() {
+    use zaun_client::protocol::command::object::{IcePolicy, IceServer};
+    use zaun_client::protocol::model::ChannelKind;
+    use zaun_community_engine::VoiceConfig;
+
+    let smp = local_smp().expect("set ZAUN_LIVE_SMP");
+    let turn = std::env::var("ZAUN_LIVE_TURN").expect("set ZAUN_LIVE_TURN");
+    assert!(turn.starts_with("turn:127.0.0.1:"), "a local relay only");
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("pkg/node/zaun_client.js");
+    assert!(pkg.exists(), "run scripts/build-zaun-js.sh first");
+    let dir = tempfile::tempdir().unwrap();
+    let (file, packets) = opus_tone(dir.path());
+    let host_key = SecretKey::generate().unwrap();
+    let host_public = host_key.public_key();
+    let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
+    let mut config = HostConfig::new(
+        dir.path().join("host"),
+        host_key,
+        passphrase,
+        vec![smp.clone()],
+    );
+    config.creation = CreationPolicy::Open;
+    config.voice = Some(VoiceConfig {
+        mesh_max: 8,
+        ice_servers: vec![IceServer {
+            urls: vec![turn],
+            username: Some("zaun".into()),
+            credential: Some("test-only".into()),
+        }],
+        ice_policy: IcePolicy::Relay,
+    });
+    let host = Host::start(config).unwrap();
+    let owner = Client::builder(dir.path().join("owner"))
+        .name("Owner")
+        .key("zaun-client-live-test-only")
+        .relay(&smp)
+        .log(std::io::sink())
+        .start()
+        .unwrap();
+    let id = owner
+        .create_community(host.address(), host_public, "Node player", "Owner")
+        .unwrap()
+        .id();
+    wait(&owner, 60, "Ready", |e| {
+        matches!(e, Event::Ready(c) if c.id() == id).then_some(())
+    });
+    let lounge = owner
+        .community(id)
+        .create_channel("lounge", ChannelKind::Voice)
+        .unwrap()
+        .id();
+    let link = owner.community(id).create_invite(0, None).unwrap();
+    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+
+    let runtime = std::env::var("ZAUN_LIVE_JS_RUNTIME").unwrap_or_else(|_| "node".into());
+    let mut node = Command::new(runtime)
+        .arg("tests/js/live_play.mjs")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("ZAUN_LIVE_SMP", &smp)
+        .env("ZAUN_LIVE_LINK", &link)
+        .env("ZAUN_LIVE_LOUNGE", lounge.to_b64())
+        .env("ZAUN_LIVE_OPUS", &file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pace = node.stdin.take().unwrap();
+    let (lines, said) = std::sync::mpsc::channel();
+    let out = node.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            println!("node: {line}");
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = || {
+        said.recv_timeout(Duration::from_secs(90))
+            .expect("node ended early")
+    };
+    let me = next();
+    let member = me.strip_prefix("me ").unwrap().to_owned();
+    assert_eq!(next(), "in voice");
+
+    let mut markers = 0u32;
+    let mut heard: Vec<Vec<u8>> = Vec::new();
+    let listen = |ms: u64, markers: &mut u32, heard: &mut Vec<Vec<u8>>| {
+        listen_to(&owner_voice, &member, ms, markers, heard);
+    };
+    let start = std::time::Instant::now();
+    while markers < 10 && start.elapsed() < Duration::from_secs(30) {
+        listen(100, &mut markers, &mut heard);
+    }
+    assert!(
+        markers >= 10,
+        "the owner opened {markers} markers from Node"
+    );
+    writeln!(pace, "play").unwrap();
+
+    // The file plays in real time: about three seconds, then whatever is still in flight.
+    let mut played = None;
+    let start = std::time::Instant::now();
+    while played.is_none() && start.elapsed() < Duration::from_secs(30) {
+        listen(100, &mut markers, &mut heard);
+        played = said.try_recv().ok();
+    }
+    assert_eq!(
+        played,
+        Some(format!("played {}", packets.len())),
+        "play sent every packet of the file, sealed"
+    );
+    let start = std::time::Instant::now();
+    while heard.len() < packets.len() && start.elapsed() < Duration::from_secs(3) {
+        listen(100, &mut markers, &mut heard);
+    }
+    listen(500, &mut markers, &mut heard);
+    let first_difference = heard.iter().zip(&packets).position(|(h, p)| h != p);
+    assert!(
+        heard.len() == packets.len() && first_difference.is_none(),
+        "the owner heard {} of {} packets; first difference at {first_difference:?}",
+        heard.len(),
+        packets.len()
+    );
+    assert_eq!(owner_voice.frames_refused(), 0, "every Node frame opened");
+
+    writeln!(pace, "leave").unwrap();
+    assert_eq!(next(), "left refused 0");
+    assert_eq!(next(), "done");
+    let mut exited = None;
+    for _ in 0..100 {
+        exited = node.try_wait().unwrap();
+        if exited.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if exited.is_none() {
+        let _ = node.kill();
+    }
+    assert!(exited.is_some_and(|s| s.success()), "Node exited by itself");
+    owner_voice.leave().unwrap();
+    owner.close();
+    host.stop();
+}
