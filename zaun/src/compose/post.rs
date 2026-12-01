@@ -106,7 +106,7 @@ impl Client {
         o: &MessageOptions,
     ) -> Result<(message::Sent, Vec<Embed>)> {
         let plan = plan(o)?;
-        embed::allowed(self.data(&community).as_ref(), &plan.shapes)?;
+        self.with_cache(|cache| embed::allowed(cache.get(&community), &plan.shapes))?;
         let mut ids = Vec::with_capacity(plan.sources.len());
         for source in &plan.sources {
             ids.push(match source {
@@ -165,7 +165,7 @@ impl Client {
         let mut body = json!({ "message_id": msg.to_b64(), "content": content });
         if let Some(e) = &embeds {
             embed::check(e, attachments)?;
-            embed::allowed(self.data(&community).as_ref(), e)?;
+            self.with_cache(|cache| embed::allowed(cache.get(&community), e))?;
             body["embeds"] = json_of(e)?;
         }
         self.command_json::<message::Edit>(community, Some(channel), body)?;

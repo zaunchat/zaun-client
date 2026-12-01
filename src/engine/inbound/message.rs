@@ -62,7 +62,7 @@ impl<A: AgentPort> Engine<A> {
                     continue;
                 }
             };
-            receipt |= asks_receipt(&msg.event);
+            receipt |= asks_receipt(&msg.event) && !self.is_data_event(&msg.event);
             if let Err(e) = self.refresh_friend_range(friend, &msg) {
                 self.log
                     .line(format_args!("a friend's range not kept: {}", e.detail));

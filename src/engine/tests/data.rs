@@ -96,6 +96,7 @@ fn received_data_under_a_registered_tag_is_told_and_makes_no_item() {
     assert_eq!(data, [&want]);
     assert_eq!(history(&mut t, ChatRef::Direct(bob)), before);
     assert_eq!(t.e.state.friends[&bob].unread, 0);
+    assert_eq!(t.acks(), vec![(1, None)], "no item, so no receipt");
 }
 
 #[test]
@@ -107,6 +108,11 @@ fn an_unregistered_tag_still_arrives_as_its_fallback_text() {
     let [m] = messages(&out).try_into().unwrap();
     assert_eq!(m.body, MessageBody::Text("a poll".into()));
     assert!(!out.iter().any(|e| matches!(e, Event::Data { .. })));
+    assert_eq!(
+        t.acks(),
+        vec![(1, Some(Vec::new()))],
+        "a message keeps its receipt"
+    );
 }
 
 #[test]

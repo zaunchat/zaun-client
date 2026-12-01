@@ -6,6 +6,10 @@
 //! cargo test -p zaun-client --test live -- --ignored --nocapture
 //! ```
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the step timings and log stamps read the real clock"
+)]
 
 use std::path::Path;
 use std::time::Duration;
@@ -32,9 +36,48 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
         .name(name)
         .key("zaun-client-live-test-only")
         .relay(smp)
-        .log(std::io::sink())
+        .log(timed_log(name))
         .start()
         .unwrap()
+}
+
+/// With `ZAUN_LIVE_TIMING` and `LIVE_DIR` set, the SimpleX log of client `name` goes to
+/// `$LIVE_DIR/<name>.<n>.log`, each line stamped with the ms since the epoch; else nowhere.
+fn timed_log(name: &str) -> Box<dyn std::io::Write + Send> {
+    struct Stamped(std::fs::File, bool);
+    impl std::io::Write for Stamped {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            for line in buf.split_inclusive(|b| *b == b'\n') {
+                if self.1 {
+                    let ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis());
+                    write!(self.0, "{ms} ")?;
+                }
+                self.0.write_all(line)?;
+                self.1 = line.ends_with(b"\n");
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let (Some(_), Some(dir)) = (
+        std::env::var_os("ZAUN_LIVE_TIMING"),
+        std::env::var_os("LIVE_DIR"),
+    ) else {
+        return Box::new(std::io::sink());
+    };
+    let mut n = 0;
+    let path = loop {
+        let p = Path::new(&dir).join(format!("{name}.{n}.log"));
+        if !p.exists() {
+            break p;
+        }
+        n += 1;
+    };
+    Box::new(Stamped(std::fs::File::create(path).unwrap(), true))
 }
 
 /// Waits up to `secs` for an event `pick` accepts, skipping others.
@@ -46,6 +89,39 @@ fn wait<T>(c: &Client, secs: u64, what: &str, mut pick: impl FnMut(Event) -> Opt
         }
     }
     panic!("no {what} within {secs} s");
+}
+
+/// Step timings for the slow-relay runner: `ZAUN_LIVE_TIMING=1` prints each step's wall time.
+struct Laps {
+    on: bool,
+    start: std::time::Instant,
+    last: std::time::Instant,
+}
+
+impl Laps {
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            on: std::env::var_os("ZAUN_LIVE_TIMING").is_some(),
+            start: now,
+            last: now,
+        }
+    }
+
+    fn lap(&mut self, what: &str) {
+        let now = std::time::Instant::now();
+        if self.on {
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            eprintln!(
+                "TIMING {what:<28} {:>7} ms (total {:>7} ms) at {epoch}",
+                (now - self.last).as_millis(),
+                (now - self.start).as_millis()
+            );
+        }
+        self.last = now;
+    }
 }
 
 fn ready(c: &Client, community: &Community) {
@@ -69,21 +145,30 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
         vec![smp.clone()],
     );
     config.creation = CreationPolicy::Open;
+    if std::env::var_os("ZAUN_LIVE_HOST_DEBUG").is_some() {
+        config.log_level = zaun_host::log::Level::Debug;
+    }
     let host = Host::start(config).unwrap();
+    let mut t = Laps::new();
 
     // The owner creates the community; it comes back loaded.
     let owner = client(dir.path(), "owner", &smp);
+    t.lap("owner start");
     let community = owner
         .create_community(host.address(), host_public, "Live", "Owner")
         .unwrap();
+    t.lap("create_community");
     assert_eq!(community.name(), "Live");
     assert!(community.is_owner());
     let general = community.channels()[0].clone();
 
     // A member joins with an invitation.
     let link = community.create_invite(0, None).unwrap();
+    t.lap("create_invite");
     let member = client(dir.path(), "member", &smp);
+    t.lap("member start");
     let joined = member.join(&link, "Member").unwrap();
+    t.lap("join");
     assert_eq!(joined, community);
     assert_eq!(
         joined.channel_by_name(&general.name()),
@@ -96,6 +181,7 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
         .channel(general.id())
         .send("hello from the member")
         .unwrap();
+    t.lap("member send");
     let m = wait(&owner, 30, "the member's post", |e| match e {
         Event::MessageCreate(m) if m.id() == sent.id() => Some(m),
         _ => None,
@@ -104,50 +190,66 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
         (m.author().id(), m.content()),
         (me.id(), "hello from the member")
     );
+    t.lap("owner sees post");
     assert_eq!(m.author().display_name(), "Member");
     m.reply("welcome").unwrap();
+    t.lap("owner reply");
     wait(&member, 30, "the owner's reply", |e| match e {
         Event::MessageCreate(r) if r.reply_to() == Some(m.id()) => Some(()),
         _ => None,
     });
+    t.lap("member sees reply");
     let history = joined.channel(general.id()).messages(None, 10).unwrap();
+    t.lap("history");
     assert!(history.iter().any(|h| h.content() == "welcome"));
 
     // Roles: the cache's permission view follows the host's events.
     assert_eq!(community.fetch_members().unwrap().len(), 2);
+    t.lap("fetch_members");
     let mods = community
         .create_role("mods", Permissions::KICK_MEMBERS)
         .unwrap();
+    t.lap("create_role");
     assert!(!me.can(Permissions::KICK_MEMBERS, None));
     community.member(me.id()).add_role(&mods).unwrap();
+    t.lap("add_role");
     wait(&member, 30, "the role update", |e| match e {
         Event::MemberUpdate(m) if m == me => me.can(Permissions::KICK_MEMBERS, None).then_some(()),
         _ => None,
     });
+    t.lap("member sees role");
     assert_eq!(me.roles().iter().filter(|r| r.name() == "mods").count(), 1);
     let news = community
         .create_channel("news", ChannelKind::Announcement)
         .unwrap();
+    t.lap("create_channel");
     assert_eq!(news.name(), "news");
 
     // The member restarts and reconnects from its saved state.
     member.close();
     drop((member, joined, me));
+    t.lap("member close");
     let member = client(dir.path(), "member", &smp);
+    t.lap("member restart");
     ready(&member, &community);
+    t.lap("member ready after restart");
     assert_eq!(member.communities(), vec![member.community(community.id())]);
     let back = member.community(community.id());
     let me = back.me().unwrap();
     back.channel(general.id()).send("back again").unwrap();
+    t.lap("send after restart");
 
     // The owner kicks the member, who forgets the community.
     community.member(me.id()).kick(Some("test over")).unwrap();
+    t.lap("kick");
     wait(&member, 30, "the removal", |e| {
         matches!(e, Event::CommunityDelete { community: c, .. } if c == back).then_some(())
     });
+    t.lap("member sees removal");
     assert!(member.communities().is_empty());
     owner.close();
     member.close();
+    t.lap("clients close");
     host.stop();
 }
 
