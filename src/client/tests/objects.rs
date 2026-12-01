@@ -6,8 +6,8 @@ use crate::chat::{ChatEvent, ChatMessage};
 use crate::client::{Chat, Error, Event, Friend};
 use crate::engine::agent_port::{AgentEvent, ConnId};
 use crate::engine::tests::{Dir, FakeAgent, x_info};
+use crate::types::RequestKind;
 use crate::types::model::Membership;
-use crate::types::{Request, RequestKind};
 
 const ADDRESS: &str = "simplex:/contact#/?v=6-8&smp=smp%3A%2F%2FAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE%3D%40fake.test%2F-FWjHkx7I4TOSuF3q4l2S4jD2BgprZRG%23%2F%3Fv%3D1-4%26dh%3DMCowBQYDK2VuAyEAQWIOFJ7ZTMqTFfTsHuyRYNDwszkpHQfRxObZXAWAIRU%253D%26q%3Dc";
 
@@ -32,15 +32,18 @@ fn friend_added(client: &crate::client::Client) -> Friend {
 #[test]
 fn a_request_object_accepts_and_the_requester_becomes_a_friend() {
     let dir = Dir::new();
-    let (client, smp) = start(builder(&dir), FakeAgent::default());
-    client.request(Request::CreateAddress).unwrap();
     let (address, friend) = (ConnId(1), ConnId(2));
-    smp.send(AgentEvent::Address {
+    // The agent says the address is made only after making it: a request queued by the test
+    // could otherwise reach the engine after the event.
+    let mut agent = FakeAgent::default();
+    agent.on_address = vec![AgentEvent::Address {
         conn: address,
         full: ADDRESS.into(),
         short: None,
-    })
-    .unwrap();
+    }];
+    let b = builder(&dir).timeout(std::time::Duration::from_secs(10));
+    let (client, smp) = start(b, agent);
+    client.create_address().unwrap();
     let conn_info = contact("carol");
     let invitation = vec![5];
     smp.send(AgentEvent::Req {
@@ -55,6 +58,14 @@ fn a_request_object_accepts_and_the_requester_becomes_a_friend() {
     };
     assert_eq!(req.name(), "carol");
     req.accept().unwrap();
+    // `accept` only queues the request: wait until the engine made the connection, or the
+    // network events below could reach it first and name a connection it does not know.
+    let mut tries = 0;
+    while client.friends().is_empty() {
+        tries += 1;
+        assert!(tries < 1_000, "the accept was never processed within 5 s");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let conn_info = x_info("carol");
     smp.send(AgentEvent::Info {
         conn: friend,

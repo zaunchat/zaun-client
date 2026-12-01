@@ -89,9 +89,12 @@ fn certificate_request_is_answered_with_an_empty_certificate() {
 
 #[test]
 fn client_offers_no_alpn_when_none_is_given_and_reports_none() {
+    // The server echoes until the client's close_notify, so the close never races its
+    // shutdown.
     let (client, server) = start(
         MockOpts {
             alpn: None,
+            echo: true,
             ..MockOpts::default()
         },
         0,

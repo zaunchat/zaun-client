@@ -77,8 +77,15 @@ fn a_relay_cannot_resync_a_confirmed_connection_with_its_own_header_key() {
     talk(&mut a, &mut b, ca, cb);
     // An honest re-sync between the two still works.
     a.agent.synchronize_ratchet(&mut a.store, ca, true).unwrap();
+    // The agreement is seen in the events: on a busy machine `Agreed` can turn `Ok` between
+    // two looks at the state.
     pump(&mut [&mut a, &mut b], WAIT, |n| {
-        (state(n[0], ca) == SyncState::Agreed).then_some(())
+        n[0].events
+            .iter()
+            .any(|e| {
+                matches!(e, AgentEvent::RatchetSync { conn, state: SyncState::Agreed } if *conn == ca)
+            })
+            .then_some(())
     });
     settle(&mut a, &mut b, ca, cb);
     assert_ne!(ad(&a, ca), before);

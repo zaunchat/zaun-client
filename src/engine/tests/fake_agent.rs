@@ -72,6 +72,8 @@ pub struct FakeAgent {
     pub on_subscribe: Vec<AgentEvent>,
     /// Events `create_invitation` queues, one per call.
     pub on_invitation: Vec<AgentEvent>,
+    /// Events the agent sends once an address is made, as the network would.
+    pub on_address: Vec<AgentEvent>,
     /// What `ratchet_ad` answers.
     pub ratchet_ad: Vec<u8>,
     /// The PQ flag of each `join` and `accept_request`, in order.
@@ -134,7 +136,9 @@ impl AgentPort for FakeAgent {
         user_data: Vec<u8>,
     ) -> Result<ConnId, AgentFailure> {
         self.calls.push(Call::CreateAddress { short, user_data });
-        self.conn()
+        let conn = self.conn()?;
+        self.queued.append(&mut self.on_address);
+        Ok(conn)
     }
 
     fn create_group_address(

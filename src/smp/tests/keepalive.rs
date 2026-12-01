@@ -63,7 +63,17 @@ fn healthy_connection_answers_every_ping_and_stays_up() {
 
 #[test]
 fn a_timeout_does_not_count_when_the_server_sent_anything_after_the_command() {
-    let rig = rig(keepalive(), 23);
+    // Wider windows than `keepalive()`: the pushes come every ~9 ms, and a loaded machine
+    // must not starve this thread for two whole timeouts in a row.
+    let rig = rig(
+        ConnConfig {
+            ping_interval: MS(30),
+            command_timeout: MS(100),
+            max_timeouts: 2,
+            ..calm()
+        },
+        23,
+    );
     let peer = rig.up();
     let clock = SystemClock::new();
     let end = clock.now_ms() + 500;
