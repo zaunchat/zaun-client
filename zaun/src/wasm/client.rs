@@ -3,13 +3,14 @@
 
 use std::rc::Rc;
 
+use command::object::Embed;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use zaun_community_protocol::client::member::InvitePayload;
 use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
-use zaun_community_protocol::command::object::Embed;
+use zaun_community_protocol::command::{self, Body};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
 
@@ -304,7 +305,7 @@ impl ZaunClient {
         self.in_channel(
             community,
             channel,
-            "message.send",
+            <command::message::Send as Body>::NAME,
             json!({ "content": content }),
         )
     }
@@ -319,7 +320,12 @@ impl ZaunClient {
         content: &str,
     ) -> js_sys::Promise {
         let body = json!({ "content": content, "reply_to": to });
-        self.in_channel(community, channel, "message.send", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::Send as Body>::NAME,
+            body,
+        )
     }
 
     /// Replaces the text of one of this member's messages.
@@ -332,7 +338,12 @@ impl ZaunClient {
         content: &str,
     ) -> js_sys::Promise {
         let body = json!({ "message_id": message, "content": content });
-        self.in_channel(community, channel, "message.edit", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::Edit as Body>::NAME,
+            body,
+        )
     }
 
     /// Checks `embeds` (the protocol's shape; a picture not uploaded yet may name any
@@ -359,7 +370,12 @@ impl ZaunClient {
         let checked = id::<CommunityId>(community, "community")
             .and_then(|c| self.embeds_for(c, &body["embeds"]));
         match checked {
-            Ok(_) => self.in_channel(community, channel, "message.send", body),
+            Ok(_) => self.in_channel(
+                community,
+                channel,
+                <command::message::Send as Body>::NAME,
+                body,
+            ),
             Err(e) => rejected(&e),
         }
     }
@@ -382,7 +398,12 @@ impl ZaunClient {
         let checked = id::<CommunityId>(community, "community")
             .and_then(|c| self.embeds_for(c, &edit["embeds"]));
         match checked {
-            Ok(_) => self.in_channel(community, channel, "message.edit", body),
+            Ok(_) => self.in_channel(
+                community,
+                channel,
+                <command::message::Edit as Body>::NAME,
+                body,
+            ),
             Err(e) => rejected(&e),
         }
     }
@@ -391,7 +412,12 @@ impl ZaunClient {
     #[wasm_bindgen(js_name = deleteMessage, unchecked_return_type = "Promise<any>")]
     pub fn delete_message(&self, community: &str, channel: &str, message: &str) -> js_sys::Promise {
         let body = json!({ "message_id": message });
-        self.in_channel(community, channel, "message.delete", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::Delete as Body>::NAME,
+            body,
+        )
     }
 
     /// Adds `emoji` to a message as this member.
@@ -404,7 +430,12 @@ impl ZaunClient {
         emoji: &str,
     ) -> js_sys::Promise {
         let body = json!({ "message_id": message, "emoji": emoji });
-        self.in_channel(community, channel, "message.reaction.add", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::ReactionAdd as Body>::NAME,
+            body,
+        )
     }
 
     /// Takes this member's `emoji` off a message.
@@ -417,7 +448,12 @@ impl ZaunClient {
         emoji: &str,
     ) -> js_sys::Promise {
         let body = json!({ "message_id": message, "emoji": emoji });
-        self.in_channel(community, channel, "message.reaction.remove", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::ReactionRemove as Body>::NAME,
+            body,
+        )
     }
 
     /// A page of `channel`'s messages before sequence `before` (the newest without it).
@@ -430,7 +466,12 @@ impl ZaunClient {
         limit: u32,
     ) -> js_sys::Promise {
         let body = json!({ "before": before.map(whole), "limit": limit });
-        self.in_channel(community, channel, "message.history", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::History as Body>::NAME,
+            body,
+        )
     }
 
     /// Loads every member into the cache, a page at a time; resolves with how many.
@@ -446,7 +487,14 @@ impl ZaunClient {
             let mut total = 0u32;
             loop {
                 let body = json!({ "after": after, "limit": 100 });
-                let page = JsFuture::from(named(&shared, c, None, "member.list", body)).await?;
+                let page = JsFuture::from(named(
+                    &shared,
+                    c,
+                    None,
+                    <command::member::List as Body>::NAME,
+                    body,
+                ))
+                .await?;
                 let page = from_js(&page);
                 let members = page["members"].as_array().cloned().unwrap_or_default();
                 total += u32::try_from(members.len()).unwrap_or(0);
@@ -454,10 +502,7 @@ impl ZaunClient {
                     && let Some(community) = cache.get_mut(&c)
                 {
                     for m in members {
-                        if let Ok(m) = serde_json::from_value::<
-                            zaun_community_protocol::command::object::Member,
-                        >(m)
-                        {
+                        if let Ok(m) = serde_json::from_value::<command::object::Member>(m) {
                             community.members.insert(m.member_id, m);
                         }
                     }
@@ -480,14 +525,18 @@ impl ZaunClient {
         remove: Vec<String>,
     ) -> js_sys::Promise {
         let body = json!({ "member_id": member, "add": add, "remove": remove });
-        self.in_community(community, "member.roles.update", body)
+        self.in_community(
+            community,
+            <command::member::RolesUpdate as Body>::NAME,
+            body,
+        )
     }
 
     /// Removes `member`; they may join again with a new invitation.
     #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
     pub fn kick(&self, community: &str, member: &str, reason: Option<String>) -> js_sys::Promise {
         let body = json!({ "member_id": member, "reason": reason });
-        self.in_community(community, "member.kick", body)
+        self.in_community(community, <command::member::Kick as Body>::NAME, body)
     }
 
     /// Removes `member` and keeps them out.
@@ -496,7 +545,7 @@ impl ZaunClient {
         let body = json!({
             "member_id": member, "reason": reason, "delete_messages_s": 0, "revoke_invites": false,
         });
-        self.in_community(community, "member.ban", body)
+        self.in_community(community, <command::member::BanMember as Body>::NAME, body)
     }
 
     /// Times `member` out until `untilMs` (ms since the epoch), or lifts it with `null`.
@@ -509,13 +558,17 @@ impl ZaunClient {
         reason: Option<String>,
     ) -> js_sys::Promise {
         let body = json!({ "member_id": member, "until": until_ms.map(whole), "reason": reason });
-        self.in_community(community, "member.timeout", body)
+        self.in_community(community, <command::member::Timeout as Body>::NAME, body)
     }
 
     /// Leaves `community`; `removed` follows and it is forgotten.
     #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
     pub fn leave(&self, community: &str) -> js_sys::Promise {
-        self.in_community(community, "community.leave", json!({}))
+        self.in_community(
+            community,
+            <command::community::Leave as Body>::NAME,
+            json!({}),
+        )
     }
 
     /// Creates a channel: `kind` is `"text"`, `"announcement"`, `"voice"` or `"category"`.
@@ -529,27 +582,36 @@ impl ZaunClient {
     ) -> js_sys::Promise {
         // The protocol writes a kind as `{"t": "text"}`.
         let body = json!({ "kind": { "t": kind }, "name": name, "parent_id": parent });
-        self.in_community(community, "channel.create", body)
+        self.in_community(community, <command::channel::Create as Body>::NAME, body)
     }
 
     /// Deletes a channel or category.
     #[wasm_bindgen(js_name = deleteChannel, unchecked_return_type = "Promise<any>")]
     pub fn delete_channel(&self, community: &str, channel: &str) -> js_sys::Promise {
         let body = json!({ "channel_id": channel });
-        self.in_channel(community, channel, "channel.delete", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::channel::Delete as Body>::NAME,
+            body,
+        )
     }
 
     /// Creates a role with `permissions` as a decimal string of permission bits.
     #[wasm_bindgen(js_name = createRole, unchecked_return_type = "Promise<any>")]
     pub fn create_role(&self, community: &str, name: &str, permissions: &str) -> js_sys::Promise {
         let body = json!({ "name": name, "permissions": permissions });
-        self.in_community(community, "role.create", body)
+        self.in_community(community, <command::role::Create as Body>::NAME, body)
     }
 
     /// Deletes a role.
     #[wasm_bindgen(js_name = deleteRole, unchecked_return_type = "Promise<any>")]
     pub fn delete_role(&self, community: &str, role: &str) -> js_sys::Promise {
-        self.in_community(community, "role.delete", json!({ "role_id": role }))
+        self.in_community(
+            community,
+            <command::role::Delete as Body>::NAME,
+            json!({ "role_id": role }),
+        )
     }
 
     /// Makes an invitation link for `maxUses` joins (0: no limit), expiring after
@@ -562,7 +624,7 @@ impl ZaunClient {
         expires_in_s: Option<f64>,
     ) -> js_sys::Promise {
         let body = json!({ "max_uses": max_uses, "expires_in_s": expires_in_s.map(whole) });
-        let p = self.in_community(community, "invite.create", body);
+        let p = self.in_community(community, <command::invite::Create as Body>::NAME, body);
         wasm_bindgen_futures::future_to_promise(async move {
             let created = JsFuture::from(p).await?;
             js_sys::Reflect::get(&created, &"link".into())
@@ -683,7 +745,7 @@ impl ZaunClient {
                     .map_err(|e| error(&e))?;
             }
             let sha3_256 = zaun_community_protocol::crypto::content_hash(&bytes).to_vec();
-            let body = zaun_community_protocol::command::attachment::Upload {
+            let body = command::attachment::Upload {
                 name,
                 size,
                 mime,
@@ -725,7 +787,12 @@ impl ZaunClient {
         attachments: Vec<String>,
     ) -> js_sys::Promise {
         let body = json!({ "content": content, "attachments": attachments });
-        self.in_channel(community, channel, "message.send", body)
+        self.in_channel(
+            community,
+            channel,
+            <command::message::Send as Body>::NAME,
+            body,
+        )
     }
 
     /// Downloads one of a message's `attachments` (as the `message` event carries it) and
@@ -738,11 +805,10 @@ impl ZaunClient {
             Ok(t) => t,
             Err(e) => return rejected(&e),
         };
-        let a: zaun_community_protocol::command::object::Attachment =
-            match serde_json::from_value(from_js(&attachment)) {
-                Ok(a) => a,
-                Err(_) => return rejected(&failure("bad_argument", "not an attachment")),
-            };
+        let a: command::object::Attachment = match serde_json::from_value(from_js(&attachment)) {
+            Ok(a) => a,
+            Err(_) => return rejected(&failure("bad_argument", "not an attachment")),
+        };
         let shared = Rc::clone(&self.shared);
         wasm_bindgen_futures::future_to_promise(async move {
             let id = a.attachment_id;
@@ -769,7 +835,7 @@ impl ZaunClient {
                 shared.transfer_timeout_ms,
                 "the download",
             );
-            let body = zaun_community_protocol::command::attachment::Download { attachment_id: id };
+            let body = command::attachment::Download { attachment_id: id };
             let checked = match shared.command(c, Some(ch), body).await {
                 Ok(h) if h.size == expected.0 && h.sha3_256 == expected.1 => Ok(()),
                 Ok(_) => Err(error(&Error::Transfer(
@@ -842,7 +908,7 @@ impl ZaunClient {
         }
         wasm_bindgen_futures::future_to_promise(async move {
             for community in left {
-                let leave = zaun_community_protocol::command::voice::Leave {};
+                let leave = command::voice::Leave {};
                 let _ = shared.command_within(community, None, leave, 3_000).await;
             }
             shared.stop();

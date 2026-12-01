@@ -65,6 +65,16 @@ const reply = await event(client, "messageCreate", (m) => m.replyTo === sent.id,
 say(`reply ${reply.content}`);
 if (reply.author.id !== owner) throw new Error("the reply is not the owner's");
 
+// A reaction on, then off: the host takes both commands and sends both events back.
+const onReply = (r) => r.message.id === reply.id && r.emoji === "👍";
+const added = event(client, "messageReactionAdd", onReply, 30000, "the reaction");
+await reply.react("👍");
+await added;
+const removed = event(client, "messageReactionRemove", onReply, 30000, "the reaction's removal");
+await reply.unreact("👍");
+await removed;
+say("reacted");
+
 // Attachments both ways: Node uploads and posts one, then downloads the owner's.
 const note = new TextEncoder().encode("a file from node");
 const posted = await general.send({ content: "with a file", files: [{ name: "note.txt", data: note }] });

@@ -5,12 +5,13 @@ use zaun_community_protocol::client::owner::{self, DescriptorContent};
 use zaun_community_protocol::client::{ClientEvent, Response, member};
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::command::{community, invite};
-use zaun_community_protocol::ids::{CommunityId, MemberId};
+use zaun_community_protocol::error_code::ErrorCode;
+use zaun_community_protocol::ids::{CommunityId, MemberId, RequestId};
 use zaun_community_protocol::signed::{ValidPair, validate_pair};
 
 use super::connect::{fail, fail_waiters};
 use super::run::Driver;
-use super::state::{Purpose, Waiter};
+use super::state::{Purpose, Resign, Waiter};
 use crate::cache::CommunityData;
 use crate::error::Error;
 use crate::error::refused;
@@ -85,9 +86,17 @@ impl Driver {
                 name,
                 key,
                 reply,
-            }) => match member::redeem_body(&inv, &key, challenge, name, now) {
+            }) => match member::redeem_body(&inv, &key, challenge, name.clone(), now) {
                 Ok(body) => match link.session.send(&body, Some(inv.community_id), None, now) {
-                    Ok(id) => Some((id, Waiter::Joined { key, reply })),
+                    Ok(id) => {
+                        let resign = Resign::Join {
+                            link: inv,
+                            name,
+                            challenge,
+                        };
+                        let resign = Some(resign);
+                        Some((id, Waiter::Joined { key, reply, resign }))
+                    }
                     Err(e) => {
                         let _ = reply.send(Err(Error::Protocol(e.to_string())));
                         None
@@ -114,25 +123,32 @@ impl Driver {
                     now,
                 )
                 .and_then(|g| {
-                    owner::create_body(&g, &key, challenge, display_name, now)
-                        .map(|body| (g.community_id(), body, genesis_pair(&g, now)))
+                    owner::create_body(&g, &key, challenge, display_name.clone(), now)
+                        .map(|body| (body, genesis_pair(&g, now), g))
                 });
                 match made {
-                    Ok((cid, body, pair)) => match link.session.send(&body, Some(cid), None, now) {
-                        Ok(id) => Some((
-                            id,
-                            Waiter::Created {
-                                root,
-                                key,
-                                pair,
-                                reply,
-                            },
-                        )),
-                        Err(e) => {
-                            let _ = reply.send(Err(Error::Protocol(e.to_string())));
-                            None
+                    Ok((body, pair, g)) => {
+                        match link.session.send(&body, Some(g.community_id()), None, now) {
+                            Ok(id) => Some((
+                                id,
+                                Waiter::Created {
+                                    root,
+                                    key,
+                                    pair,
+                                    reply,
+                                    resign: Some(Resign::Create {
+                                        genesis: Box::new(g),
+                                        display_name,
+                                        challenge,
+                                    }),
+                                },
+                            )),
+                            Err(e) => {
+                                let _ = reply.send(Err(Error::Protocol(e.to_string())));
+                                None
+                            }
                         }
-                    },
+                    }
                     Err(e) => {
                         let _ = reply.send(Err(Error::Protocol(e.to_string())));
                         None
@@ -159,11 +175,14 @@ impl Driver {
         else {
             return;
         };
+        let Some(waiter) = self.resigned(friend, waiter, &r) else {
+            return;
+        };
         match waiter {
             Waiter::User(tx) => {
                 let _ = tx.send(Ok(r));
             }
-            Waiter::Joined { key, reply } => {
+            Waiter::Joined { key, reply, .. } => {
                 let result = r
                     .decode::<invite::Redeem>()
                     .map_err(|e| refused("invite.redeem", e))
@@ -183,6 +202,7 @@ impl Driver {
                 key,
                 pair,
                 reply,
+                ..
             } => {
                 if let Some(link) = self.links.get_mut(&friend)
                     && let Some(pair) = pair
@@ -207,6 +227,76 @@ impl Driver {
                 made,
                 reply,
             } => self.handed_off(community, host, *made, &reply, &r),
+        }
+    }
+
+    /// A join or a creation refused for its registration while the session has since seen a
+    /// newer challenge (a host before 0.2.1 gave a resent hello one): signs again over that
+    /// one and sends a new request, once. Returns the waiter when nothing was resent.
+    fn resigned(&mut self, friend: i64, waiter: Waiter, r: &Response) -> Option<Waiter> {
+        let stale = matches!(&r.result, Err(e) if e.code == ErrorCode::InvalidSignature
+            && e.extras.object.as_deref() == Some("registration"));
+        let now = self.now();
+        let link = self.links.get_mut(&friend);
+        let (Some(link), true) = (link, stale) else {
+            return Some(waiter);
+        };
+        let Some(newest) = link.session.host_challenge() else {
+            return Some(waiter);
+        };
+        match waiter {
+            Waiter::Joined {
+                key,
+                reply,
+                resign:
+                    Some(Resign::Join {
+                        link: inv,
+                        name,
+                        challenge,
+                    }),
+            } if challenge != newest => {
+                let sent = member::redeem_body(&inv, &key, newest, name, now)
+                    .ok()
+                    .and_then(|b| {
+                        link.session
+                            .send(&b, Some(inv.community_id), None, now)
+                            .ok()
+                    });
+                let waiter = Waiter::Joined {
+                    key,
+                    reply,
+                    resign: None,
+                };
+                resent(link, sent, waiter)
+            }
+            Waiter::Created {
+                root,
+                key,
+                pair,
+                reply,
+                resign:
+                    Some(Resign::Create {
+                        genesis,
+                        display_name,
+                        challenge,
+                    }),
+            } if challenge != newest => {
+                let sent = owner::create_body(&genesis, &key, newest, display_name, now)
+                    .ok()
+                    .and_then(|b| {
+                        let c = Some(genesis.community_id());
+                        link.session.send(&b, c, None, now).ok()
+                    });
+                let waiter = Waiter::Created {
+                    root,
+                    key,
+                    pair,
+                    reply,
+                    resign: None,
+                };
+                resent(link, sent, waiter)
+            }
+            w => Some(w),
         }
     }
 
@@ -292,6 +382,21 @@ impl Driver {
                 link.loading += 1;
             }
         }
+    }
+}
+
+/// Files `waiter` under the resent request, or returns it when nothing could be sent.
+fn resent(
+    link: &mut super::state::Link,
+    sent: Option<RequestId>,
+    waiter: Waiter,
+) -> Option<Waiter> {
+    match sent {
+        Some(id) => {
+            link.waiters.insert(id, waiter);
+            None
+        }
+        None => Some(waiter),
     }
 }
 

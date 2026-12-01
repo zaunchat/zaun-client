@@ -120,6 +120,7 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
     assert_eq!(m.content(), "hello from node");
     m.reply("welcome node").unwrap();
     assert_eq!(next(), "reply welcome node");
+    assert_eq!(next(), "reacted");
 
     // Node's attachment reaches the owner intact; the owner's reaches Node.
     let attached = next();

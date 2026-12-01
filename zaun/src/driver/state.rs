@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::Sender;
 use zaun_community_protocol::client::member::InvitePayload;
-use zaun_community_protocol::client::owner::HostInfo;
+use zaun_community_protocol::client::owner::{Genesis, HostInfo};
 use zaun_community_protocol::client::{ClientError, Response, Session};
 use zaun_community_protocol::command::object::Attachment;
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::crypto::SecretKey;
 use zaun_community_protocol::ids::{
-    AttachmentId, ChannelId, CommunityId, HostId, MemberId, RequestId,
+    AttachmentId, Challenge, ChannelId, CommunityId, HostId, MemberId, RequestId,
 };
 use zaun_community_protocol::signed::{AcceptedState, ValidPair};
 
@@ -147,6 +147,7 @@ pub(crate) enum Waiter {
     Joined {
         key: SecretKey,
         reply: Sender<Result<CommunityId>>,
+        resign: Option<Resign>,
     },
     Created {
         root: SecretKey,
@@ -154,6 +155,7 @@ pub(crate) enum Waiter {
         /// The genesis pair, verified, for the link once the host answers.
         pair: Option<Box<ValidPair>>,
         reply: Sender<Result<CommunityId>>,
+        resign: Option<Resign>,
     },
     Snapshot(SnapshotPart),
     /// `migration.reauth` at a community's new host.
@@ -164,6 +166,22 @@ pub(crate) enum Waiter {
         host: HostInfo,
         made: Box<HandOff>,
         reply: Sender<Result<HandOff>>,
+    },
+}
+
+/// What a join or a creation needs to sign its registration again, once, over a newer
+/// challenge: a host before 0.2.1 answers a resent hello with a new one and refuses a
+/// registration over the first (§4.4).
+pub(crate) enum Resign {
+    Join {
+        link: Box<InvitePayload>,
+        name: String,
+        challenge: Challenge,
+    },
+    Create {
+        genesis: Box<Genesis>,
+        display_name: String,
+        challenge: Challenge,
     },
 }
 
