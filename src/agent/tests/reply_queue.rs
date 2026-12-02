@@ -54,6 +54,11 @@ fn a_join_deleted_while_its_reply_queue_is_being_made_deletes_that_queue() {
     let (mut a, mut b) = (r.node("a"), r.node("b"));
     let (_, short) = short_address(&mut a);
     let link = ConnectionLink::parse(&short).unwrap();
+    // `b` reaches its relay first: a join made before that sends nothing, so its delete has
+    // nothing out to clean up.
+    pump(&mut [&mut b], WAIT, |n| {
+        n[0].take(|e| matches!(e, AgentEvent::Up { .. }).then_some(()))
+    });
     let cb = b
         .agent
         .join(&mut b.store, &link, b"x".to_vec(), true)
@@ -72,6 +77,9 @@ fn a_join_through_a_short_address_sends_new_before_the_link_is_read() {
     let (mut a, mut b) = (r.node("a"), r.node("b"));
     let (_, short) = short_address(&mut a);
     let link = ConnectionLink::parse(&short).unwrap();
+    pump(&mut [&mut b], WAIT, |n| {
+        n[0].take(|e| matches!(e, AgentEvent::Up { .. }).then_some(()))
+    });
     let before = r.smp.count("NEW");
     b.agent
         .join(&mut b.store, &link, b"x".to_vec(), true)
