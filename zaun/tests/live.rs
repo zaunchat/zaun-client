@@ -158,7 +158,7 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
     let owner = client(dir.path(), "owner", &smp);
     t.lap("owner start");
     let community = owner
-        .create_community(host.address(), host_public, "Live", "Owner")
+        .create_community(host.address(), host_public.clone(), "Live", "Owner")
         .unwrap();
     t.lap("create_community");
     assert_eq!(community.name(), "Live");
@@ -269,14 +269,43 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
     back.channel(general.id()).send("back again").unwrap();
     t.lap("send after restart");
 
-    // The owner kicks the member, who forgets the community.
+    // A second community on the same host: both clients already know the host's address, and
+    // each community still gets its own connection.
+    let other = owner
+        .create_community(host.address(), host_public, "Second", "Owner")
+        .unwrap();
+    t.lap("second create_community");
+    let other_link = other.create_invite(0, None).unwrap();
+    let other_joined = member.join(&other_link, "Member").unwrap();
+    t.lap("second join");
+    assert_eq!(other_joined, other);
+    let other_general = other.channels()[0].clone();
+    let sent = other_joined
+        .channel(other_general.id())
+        .send("hello in the second")
+        .unwrap();
+    wait(&owner, 30, "the second post", |e| match e {
+        Event::MessageCreate(m) if m.id() == sent.id() => Some(()),
+        _ => None,
+    });
+    t.lap("second post seen");
+
+    // The owner kicks the member from the first, which the member forgets; the second stays.
     community.member(me.id()).kick(Some("test over")).unwrap();
     t.lap("kick");
     wait(&member, 30, "the removal", |e| {
         matches!(e, Event::CommunityDelete { community: c, .. } if c == back).then_some(())
     });
     t.lap("member sees removal");
-    assert!(member.communities().is_empty());
+    assert_eq!(member.communities(), vec![other_joined.clone()]);
+    let still = other_joined
+        .channel(other_general.id())
+        .send("still here")
+        .unwrap();
+    wait(&owner, 30, "a post after the kick", |e| match e {
+        Event::MessageCreate(m) if m.id() == still.id() => Some(()),
+        _ => None,
+    });
     owner.close();
     member.close();
     t.lap("clients close");

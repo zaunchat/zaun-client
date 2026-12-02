@@ -173,7 +173,9 @@ impl Driver {
             );
             return;
         }
-        if let Err(e) = self.sx.connect(address) {
+        // Always a new connection: each community is its own session with the host, and a
+        // second community on a host this client knows would otherwise get no connection.
+        if let Err(e) = self.sx.connect_new(address) {
             fail(purpose, Error::Simplex(e));
             return;
         }

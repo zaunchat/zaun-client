@@ -88,8 +88,9 @@ impl<A: AgentPort> Engine<A> {
             Request::Verify { friend, code } => self.verify(friend, &code),
             Request::CreateInvite => self.create_invite(false),
             Request::CreateIncognitoInvite => self.create_invite(true),
-            Request::Connect(link) => self.connect(&link, false),
-            Request::ConnectIncognito(link) => self.connect(&link, true),
+            Request::Connect(link) => self.connect(&link, false, false),
+            Request::ConnectNew(link) => self.connect(&link, false, true),
+            Request::ConnectIncognito(link) => self.connect(&link, true, false),
             Request::RemoveFriend(id) => self.remove_friend(id),
             Request::Send {
                 chat,

@@ -132,6 +132,7 @@ pub fn check(request: &Request) -> Result<(), Refusal> {
         | Request::ConnectIncognito(_)
         | Request::AcceptIncognito(_)
         | Request::Connect(_)
+        | Request::ConnectNew(_)
         | Request::Accept(_)
         | Request::Reject(_)
         | Request::CreateAddress

@@ -78,7 +78,9 @@ fn connect_error(e: AgentFailure) -> EngineError {
 }
 
 impl<A: AgentPort> Engine<A> {
-    pub(crate) fn connect(&mut self, text: &str, incognito: bool) -> Result<()> {
+    /// Connects through `text`; a link already joined is only read back unless `new`, which
+    /// makes another connection through an invitation or address (not a group or channel).
+    pub(crate) fn connect(&mut self, text: &str, incognito: bool, new: bool) -> Result<()> {
         let text = text.trim();
         if text.is_empty() || text.chars().any(char::is_whitespace) {
             return Err(fail(Code::BadLink, "empty or contains spaces"));
@@ -89,11 +91,13 @@ impl<A: AgentPort> Engine<A> {
             return Err(fail(Code::BadLink, "the user's own link"));
         }
         let uri = link.to_uri();
-        if self
-            .state
-            .friends
-            .values()
-            .any(|f| f.link.as_deref() == Some(&uri))
+        let new = new && matches!(kind, Kind::Invitation | Kind::Address);
+        if !new
+            && self
+                .state
+                .friends
+                .values()
+                .any(|f| f.link.as_deref() == Some(&uri))
         {
             self.state.chats_dirty = true;
             return Ok(());

@@ -44,6 +44,12 @@ impl Client {
         self.request(Request::Connect(link.to_owned()))
     }
 
+    /// Connects through an invitation or an address with a new connection, even when the
+    /// user is connected through that link already (`connect` does nothing then).
+    pub fn connect_new(&self, link: &str) -> Result<()> {
+        self.request(Request::ConnectNew(link.to_owned()))
+    }
+
     /// An invitation whoever joins knows the user by a random name only.
     pub fn create_incognito_invite(&self) -> Result<String> {
         let Answer::Event(Event::Invite(link)) =

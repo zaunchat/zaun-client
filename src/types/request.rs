@@ -29,6 +29,10 @@ pub enum Request {
     /// Accepts a request incognito (`APIAcceptContact` incognito).
     AcceptIncognito(i64),
     Connect(String),
+    /// Connects through an invitation or an address with a new connection, even when one
+    /// made through the same link exists (`Connect` reads that one back instead). For apps that
+    /// keep one connection per purpose, such as one per Zaun community on a host.
+    ConnectNew(String),
     Accept(i64),
     Reject(i64),
     CreateAddress,

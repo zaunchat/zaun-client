@@ -91,6 +91,20 @@ fn an_address_already_joined_only_reads_the_list_again() {
 }
 
 #[test]
+fn connect_new_joins_an_address_again_with_its_own_request_id() {
+    let mut t = T::started();
+    t.req(Request::Connect(SHORT.into()));
+    t.req(Request::ConnectNew(SHORT.into()));
+    let all = joins(&t);
+    assert_eq!(all.len(), 2, "a second connection through the same address");
+    assert_ne!(all[0].1, all[1].1, "each with its own request id");
+    // The friend list has both, and a plain Connect still reads back instead of joining.
+    let out = t.req(Request::Connect(SHORT.into()));
+    assert!(matches!(out.as_slice(), [Event::Chats { .. }]), "{out:?}");
+    assert_eq!(joins(&t).len(), 2);
+}
+
+#[test]
 fn an_address_whose_relay_does_not_answer_is_no_connection() {
     let mut t = T::started();
     t.e.agent.fail_next = Some(AgentFailure::Network("timeout".into()));
