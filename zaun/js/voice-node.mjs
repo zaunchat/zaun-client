@@ -24,7 +24,16 @@ export function nodeVoice(werift) {
     iceUseDefaultStunServer: false,
     bundlePolicy: "max-bundle",
     codecs: {
-      audio: [new RTCRtpCodecParameters({ mimeType: "audio/opus", clockRate: 48000, channels: 2 })],
+      // stereo=1: send this side stereo; sprop-stereo=1: what it sends may be stereo (a
+      // music bot's is), so a browser keeps both channels (voice.js asks for them too).
+      audio: [
+        new RTCRtpCodecParameters({
+          mimeType: "audio/opus",
+          clockRate: 48000,
+          channels: 2,
+          parameters: "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1",
+        }),
+      ],
       video: [],
     },
   });

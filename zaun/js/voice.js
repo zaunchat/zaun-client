@@ -130,6 +130,44 @@ export async function probeRelay(config, ms) {
   }
 }
 
+/**
+ * `sdp` asking to receive Opus in stereo (`stereo=1` on each Opus format, RFC 7587 §7.1).
+ * Without it a browser decodes everything as mono, so music a bot sends in stereo plays
+ * folded down. A peer that honours it (another browser) encodes its mono microphone as stereo
+ * at its stereo default bitrate; the sound is the same.
+ */
+export function stereoSdp(sdp) {
+  if (typeof sdp !== "string") return sdp;
+  const opus = new Set([...sdp.matchAll(/^a=rtpmap:(\d+) opus\/48000\/2\r?$/gim)].map((m) => m[1]));
+  if (opus.size === 0) return sdp;
+  const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+  const lines = sdp.split(eol);
+  const out = [];
+  const done = new Set();
+  for (const line of lines) {
+    const fmtp = /^a=fmtp:(\d+) (.*)$/.exec(line);
+    if (fmtp && opus.has(fmtp[1])) {
+      const params = fmtp[2].split(";").filter((p) => !/^\s*stereo=/.test(p));
+      out.push(`a=fmtp:${fmtp[1]} ${[...params, "stereo=1"].join(";")}`);
+      done.add(fmtp[1]);
+      continue;
+    }
+    out.push(line);
+  }
+  // An Opus format with no fmtp line gets one, right after its rtpmap.
+  for (const pt of opus) {
+    if (done.has(pt)) continue;
+    const at = out.findIndex((l) => l.toLowerCase().startsWith(`a=rtpmap:${pt} opus/48000/2`));
+    out.splice(at + 1, 0, `a=fmtp:${pt} stereo=1`);
+  }
+  return out.join(eol);
+}
+
+/** Sets `description` (a fresh offer or answer) as `pc`'s own, asking for stereo. */
+function setLocalStereo(pc, description) {
+  return pc.setLocalDescription({ type: description.type, sdp: stereoSdp(description.sdp) });
+}
+
 function opusOnly(transceiver) {
   const codecs = RTCRtpReceiver.getCapabilities?.("audio")?.codecs ?? [];
   const opus = codecs.filter((c) => c.mimeType.toLowerCase() === "audio/opus");
@@ -230,7 +268,7 @@ export class Peers {
     if (!offer) return;
     try {
       this.guard(session, link, link.pc.addTransceiver("audio", { direction: "sendrecv" }));
-      await link.pc.setLocalDescription(await link.pc.createOffer());
+      await setLocalStereo(link.pc, await link.pc.createOffer());
       await gathered(link.pc);
       this.hooks.signal(session, JSON.stringify({ t: "offer", sdp: link.pc.localDescription.sdp }));
     } catch {
@@ -248,7 +286,7 @@ export class Peers {
         for (const t of link.pc.getTransceivers()) {
           if (t.receiver.track.kind === "audio") this.guard(session, link, t);
         }
-        await link.pc.setLocalDescription(await link.pc.createAnswer());
+        await setLocalStereo(link.pc, await link.pc.createAnswer());
         await gathered(link.pc);
         this.hooks.signal(session, JSON.stringify({ t: "answer", sdp: link.pc.localDescription.sdp }));
       } else if (s.t === "answer") {
