@@ -107,6 +107,25 @@ pub enum Event {
     Online,
     /// Something was ignored safely; the text names no content or secret.
     Warning(String),
+    /// A post made with [`Channel::send_pending`](crate::Channel::send_pending) is in: the
+    /// host accepted it as `message`, which replaces the pending one shown (matched by
+    /// `pending`). Its `message.created` may also arrive as a [`Event::MessageCreate`].
+    MessageSent {
+        /// The [`PendingMessage::pending`](crate::PendingMessage::pending) number.
+        pending: u64,
+        /// The message as the host keeps it.
+        message: Message,
+    },
+    /// A post made with [`Channel::send_pending`](crate::Channel::send_pending) did not go
+    /// through; the pending one shown should say so.
+    MessageSendFailed {
+        /// The [`PendingMessage::pending`](crate::PendingMessage::pending) number.
+        pending: u64,
+        /// Its channel.
+        channel: Channel,
+        /// Why (the host refused, an upload failed, or the connection gave up).
+        error: String,
+    },
     /// Any other community event, as the protocol has it.
     Raw {
         /// The community.
@@ -226,6 +245,36 @@ impl Client {
             Inner::Offline(true) => Event::Offline,
             Inner::Offline(false) => Event::Online,
             Inner::Warning(w) => Event::Warning(w),
+            Inner::Sent {
+                pending,
+                message: m,
+            } => {
+                let channel = community(m.community).channel(m.channel);
+                Event::MessageSent {
+                    pending,
+                    message: Message {
+                        channel,
+                        id: m.id,
+                        sequence: m.sequence,
+                        author: m.author,
+                        content: m.content,
+                        embeds: m.embeds,
+                        reply_to: m.reply_to,
+                        attachments: m.attachments,
+                        timestamp: m.timestamp,
+                    },
+                }
+            }
+            Inner::SendFailed {
+                pending,
+                community: c,
+                channel,
+                error,
+            } => Event::MessageSendFailed {
+                pending,
+                channel: community(c).channel(channel),
+                error,
+            },
         }
     }
 

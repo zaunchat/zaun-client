@@ -92,8 +92,40 @@ pub(crate) enum Request {
         hash: KeyHash,
         reply: Sender<Result<Seen>>,
     },
+    /// A post whose outcome is reported as an event (`Channel::send_pending`).
+    Post {
+        community: CommunityId,
+        send: SendFn,
+        post: PendingPost,
+    },
+    /// Reports an event (the outcome of a post that uploaded files first).
+    Emit(crate::event::Event),
     /// Save and stop.
     Stop,
+}
+
+impl PendingPost {
+    /// An emptied one, left behind once its outcome is reported.
+    pub(crate) fn taken() -> Self {
+        Self {
+            pending: 0,
+            channel: ChannelId::from_bytes([0; 16]),
+            author: MemberId::from_bytes([0; 16]),
+            content: String::new(),
+            embeds: Vec::new(),
+            reply_to: None,
+        }
+    }
+}
+
+/// What a pending post's outcome event needs besides the host's answer.
+pub(crate) struct PendingPost {
+    pub(crate) pending: u64,
+    pub(crate) channel: ChannelId,
+    pub(crate) author: MemberId,
+    pub(crate) content: String,
+    pub(crate) embeds: Vec<zaun_community_protocol::command::object::Embed>,
+    pub(crate) reply_to: Option<zaun_community_protocol::ids::MessageId>,
 }
 
 /// An upload sent, waiting for the host's verdict.

@@ -86,4 +86,22 @@ pub enum Event {
     Offline(bool),
     /// Something was ignored safely; the text names no content or secret.
     Warning(String),
+    /// A post made with `Channel::send_pending` that the host accepted.
+    Sent {
+        /// The pending post's number.
+        pending: u64,
+        /// The message as posted.
+        message: Message,
+    },
+    /// A post made with `Channel::send_pending` that did not go through.
+    SendFailed {
+        /// The pending post's number.
+        pending: u64,
+        /// The community.
+        community: CommunityId,
+        /// The channel.
+        channel: ChannelId,
+        /// Why.
+        error: String,
+    },
 }

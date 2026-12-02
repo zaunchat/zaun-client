@@ -1,6 +1,6 @@
 {
   "name": "zaun-client",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "A Zaun community client over SimpleX, compiled to WebAssembly: join, post, moderate and cache communities from browsers, Node.js and Bun",
   "license": "AGPL-3.0-only",
   "private": true,

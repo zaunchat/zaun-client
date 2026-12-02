@@ -110,5 +110,24 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
         Event::Offline(true) => ("offline", Value::Null),
         Event::Offline(false) => ("online", Value::Null),
         Event::Warning(w) => ("warning", json!({ "detail": w })),
+        // `send_pending` is native only: in JS `send` already returns a promise.
+        Event::Sent {
+            pending,
+            message: m,
+        } => (
+            "messageSent",
+            json!({ "pending": pending, "community": m.community, "channel": m.channel,
+                    "id": m.id, "sequence": m.sequence, "timestamp": m.timestamp }),
+        ),
+        Event::SendFailed {
+            pending,
+            community,
+            channel,
+            error,
+        } => (
+            "messageSendFailed",
+            json!({ "pending": pending, "community": community, "channel": channel,
+                    "error": error }),
+        ),
     }
 }

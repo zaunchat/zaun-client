@@ -88,6 +88,21 @@ fn resolve(
         .collect()
 }
 
+/// The `message.send` body of `o` with its embeds and attachment ids as uploaded.
+fn body_of(o: &MessageOptions, embeds: &[Embed], ids: &[AttachmentId]) -> Result<Value> {
+    let mut body = json!({ "content": o.content });
+    if !embeds.is_empty() {
+        body["embeds"] = json_of(embeds)?;
+    }
+    if !ids.is_empty() {
+        body["attachments"] = ids.iter().map(AttachmentId::to_b64).collect();
+    }
+    if let Some(to) = o.reply_to {
+        body["reply_to"] = to.to_b64().into();
+    }
+    Ok(body)
+}
+
 fn json_of(embeds: &[Embed]) -> Result<Value> {
     serde_json::to_value(embeds).map_err(|e| Error::Protocol(format!("embeds: {e}")))
 }
@@ -118,18 +133,71 @@ impl Client {
             });
         }
         let embeds = resolve(&o.embeds, &plan.sources, &ids)?;
-        let mut body = json!({ "content": o.content });
-        if !embeds.is_empty() {
-            body["embeds"] = json_of(&embeds)?;
-        }
-        if !ids.is_empty() {
-            body["attachments"] = ids.iter().map(AttachmentId::to_b64).collect();
-        }
-        if let Some(to) = o.reply_to {
-            body["reply_to"] = to.to_b64().into();
-        }
+        let body = body_of(o, &embeds, &ids)?;
         let sent = self.command_json::<message::Send>(community, Some(channel), body)?;
         Ok((sent, embeds))
+    }
+
+    /// Posts `o` and returns at once; the outcome comes as an event for `post.pending`. A
+    /// post that uploads nothing goes to the driver like any command, in order with this
+    /// client's others; one with files or pictures uploads them first, on its own thread.
+    ///
+    /// # Errors
+    /// A broken embed or too many files, a host without embeds, or the client stopped.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn post_pending(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        o: MessageOptions,
+        mut post: crate::driver::PendingPost,
+    ) -> Result<()> {
+        let plan = plan(&o)?;
+        self.with_cache(|cache| embed::allowed(cache.get(&community), &plan.shapes))?;
+        if plan.sources.is_empty() {
+            let embeds = resolve(&o.embeds, &[], &[])?;
+            let body: message::Send = serde_json::from_value(body_of(&o, &embeds, &[])?)
+                .map_err(|e| Error::Protocol(format!("message.send: {e}")))?;
+            post.embeds = embeds;
+            let send: crate::driver::SendFn =
+                Box::new(move |s, now| s.send(&body, Some(community), Some(channel), now));
+            return self.tell(crate::driver::Request::Post {
+                community,
+                send,
+                post,
+            });
+        }
+        let client = self.clone();
+        std::thread::Builder::new()
+            .name("zaun-post".into())
+            .spawn(move || {
+                let event = match client.post(community, channel, &o) {
+                    Ok((sent, embeds)) => crate::event::Event::Sent {
+                        pending: post.pending,
+                        message: crate::event::Message {
+                            community,
+                            channel,
+                            sequence: sent.sequence,
+                            id: sent.message_id,
+                            author: post.author,
+                            content: post.content,
+                            embeds,
+                            reply_to: post.reply_to,
+                            attachments: Vec::new(),
+                            timestamp: sent.timestamp,
+                        },
+                    },
+                    Err(e) => crate::event::Event::SendFailed {
+                        pending: post.pending,
+                        community,
+                        channel,
+                        error: e.to_string(),
+                    },
+                };
+                let _ = client.tell(crate::driver::Request::Emit(event));
+            })
+            .map(drop)
+            .map_err(|e| Error::Protocol(format!("thread: {e}")))
     }
 
     /// Edits `msg` to `content` and, when given, `embeds`, whose pictures must be among

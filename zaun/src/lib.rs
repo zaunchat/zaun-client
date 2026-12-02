@@ -86,7 +86,9 @@ pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
 #[cfg(not(target_arch = "wasm32"))]
-pub use objects::{Attachment, Channel, Community, Member, Message, PartialMessage, Role};
+pub use objects::{
+    Attachment, Channel, Community, Member, Message, PartialMessage, PendingMessage, Role,
+};
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 #[cfg(not(target_arch = "wasm32"))]

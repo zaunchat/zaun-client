@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crossbeam_channel::Receiver as AnswerRx;
 #[cfg(not(target_arch = "wasm32"))]
 use crossbeam_channel::{Receiver, select, unbounded};
 use crossbeam_channel::{Sender, TrySendError};
@@ -14,6 +15,7 @@ use super::moves::Move;
 #[cfg(not(target_arch = "wasm32"))]
 use super::state::Request;
 use super::state::{DownloadWait, Link, Pending, Shared, UploadWait};
+use crate::error::Error;
 use crate::event::Event;
 use crate::store::Store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,6 +46,13 @@ pub(crate) struct Driver {
     pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
     /// Communities following their owner to a new host.
     pub(crate) moves: HashMap<CommunityId, Move>,
+    /// Posts awaiting the host's answer, reported as events when it comes (`send_pending`).
+    /// Eviction: each leaves with its answer, or when its connection gives it up.
+    pub(crate) posts: Vec<(
+        AnswerRx<crate::Result<zaun_community_protocol::client::Response>>,
+        CommunityId,
+        super::state::PendingPost,
+    )>,
     clock: crate::sx::WallClock,
     last_save_ms: u64,
 }
@@ -77,6 +86,7 @@ impl Driver {
             uploads: HashMap::new(),
             downloads: HashMap::new(),
             moves: HashMap::new(),
+            posts: Vec::new(),
             clock: crate::sx::WallClock::default(),
             last_save_ms: 0,
         }
@@ -206,7 +216,52 @@ impl Driver {
         }
         self.expire(now);
         self.try_moves();
+        self.settle_posts();
         self.save_all(false);
+    }
+
+    /// Reports each pending post the host answered, or whose connection gave it up.
+    fn settle_posts(&mut self) {
+        let mut done = Vec::new();
+        self.posts.retain_mut(|(rx, community, post)| {
+            let answer = match rx.try_recv() {
+                Ok(a) => a,
+                Err(crossbeam_channel::TryRecvError::Empty) => return true,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => Err(Error::Closed),
+            };
+            let decoded = answer.and_then(|r| {
+                r.decode::<zaun_community_protocol::command::message::Send>()
+                    .map_err(|e| crate::error::refused("message.send", e))
+            });
+            let post = std::mem::replace(post, super::state::PendingPost::taken());
+            done.push(match decoded {
+                Ok(sent) => Event::Sent {
+                    pending: post.pending,
+                    message: crate::event::Message {
+                        community: *community,
+                        channel: post.channel,
+                        sequence: sent.sequence,
+                        id: sent.message_id,
+                        author: post.author,
+                        content: post.content,
+                        embeds: post.embeds,
+                        reply_to: post.reply_to,
+                        attachments: Vec::new(),
+                        timestamp: sent.timestamp,
+                    },
+                },
+                Err(e) => Event::SendFailed {
+                    pending: post.pending,
+                    community: *community,
+                    channel: post.channel,
+                    error: e.to_string(),
+                },
+            });
+            false
+        });
+        for e in done {
+            self.emit(e);
+        }
     }
 
     /// Sends every queued frame, in order per connection: a connection's frames go together,

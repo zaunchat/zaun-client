@@ -229,6 +229,11 @@ impl Client {
         })?
     }
 
+    /// Hands the driver `request` with no answer awaited.
+    pub(crate) fn tell(&self, request: Request) -> Result<()> {
+        self.inner.requests.send(request).map_err(|_| Error::Closed)
+    }
+
     pub(crate) fn inner_dir(&self) -> PathBuf {
         self.inner.dir.clone()
     }

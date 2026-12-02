@@ -206,6 +206,33 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
     t.lap("history");
     assert!(history.iter().any(|h| h.content() == "welcome"));
 
+    // A pending post is shown at once and confirmed by an event; two keep their order.
+    let channel = joined.channel(general.id());
+    let first = channel.send_pending("pending one").unwrap();
+    let second = channel.send_pending("pending two").unwrap();
+    t.lap("send_pending returns");
+    assert_eq!(
+        (first.content.as_str(), first.author),
+        ("pending one", me.id())
+    );
+    let mut confirmed = Vec::new();
+    while confirmed.len() < 2 {
+        confirmed.push(wait(&member, 30, "a pending post's outcome", |e| match e {
+            Event::MessageSent { pending, message } => Some((pending, message)),
+            Event::MessageSendFailed { error, .. } => panic!("a pending post failed: {error}"),
+            _ => None,
+        }));
+    }
+    t.lap("pending posts confirmed");
+    assert_eq!(confirmed[0].0, first.pending);
+    assert_eq!(confirmed[1].0, second.pending);
+    assert_eq!(confirmed[0].1.content(), "pending one");
+    assert!(confirmed[0].1.sequence() < confirmed[1].1.sequence());
+    wait(&owner, 30, "the second pending post", |e| match e {
+        Event::MessageCreate(m) if m.id() == confirmed[1].1.id() => Some(()),
+        _ => None,
+    });
+
     // Roles: the cache's permission view follows the host's events.
     assert_eq!(community.fetch_members().unwrap().len(), 2);
     t.lap("fetch_members");

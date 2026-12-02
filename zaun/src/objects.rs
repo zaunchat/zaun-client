@@ -388,6 +388,44 @@ impl Channel {
         Ok(self.sent(&sent, o.content, o.reply_to, embeds))
     }
 
+    /// Posts like [`send`](Self::send) but returns at once with the message as it will look,
+    /// so it can be shown before the host answers (it takes a relay round trip or two). The
+    /// outcome comes as [`Event::MessageSent`](crate::Event::MessageSent) or
+    /// [`Event::MessageSendFailed`](crate::Event::MessageSendFailed) with the same
+    /// [`pending`](PendingMessage::pending) number. Text posts keep their order; a post
+    /// with files uploads them first and may land after text sent later.
+    ///
+    /// # Errors
+    /// What [`send`](Self::send) refuses before anything leaves (a broken embed, too many
+    /// files, a host without embeds), not yet a member, or the client stopped.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn send_pending(&self, options: impl Into<MessageOptions>) -> Result<PendingMessage> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let o = options.into();
+        let author = self.community.my_id().ok_or(Error::UnknownCommunity)?;
+        let pending = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let shown = PendingMessage {
+            pending,
+            channel: self.clone(),
+            author,
+            content: o.content.clone(),
+            reply_to: o.reply_to,
+            created_at: self.community.client.now_ms(),
+        };
+        let post = crate::driver::PendingPost {
+            pending,
+            channel: self.id,
+            author,
+            content: o.content.clone(),
+            embeds: Vec::new(),
+            reply_to: o.reply_to,
+        };
+        self.community
+            .client
+            .post_pending(self.community.id, self.id, o, post)?;
+        Ok(shown)
+    }
+
     /// Posts `content` with the files at `paths` attached (each uploaded first, over this
     /// member's post-quantum connection to the host).
     ///
@@ -504,6 +542,23 @@ impl fmt::Display for Channel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{}", self.name())
     }
+}
+
+/// A post on its way ([`Channel::send_pending`]): what to show until the host answers.
+#[derive(Debug, Clone)]
+pub struct PendingMessage {
+    /// This client's number for it, named again by the outcome event.
+    pub pending: u64,
+    /// Where it was posted.
+    pub channel: Channel,
+    /// This member.
+    pub author: MemberId,
+    /// Its text.
+    pub content: String,
+    /// The message it answers, if any.
+    pub reply_to: Option<MessageId>,
+    /// When it was posted here, ms since the Unix epoch (the host's time comes with it).
+    pub created_at: u64,
 }
 
 /// A member of a community.

@@ -128,6 +128,38 @@ impl Driver {
             } => {
                 let _ = reply.send(self.pin(community, member, hash));
             }
+            Request::Post {
+                community,
+                send,
+                post,
+            } => {
+                let now = self.now();
+                let sent = match self
+                    .links
+                    .values_mut()
+                    .find(|l| l.community == Some(community))
+                {
+                    None => Err(Error::UnknownCommunity),
+                    Some(link) => match send(&mut link.session, now) {
+                        Ok(id) => {
+                            let (tx, rx) = crossbeam_channel::bounded(1);
+                            link.waiters.insert(id, Waiter::User(tx));
+                            Ok(rx)
+                        }
+                        Err(e) => Err(Error::Protocol(e.to_string())),
+                    },
+                };
+                match sent {
+                    Ok(rx) => self.posts.push((rx, community, post)),
+                    Err(e) => self.emit(crate::event::Event::SendFailed {
+                        pending: post.pending,
+                        community,
+                        channel: post.channel,
+                        error: e.to_string(),
+                    }),
+                }
+            }
+            Request::Emit(e) => self.emit(e),
             Request::Stop => {}
         }
     }

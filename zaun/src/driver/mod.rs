@@ -17,4 +17,6 @@ pub(crate) use run::Shares;
 pub(crate) use run::TICK;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run::spawn;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use state::PendingPost;
 pub(crate) use state::{Request, SendFn, Shared};
