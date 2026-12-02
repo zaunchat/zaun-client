@@ -26,8 +26,10 @@ impl AgentClient {
         if c.step.in_flight || c.step.retry_at > now {
             return Ok(());
         }
-        // The reply queue's NEW went beside the LGET: its answer, not a second NEW, comes next.
-        if c.rec.status == ConnStatus::Applying && c.step.reply_in_flight {
+        // The reply queue's NEW went beside the LGET or the SKEY: its answer, not a second NEW,
+        // comes next.
+        let making = matches!(c.rec.status, ConnStatus::Applying | ConnStatus::Replying);
+        if making && c.step.reply_in_flight {
             return Ok(());
         }
         let Some((kind, server, request)) = self.step_request(&c.rec)? else {

@@ -14,17 +14,33 @@ use crate::agent::records::{Batch, ConnStatus, SendKind};
 use crate::agent::{SmpQueueInfo, msg_hash};
 
 impl AgentClient {
-    /// SKEY on the inviter's queue succeeded.
+    /// SKEY on the inviter's queue succeeded. The reply queue's NEW went beside it: when that
+    /// queue exists the confirmation goes now; while its NEW is out, its answer sends it; a queue
+    /// whose early NEW failed is made by the `Replying` step.
     pub(crate) fn on_inviter_secured(&mut self, store: &mut Store, id: ConnId) -> Result<()> {
         let (mut rec, _) = self.editable(id)?;
         if let Some(sq) = rec.snd.as_mut() {
             sq.secured = true;
         }
-        rec.rcv = Some(new_rcv_queue(self.reply_server()?)?);
+        if rec.rcv.is_none() {
+            let inviter = rec.snd.as_ref().map(|s| s.server.clone());
+            let used: Vec<&crate::smp::SmpServer> = inviter.iter().collect();
+            rec.rcv = Some(new_rcv_queue(self.queue_server(&used)?)?);
+        }
+        let made = rec
+            .rcv
+            .as_ref()
+            .filter(|r| !r.rcv_id.is_empty())
+            .map(made_ids);
         rec.status = ConnStatus::Replying;
         self.save(store, rec, None, Batch::default())?;
-        self.drive(store, id);
-        Ok(())
+        match made {
+            Some(ids) => self.confirm_reply(store, id, ids?, false),
+            None => {
+                self.drive(store, id);
+                Ok(())
+            }
+        }
     }
 
     /// The reply queue exists: confirm with `AgentConnInfoReply`, ratchet-encrypted as message 1 (HANDSHAKE.md §2.6–§2.9).
@@ -33,6 +49,17 @@ impl AgentClient {
         store: &mut Store,
         id: ConnId,
         ids: QueueIds,
+    ) -> Result<()> {
+        self.confirm_reply(store, id, ids, true)
+    }
+
+    /// `fresh`: the NEW was just answered on the current session, so the queue is subscribed.
+    fn confirm_reply(
+        &mut self,
+        store: &mut Store,
+        id: ConnId,
+        ids: QueueIds,
+        fresh: bool,
     ) -> Result<()> {
         let (mut rec, ratchet) = self.editable(id)?;
         let mut ratchet = ratchet.ok_or(AgentError::Prohibited("no ratchet"))?;
@@ -78,10 +105,28 @@ impl AgentClient {
             body,
             Batch::default(),
         )?;
-        self.conn_mut(id)?.sub.subscribed = true; // NEW subscribed it on this session
+        if fresh {
+            self.conn_mut(id)?.sub.subscribed = true; // NEW subscribed it on this session
+        }
         self.drive(store, id);
         Ok(())
     }
+}
+
+/// The ids of a reply queue made earlier, as its NEW answered them.
+fn made_ids(rq: &crate::agent::records::RcvQueue) -> Result<QueueIds> {
+    Ok(QueueIds {
+        rcv_id: rq.rcv_id.clone(),
+        snd_id: rq.snd_id.clone(),
+        rcv_dh_key: rq
+            .server_dh
+            .clone()
+            .ok_or(AgentError::Prohibited("reply queue without its server key"))?,
+        queue_mode: None,
+        link_id: None,
+        service_id: None,
+        ntf_creds: None,
+    })
 }
 
 /// The ratchet-encrypted connection info of a confirmation, padded for the connection's PQ support.

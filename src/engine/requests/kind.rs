@@ -29,6 +29,7 @@ pub fn kind_of(r: &Request) -> RequestKind {
         | Request::Forward { .. }
         | Request::SendLive { .. }
         | Request::SendData { .. }
+        | Request::SendDataBatch { .. }
         | Request::SendSignedData { .. } => K::Send,
         Request::ContactMember { .. } | Request::SyncRatchet { .. } => K::Connect,
         Request::SetAddressSettings { .. } | Request::ShareAddress(_) => K::Address,

@@ -1,6 +1,5 @@
 //! Whether a command goes through a proxy, which one, and whether it may go directly after all (Agent/Client.hs `shouldUseProxy`, `directAllowed`, `getNextServer`).
 use crate::agent::client::{AgentClient, AgentConfig};
-use crate::crypto::random_array;
 use crate::smp::SmpServer;
 use crate::types::{ProxyFallback, ProxyMode};
 
@@ -56,27 +55,9 @@ impl AgentClient {
     }
 }
 
-/// `getNextServer` over the enabled servers (all of them when none is): at random among those
-/// that share no host with `dest`, or among all when none is left, as the reference does. The
-/// reference first prefers another operator; servers here carry none.
+/// `getNextServer` over the enabled servers (all of them when none is), with `dest` in use: another
+/// operator's relay when there is one, then one sharing no host with `dest`, at random (`choice.rs`).
 fn pick(cfg: &AgentConfig, dest: &SmpServer) -> Option<SmpServer> {
-    let enabled: Vec<&SmpServer> = cfg
-        .servers
-        .iter()
-        .filter(|s| !cfg.disabled.contains(s))
-        .collect();
-    let pool = if enabled.is_empty() {
-        cfg.servers.iter().collect()
-    } else {
-        enabled
-    };
-    let apart: Vec<&SmpServer> = pool
-        .iter()
-        .copied()
-        .filter(|s| s.hosts.iter().all(|h| !dest.hosts.contains(h)))
-        .collect();
-    let from = if apart.is_empty() { pool } else { apart };
-    let r = u64::from_le_bytes(random_array().ok()?);
-    let i = usize::try_from(r % u64::try_from(from.len()).ok()?.max(1)).ok()?;
-    from.get(i).map(|s| (*s).clone())
+    let pool = crate::agent::client::pool(cfg);
+    crate::agent::client::pick(&crate::agent::client::allowed(&pool, &[dest])).cloned()
 }

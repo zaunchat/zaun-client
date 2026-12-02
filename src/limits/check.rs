@@ -85,6 +85,20 @@ pub fn check(request: &Request) -> Result<(), Refusal> {
             }
             text_fits(fallback_text)
         }
+        Request::SendDataBatch {
+            tag,
+            items,
+            fallback_text,
+            ..
+        } => {
+            if let Some(why) = items
+                .iter()
+                .find_map(|json| crate::chat::app_data::refusal(tag, json))
+            {
+                return refuse(ErrorCode::RequestFailed, why);
+            }
+            text_fits(fallback_text)
+        }
         Request::UploadFile { name, .. } | Request::DeleteUpload { name } => upload_name(name),
         Request::SendUploaded { name, text, .. } => {
             upload_name(name)?;

@@ -14,6 +14,7 @@ impl AgentClient {
         &mut self,
         store: &mut Store,
         id: ConnId,
+        smp_msg_id: &[u8],
         opened: &Opened,
         env: AgentMsgEnvelope,
     ) -> Result<Handled> {
@@ -36,8 +37,8 @@ impl AgentClient {
                 conn_info,
                 ..
             } => {
-                self.on_contact_request(store, id, &conn_req, conn_info)?;
-                Ok(Handled::Ack)
+                self.on_contact_request(store, id, &conn_req, conn_info, smp_msg_id)?;
+                Ok(Handled::Hold)
             }
             // Our addresses publish no ratchet keys, so no request can name one (`unknown ratchetKeyId`).
             AgentMsgEnvelope::ContactRequest { .. } => {

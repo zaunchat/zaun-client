@@ -21,24 +21,32 @@ use zaun_client::{Client, Community, Event};
 use zaun_community_engine::CreationPolicy;
 use zaun_host::{Host, HostConfig, Passphrase};
 
+/// `ZAUN_LIVE_SMP`: one local relay, or several separated by commas (each on a loopback
+/// address, `127.0.0.x`, so that relays on different hosts can be told apart).
 fn local_smp() -> Option<String> {
     let smp = std::env::var("ZAUN_LIVE_SMP").ok()?;
-    let host = smp.rsplit_once('@').map(|(_, h)| h).unwrap_or_default();
-    assert!(
-        host.starts_with("127.0.0.1:"),
-        "live tests only use a local relay, got {host}"
-    );
+    for relay in smp.split(',') {
+        let host = relay.rsplit_once('@').map(|(_, h)| h).unwrap_or_default();
+        assert!(
+            host.starts_with("127."),
+            "live tests only use a local relay, got {host}"
+        );
+    }
     Some(smp)
 }
 
+fn relays(smp: &str) -> Vec<String> {
+    smp.split(',').map(str::to_owned).collect()
+}
+
 fn client(dir: &Path, name: &str, smp: &str) -> Client {
-    Client::builder(dir.join(name))
+    let mut b = Client::builder(dir.join(name))
         .name(name)
-        .key("zaun-client-live-test-only")
-        .relay(smp)
-        .log(timed_log(name))
-        .start()
-        .unwrap()
+        .key("zaun-client-live-test-only");
+    for relay in relays(smp) {
+        b = b.relay(&relay);
+    }
+    b.log(timed_log(name)).start().unwrap()
 }
 
 /// With `ZAUN_LIVE_TIMING` and `LIVE_DIR` set, the SimpleX log of client `name` goes to
@@ -138,12 +146,7 @@ fn an_owner_and_a_member_use_a_community_through_a_real_host() {
     let host_key = SecretKey::generate().unwrap();
     let host_public = host_key.public_key();
     let passphrase = Passphrase::new("zaun-client-live-test-only".to_owned().into()).unwrap();
-    let mut config = HostConfig::new(
-        dir.path().join("host"),
-        host_key,
-        passphrase,
-        vec![smp.clone()],
-    );
+    let mut config = HostConfig::new(dir.path().join("host"), host_key, passphrase, relays(&smp));
     config.creation = CreationPolicy::Open;
     if std::env::var_os("ZAUN_LIVE_HOST_DEBUG").is_some() {
         config.log_level = zaun_host::log::Level::Debug;

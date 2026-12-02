@@ -3,7 +3,6 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
-    use simplex_client::ChatRef;
 
     use crate::wire::{DATA_TAG, FALLBACK_TEXT, data};
 
@@ -16,9 +15,11 @@ mod imp {
         sx.friend(id).map(|f| f.ready())
     }
 
-    /// Sends one frame to `friend` as application data, which keeps no chat item on either side.
-    pub(crate) fn send_frame(sx: &Sx, friend: i64, text: &str) -> Result<(), SxError> {
-        sx.send_data(ChatRef::Direct(friend), DATA_TAG, data(text), FALLBACK_TEXT)
+    /// Sends frames to `friend` in order as application data, which keeps no chat item on
+    /// either side, packed into as few SimpleX messages as they fit.
+    pub(crate) fn send_frames(sx: &Sx, friend: i64, texts: &[String]) -> Result<(), SxError> {
+        let items = texts.iter().map(|t| data(t)).collect();
+        sx.send_data_batch(friend, DATA_TAG, items, FALLBACK_TEXT)
             .map(drop)
     }
 }
@@ -29,7 +30,6 @@ pub(crate) mod imp {
     use std::collections::VecDeque;
     use std::rc::Rc;
 
-    use simplex_client::ChatRef;
     use simplex_client::types::Request;
 
     use crate::wire::{DATA_TAG, FALLBACK_TEXT, data};
@@ -84,11 +84,11 @@ pub(crate) mod imp {
         sx.0.known_friend(id).map(|f| f.ready)
     }
 
-    pub(crate) fn send_frame(sx: &Sx, friend: i64, text: &str) -> Result<(), SxError> {
-        sx.request(Request::SendData {
-            chat: ChatRef::Direct(friend),
+    pub(crate) fn send_frames(sx: &Sx, friend: i64, texts: &[String]) -> Result<(), SxError> {
+        sx.request(Request::SendDataBatch {
+            friend,
             tag: DATA_TAG.to_owned(),
-            json: data(text),
+            items: texts.iter().map(|t| data(t)).collect(),
             fallback_text: FALLBACK_TEXT.to_owned(),
         })
     }

@@ -61,7 +61,7 @@ impl AgentClient {
         let opened = open(&rq, &body)?;
         let env = AgentMsgEnvelope::from_bytes(&opened.envelope)?;
         match opened.header {
-            HeaderKey::First(_) => self.on_handshake(store, id, &opened, env),
+            HeaderKey::First(_) => self.on_handshake(store, id, smp_msg_id, &opened, env),
             HeaderKey::None => self.on_duplex(store, id, smp_msg_id, ts.0, env),
             // The server sends a confirmation again when our ACK was lost.
             HeaderKey::Repeated => match env {

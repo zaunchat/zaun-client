@@ -80,6 +80,10 @@ impl Driver {
             return;
         };
         let Some(community) = link.community else {
+            // A part asked for behind the redeem was answered before the binding (the redeem
+            // failed or is being resent): the binding asks again.
+            link.early_snapshot = false;
+            link.loading = 0;
             return;
         };
         let Ok(page) = r.decode::<sync::Snapshot>() else {

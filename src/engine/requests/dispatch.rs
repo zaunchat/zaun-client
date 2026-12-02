@@ -109,6 +109,12 @@ impl<A: AgentPort> Engine<A> {
                 json,
                 fallback_text,
             } => self.send_data_as(chat, &tag, &json, &fallback_text, true),
+            Request::SendDataBatch {
+                friend,
+                tag,
+                items,
+                fallback_text,
+            } => self.send_data_batch(friend, &tag, &items, &fallback_text),
             Request::SendLink {
                 chat,
                 text,

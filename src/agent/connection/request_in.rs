@@ -6,6 +6,9 @@ use crate::agent::error::{AgentError, Result};
 use crate::agent::links::{ConnectionLink, ConnectionRequestUri};
 use crate::agent::records::{self, Batch, ConnStatus, StoredInvitation};
 
+/// How long a request's ACK waits for the engine's answer before it goes alone.
+pub(crate) const REQUEST_ACK_HOLD_MS: i64 = 2_000;
+
 /// The request's id for the engine: the address's connection, then the request's number.
 fn invitation_id(conn: ConnId, n: i64) -> Vec<u8> {
     [conn.0.to_be_bytes(), n.to_be_bytes()].concat()
@@ -20,14 +23,27 @@ fn parse_id(inv: &[u8]) -> Result<(ConnId, i64)> {
 }
 
 impl AgentClient {
-    /// A request on the address `id`: kept until answered, and told to the engine.
+    /// A request on the address `id`: kept until answered, and told to the engine. Its ACK waits
+    /// for the answer, at most [`REQUEST_ACK_HOLD_MS`]: it then shares a write with the answer's
+    /// first commands, where a relay without `TCP_NODELAY` would hold back a reply sent apart
+    /// (Agent.hs acks at once).
     pub(crate) fn on_contact_request(
         &mut self,
         store: &mut Store,
         id: ConnId,
         conn_req: &ConnectionRequestUri,
         conn_info: Vec<u8>,
+        smp_msg_id: &[u8],
     ) -> Result<()> {
+        // The relay sends a message again when its session ended before the ACK: a request
+        // whose ACK is held is that one, already stored and told.
+        let again = self
+            .held_requests
+            .iter()
+            .any(|((addr, _), (msg, _))| *addr == id && msg.as_slice() == smp_msg_id);
+        if again {
+            return Ok(());
+        }
         if self.conn(id)?.rec.status != ConnStatus::Address {
             return Err(AgentError::Prohibited(
                 "request sent to a message connection",
@@ -41,6 +57,9 @@ impl AgentClient {
         let mut b = Batch::default();
         b.invitation(id, n, &stored)?;
         b.apply(store)?;
+        let by = self.now().saturating_add(REQUEST_ACK_HOLD_MS);
+        self.held_requests
+            .insert((id, n), (smp_msg_id.to_vec(), by));
         self.emit(AgentEvent::Req {
             conn: id,
             inv_id: invitation_id(id, n),
@@ -58,6 +77,7 @@ impl AgentClient {
         pq: bool,
     ) -> Result<ConnId> {
         let (addr, n) = parse_id(inv_id)?;
+        self.release_request(addr, n);
         let stored = self.stored_invitation(store, addr, n)?;
         let req = ConnectionRequestUri::parse(&stored.conn_req)?;
         let conn = self.join(store, &ConnectionLink::Full(req), conn_info, pq)?;
@@ -68,8 +88,29 @@ impl AgentClient {
     /// Forgets the request and sends nothing: the requester is not told (`rejectContact'` without a reason).
     pub fn reject_contact(&mut self, store: &mut Store, inv_id: &[u8]) -> Result<()> {
         let (addr, n) = parse_id(inv_id)?;
+        self.release_request(addr, n);
         self.stored_invitation(store, addr, n)?;
         self.forget_invitation(store, addr, n)
+    }
+
+    /// Sends the held ACK of request `n` on address `addr`.
+    fn release_request(&mut self, addr: ConnId, n: i64) {
+        if let Some((msg_id, _)) = self.held_requests.remove(&(addr, n)) {
+            self.ack_queue(addr, &msg_id);
+        }
+    }
+
+    /// Sends the held ACKs that waited [`REQUEST_ACK_HOLD_MS`] for an answer.
+    pub(crate) fn release_overdue_requests(&mut self, now: i64) {
+        let due: Vec<(ConnId, i64)> = self
+            .held_requests
+            .iter()
+            .filter(|(_, (_, by))| *by <= now)
+            .map(|(k, _)| *k)
+            .collect();
+        for (addr, n) in due {
+            self.release_request(addr, n);
+        }
     }
 
     fn stored_invitation(

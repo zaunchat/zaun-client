@@ -3,7 +3,9 @@
 
 use zaun_community_protocol::client::member::generate_member_key;
 use zaun_community_protocol::client::{ExpectedHost, Session, SessionConfig, SessionState};
+use zaun_community_protocol::command::sync::SnapshotPart;
 
+use super::answers::snapshot_body;
 use super::run::Driver;
 use super::state::{Link, Pending, Purpose, Request, Waiter};
 use crate::budget::TEXT_BUDGET;
@@ -190,10 +192,33 @@ impl Driver {
     }
 
     pub(crate) fn hello(&self, link: &mut Link) {
-        if link.session.hello(self.now()).is_err() {
+        let now = self.now();
+        if link.session.hello(now).is_err() {
             self.emit(crate::event::Event::Warning(
                 "session.hello could not be sent".into(),
             ));
+            return;
+        }
+        // A bound connection coming back asks for the snapshot right behind the hello
+        // (specification §6.3 "Pipelined resumption"); its answers count once the welcome
+        // verified.
+        let resuming = matches!(link.purpose, Some(Purpose::Resume) | None);
+        if resuming && link.community.is_some() && link.session.binding().is_some() {
+            link.loading = 0;
+            for part in [
+                SnapshotPart::Community,
+                SnapshotPart::Roles,
+                SnapshotPart::Channels,
+            ] {
+                if let Ok(id) = link
+                    .session
+                    .send_behind_hello(&snapshot_body(part, None), now)
+                {
+                    link.waiters.insert(id, Waiter::Snapshot(part));
+                    link.loading += 1;
+                }
+            }
+            link.early_snapshot = link.loading > 0;
         }
     }
 

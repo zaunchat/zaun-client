@@ -6,6 +6,7 @@
 //! `on_smp`. `on_tick` runs retries; its `now` and `next_wake` are Unix ms of the same wall clock the client
 //! was given (`WallClock`), never monotonic time. `subscribe_all` loads the store and must run first.
 mod agent_client;
+mod choice;
 mod clock;
 mod config;
 mod conn;
@@ -23,6 +24,7 @@ mod tunnel_servers;
 use tunnel_servers as servers;
 
 pub use agent_client::AgentClient;
+pub(crate) use choice::{allowed, pick, pool};
 pub use clock::{SystemWallClock, WallClock};
 pub(crate) use config::ms;
 pub use config::{AgentConfig, DeliveryConfig, RetryInterval};

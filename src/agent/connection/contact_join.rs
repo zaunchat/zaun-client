@@ -26,7 +26,7 @@ use crate::agent::version::supported_client_range;
 impl AgentClient {
     /// The versions and keys of a request to `req`: its reply queue is next. Returns the ratchet when the address has keys.
     pub(super) fn begin_request(
-        &self,
+        &mut self,
         rec: &mut ConnRecord,
         req: &ConnectionRequestUri,
     ) -> Result<Option<Ratchet>> {
@@ -63,7 +63,10 @@ impl AgentClient {
         rec.agent_version = agent_v;
         // A queue made while the short link resolved is kept (`reply_queue.rs`).
         if rec.rcv.is_none() {
-            rec.rcv = Some(super::queues::new_rcv_queue(self.reply_server()?)?);
+            let address = q.address.server.clone();
+            rec.rcv = Some(super::queues::new_rcv_queue(
+                self.queue_server(&[&address])?,
+            )?);
         }
         rec.request = Some(ContactRequest {
             queue: SmpQueueInfo::from_uri(q, client_v),

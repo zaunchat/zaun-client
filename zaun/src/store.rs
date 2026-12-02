@@ -1,10 +1,12 @@
 //! What survives a restart, under `<dir>/zaun/<community>/`: the member key and, for an owner,
 //! the community root key (both mode 0600, never overwritten), and `state.json`, which holds no
 //! secret: the host, the SimpleX friend id, the binding, the stream cursors and the pinned
-//! member key hashes.
+//! member key hashes. `pair.json` beside it keeps the verified signed descriptor and delegation
+//! (public), so a reconnect's welcome can leave them out (specification §6.2).
 
 use serde::{Deserialize, Serialize};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId};
+use zaun_community_protocol::json::SignedJson;
 use zaun_community_protocol::keys::PublicKey;
 use zaun_community_protocol::signed::{AcceptedState, DelegationRef};
 
@@ -33,6 +35,13 @@ pub(crate) struct Saved {
     /// Each member's key hash as first seen (trust on first sight); see [`crate::pins`].
     #[serde(default, skip_serializing_if = "PinMap::is_empty")]
     pub(crate) pins: PinMap,
+}
+
+/// The verified signed descriptor and delegation of a community, as `pair.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedPair {
+    pub(crate) descriptor: SignedJson,
+    pub(crate) delegation: SignedJson,
 }
 
 /// [`AcceptedState`] as saved: hashes and counters, nothing secret.
@@ -100,7 +109,7 @@ mod dir {
     use zaun_community_protocol::ids::CommunityId;
     use zeroize::Zeroizing;
 
-    use super::Saved;
+    use super::{Saved, SavedPair};
     use crate::error::{Error, Result};
 
     /// The `zaun/` directory of a client.
@@ -111,6 +120,22 @@ mod dir {
 
     fn store_err(path: &Path, e: impl std::fmt::Display) -> Error {
         Error::Store(format!("{}: {e}", path.display()))
+    }
+
+    /// Writes `dir/name` atomically (write, sync, rename), mode 0600.
+    fn replace(dir: &Path, name: &str, text: &[u8]) -> Result<()> {
+        let (tmp, path) = (dir.join(format!("{name}.tmp")), dir.join(name));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| store_err(&tmp, e))?;
+        file.write_all(text)
+            .and_then(|()| file.sync_all())
+            .and_then(|()| fs::rename(&tmp, &path))
+            .map_err(|e| store_err(&path, e))
     }
 
     impl Store {
@@ -177,19 +202,21 @@ mod dir {
         /// Replaces `state.json` atomically (write, sync, rename).
         pub(crate) fn save(&self, saved: &Saved) -> Result<()> {
             let dir = self.make_dir(&saved.community_id)?;
-            let (tmp, path) = (dir.join("state.json.tmp"), dir.join("state.json"));
-            let text = serde_json::to_vec_pretty(saved).map_err(|e| store_err(&path, e))?;
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)
-                .map_err(|e| store_err(&tmp, e))?;
-            file.write_all(&text)
-                .and_then(|()| file.sync_all())
-                .and_then(|()| fs::rename(&tmp, &path))
-                .map_err(|e| store_err(&path, e))
+            let text = serde_json::to_vec_pretty(saved).map_err(|e| store_err(&dir, e))?;
+            replace(&dir, "state.json", &text)
+        }
+
+        /// Replaces `pair.json` atomically.
+        pub(crate) fn save_pair(&self, community: &CommunityId, pair: &SavedPair) -> Result<()> {
+            let dir = self.make_dir(community)?;
+            let text = serde_json::to_vec(pair).map_err(|e| store_err(&dir, e))?;
+            replace(&dir, "pair.json", &text)
+        }
+
+        /// The saved pair; `None` when there is none or it does not read.
+        pub(crate) fn load_pair(&self, community: &CommunityId) -> Option<SavedPair> {
+            let bytes = fs::read(self.dir(community).join("pair.json")).ok()?;
+            serde_json::from_slice(&bytes).ok()
         }
 
         /// Every saved community; a directory without a readable state is skipped.
@@ -220,12 +247,13 @@ mod kv {
     use zaun_community_protocol::ids::CommunityId;
     use zeroize::Zeroizing;
 
-    use super::Saved;
+    use super::{Saved, SavedPair};
     use crate::error::{Error, Result};
     use crate::sx::Sx;
 
     const NS: &str = "zaun";
     const STATE: &str = "state.json";
+    const PAIR: &str = "pair.json";
 
     #[derive(Debug, Clone)]
     pub(crate) struct Store {
@@ -283,6 +311,20 @@ mod kv {
                 .0
                 .kv_put(NS, &row(&saved.community_id, STATE), &text)
                 .map_err(store_err)
+        }
+
+        pub(crate) fn save_pair(&self, community: &CommunityId, pair: &SavedPair) -> Result<()> {
+            let text = serde_json::to_vec(pair).map_err(store_err)?;
+            self.sx
+                .0
+                .kv_put(NS, &row(community, PAIR), &text)
+                .map_err(store_err)
+        }
+
+        /// The saved pair; `None` when there is none or it does not read.
+        pub(crate) fn load_pair(&self, community: &CommunityId) -> Option<SavedPair> {
+            let bytes = self.sx.0.kv_get(NS, &row(community, PAIR)).ok()??;
+            serde_json::from_slice(&bytes).ok()
         }
 
         /// Every saved community; a row that does not read is skipped.

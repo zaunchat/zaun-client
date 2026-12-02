@@ -1,4 +1,4 @@
-//! A join through an address's short link makes its reply queue while the link resolves: NEW goes beside LGET, so the request leaves as soon as the link data is read (Agent.hs makes it after `getConnShortLink`; same relay, same commands).
+//! A join makes its reply queue early: through an address's short link NEW goes beside LGET, so the request leaves as soon as the link data is read (Agent.hs makes it after `getConnShortLink`); joining an invitation, NEW goes beside SKEY (Agent.hs makes it after `secureSndQueue`). Same relays, same commands.
 use crate::smp::{Response, SmpError};
 use crate::store::Store;
 
@@ -8,10 +8,11 @@ use crate::agent::error::{AgentError, Result};
 use crate::agent::records::{Batch, ConnStatus};
 
 impl AgentClient {
-    /// Sends the NEW of the reply queue a resolving join made at `join`, unless it is out.
+    /// Sends the NEW of the reply queue a resolving or securing join made, unless it is out.
     pub(super) fn drive_reply_queue(&mut self, id: ConnId) {
         let Ok(c) = self.conn(id) else { return };
-        if c.rec.status != ConnStatus::Resolving || c.step.reply_in_flight || c.step.drop_reply {
+        let early = matches!(c.rec.status, ConnStatus::Resolving | ConnStatus::Securing);
+        if !early || c.step.reply_in_flight || c.step.drop_reply {
             return;
         }
         let Some(rq) = c.rec.rcv.as_ref().filter(|r| r.rcv_id.is_empty()) else {
@@ -44,23 +45,22 @@ impl AgentClient {
         let status = rec.status;
         let Ok(Response::Ids(ids)) = answer else {
             return match status {
-                ConnStatus::Resolving => {
+                // The step that follows makes a new one, with its usual retries.
+                ConnStatus::Resolving | ConnStatus::Securing => {
                     rec.rcv = None;
                     self.save(store, rec, None, Batch::default())
                 }
-                ConnStatus::Applying => {
+                ConnStatus::Applying | ConnStatus::Replying => {
                     self.conn_mut(id)?.step.retry_at = 0;
                     self.drive(store, id);
                     Ok(())
                 }
-                // Only a resolving or applying join sends this NEW.
+                // Only a resolving, securing or replying join sends this NEW.
                 ConnStatus::Creating
                 | ConnStatus::Invited
                 | ConnStatus::Confirmed
                 | ConnStatus::Allowing
                 | ConnStatus::Accepting
-                | ConnStatus::Securing
-                | ConnStatus::Replying
                 | ConnStatus::Joined
                 | ConnStatus::Active
                 | ConnStatus::Addressing
@@ -68,6 +68,10 @@ impl AgentClient {
                 | ConnStatus::Requesting => Ok(()),
             };
         };
+        // SKEY answered first: the confirmation goes now.
+        if status == ConnStatus::Replying && !dropped {
+            return self.on_reply_created(store, id, ids);
+        }
         let rq = rec.rcv.as_mut().ok_or(AgentError::Prohibited("no queue"))?;
         rq.rcv_id = ids.rcv_id;
         rq.snd_id = ids.snd_id;
@@ -79,7 +83,7 @@ impl AgentClient {
                 }
                 self.save(store, rec, None, Batch::default())
             }
-            ConnStatus::Resolving => {
+            ConnStatus::Resolving | ConnStatus::Securing => {
                 self.save(store, rec, None, Batch::default())?;
                 self.conn_mut(id)?.sub.subscribed = true; // NEW subscribed it on this session
                 Ok(())
@@ -88,13 +92,13 @@ impl AgentClient {
                 self.conn_mut(id)?.sub.subscribed = true;
                 self.seal_request(store, id, rec, ratchet)
             }
-            // Only a resolving or applying join sends this NEW; a queue nobody uses is deleted.
+            // Only a resolving, securing, replying or applying join sends this NEW; a queue
+            // nobody uses is deleted.
             ConnStatus::Creating
             | ConnStatus::Invited
             | ConnStatus::Confirmed
             | ConnStatus::Allowing
             | ConnStatus::Accepting
-            | ConnStatus::Securing
             | ConnStatus::Replying
             | ConnStatus::Joined
             | ConnStatus::Active

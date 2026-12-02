@@ -54,6 +54,26 @@ impl Client {
             fallback_text: fallback_text.to_owned(),
         })
     }
+    /// Several application-data messages to the contact `friend`, in order, in as few SimpleX
+    /// messages as fit (`Request::SendDataBatch`).
+    ///
+    /// # Errors
+    /// As [`Client::send_data`].
+    pub fn send_data_batch(
+        &self,
+        friend: i64,
+        tag: &str,
+        items: Vec<serde_json::Map<String, serde_json::Value>>,
+        fallback_text: &str,
+    ) -> Result<SendHandle> {
+        self.tagged(Request::SendDataBatch {
+            friend,
+            tag: tag.to_owned(),
+            items,
+            fallback_text: fallback_text.to_owned(),
+        })
+    }
+
     /// `text` with the preview of the link it has.
     pub fn send_link(&self, chat: ChatRef, text: &str, preview: LinkInfo) -> Result<SendHandle> {
         self.tagged(Request::SendLink {

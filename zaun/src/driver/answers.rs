@@ -16,6 +16,7 @@ use crate::cache::CommunityData;
 use crate::error::Error;
 use crate::error::refused;
 use crate::event::Event;
+use crate::store::SavedPair;
 
 impl Driver {
     pub(crate) fn on_session(&mut self, friend: i64, event: ClientEvent) {
@@ -76,6 +77,7 @@ impl Driver {
             link.accepted = Some(pair.state().clone());
             link.pair = Some(Box::new(pair.clone()));
         }
+        self.keep_pair(friend);
         self.describe(friend);
         let Some(link) = self.links.get_mut(&friend) else {
             return;
@@ -89,6 +91,19 @@ impl Driver {
             }) => match member::redeem_body(&inv, &key, challenge, name.clone(), now) {
                 Ok(body) => match link.session.send(&body, Some(inv.community_id), None, now) {
                     Ok(id) => {
+                        // The snapshot goes right behind the redeem instead of after its answer:
+                        // the host runs them in order, so they find the new binding.
+                        link.loading = 0;
+                        for part in [
+                            SnapshotPart::Community,
+                            SnapshotPart::Roles,
+                            SnapshotPart::Channels,
+                        ] {
+                            if request_part(link, inv.community_id, part, None, now) {
+                                link.loading += 1;
+                            }
+                        }
+                        link.early_snapshot = link.loading > 0;
                         let resign = Resign::Join {
                             link: inv,
                             name,
@@ -129,20 +144,36 @@ impl Driver {
                 match made {
                     Ok((body, pair, g)) => {
                         match link.session.send(&body, Some(g.community_id()), None, now) {
-                            Ok(id) => Some((
-                                id,
-                                Waiter::Created {
-                                    root,
-                                    key,
-                                    pair,
-                                    reply,
-                                    resign: Some(Resign::Create {
-                                        genesis: Box::new(g),
-                                        display_name,
-                                        challenge,
-                                    }),
-                                },
-                            )),
+                            Ok(id) => {
+                                // The host runs them in order: the snapshot goes right behind.
+                                link.session
+                                    .hold_pair((g.descriptor.to_json(), g.delegation.to_json()));
+                                link.loading = 0;
+                                for part in [
+                                    SnapshotPart::Community,
+                                    SnapshotPart::Roles,
+                                    SnapshotPart::Channels,
+                                ] {
+                                    if request_part(link, g.community_id(), part, None, now) {
+                                        link.loading += 1;
+                                    }
+                                }
+                                link.early_snapshot = link.loading > 0;
+                                Some((
+                                    id,
+                                    Waiter::Created {
+                                        root,
+                                        key,
+                                        pair,
+                                        reply,
+                                        resign: Some(Resign::Create {
+                                            genesis: Box::new(g),
+                                            display_name,
+                                            challenge,
+                                        }),
+                                    },
+                                ))
+                            }
                             Err(e) => {
                                 let _ = reply.send(Err(Error::Protocol(e.to_string())));
                                 None
@@ -157,8 +188,12 @@ impl Driver {
             }
             Some(Purpose::Move(c)) => return self.move_welcomed(friend, c),
             Some(Purpose::Resume) | None => {
+                // Unless it went behind the hello already.
+                let early = std::mem::take(&mut link.early_snapshot);
                 self.note_host(friend);
-                self.snapshot(friend);
+                if !early {
+                    self.snapshot(friend);
+                }
                 return;
             }
         };
@@ -300,6 +335,29 @@ impl Driver {
         }
     }
 
+    /// Writes the verified pair to `pair.json` when it changed, so the next start's hello can
+    /// name it and the welcome leave it out (§6.2).
+    pub(crate) fn keep_pair(&mut self, friend: i64) {
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
+        let (Some(community), Some(pair)) = (link.community, link.pair.as_deref()) else {
+            return;
+        };
+        let hash = pair.state().descriptor_hash;
+        if link.pair_saved == Some(hash) {
+            return;
+        }
+        let saved = SavedPair {
+            descriptor: pair.descriptor().to_json(),
+            delegation: pair.delegation().to_json(),
+        };
+        match self.store.save_pair(&community, &saved) {
+            Ok(()) => link.pair_saved = Some(hash),
+            Err(e) => self.emit(Event::Warning(e.to_string())),
+        }
+    }
+
     /// Copies the community's name and description from the verified descriptor into the cache.
     pub(crate) fn describe(&self, friend: i64) {
         let Some(link) = self.links.get(&friend) else {
@@ -336,10 +394,17 @@ impl Driver {
         if let Ok(mut cache) = self.cache.lock() {
             cache.insert(community, CommunityData::new(community, me, owner));
         }
+        self.keep_pair(friend);
         self.describe(friend);
         self.note_host(friend);
         self.save(friend);
-        self.snapshot(friend);
+        let early = self
+            .links
+            .get_mut(&friend)
+            .is_some_and(|l| std::mem::take(&mut l.early_snapshot));
+        if !early {
+            self.snapshot(friend);
+        }
         Ok(community)
     }
 
@@ -408,6 +473,17 @@ fn genesis_pair(g: &owner::Genesis, now: u64) -> Option<Box<ValidPair>> {
     validate_pair(&c, &d, &l, &[], None, now).ok().map(Box::new)
 }
 
+pub(crate) const fn snapshot_body(
+    part: SnapshotPart,
+    after: Option<zaun_community_protocol::command::sync::PageCursor>,
+) -> zaun_community_protocol::command::sync::Snapshot {
+    zaun_community_protocol::command::sync::Snapshot {
+        part,
+        after,
+        limit: None,
+    }
+}
+
 pub(crate) fn request_part(
     link: &mut super::state::Link,
     community: CommunityId,
@@ -415,11 +491,7 @@ pub(crate) fn request_part(
     after: Option<zaun_community_protocol::command::sync::PageCursor>,
     now: u64,
 ) -> bool {
-    let body = zaun_community_protocol::command::sync::Snapshot {
-        part,
-        after,
-        limit: None,
-    };
+    let body = snapshot_body(part, after);
     match link.session.send(&body, Some(community), None, now) {
         Ok(id) => {
             link.waiters.insert(id, Waiter::Snapshot(part));

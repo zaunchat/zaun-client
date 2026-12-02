@@ -37,12 +37,7 @@ impl AgentClient {
         user_data: Vec<u8>,
         client_data: Option<String>,
     ) -> Result<ConnId> {
-        let server = self
-            .cfg
-            .servers
-            .first()
-            .cloned()
-            .ok_or(AgentError::Prohibited("no SMP server configured"))?;
+        let server = self.queue_server(&[])?;
         let id = ConnId(store.next_id("agent.conn")?);
         let vr = self.cfg.agent_versions;
         let mut rec = ConnRecord::new(id, ConnStatus::Addressing, vr.max(), true);

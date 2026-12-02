@@ -142,6 +142,16 @@ pub enum Request {
         json: serde_json::Map<String, serde_json::Value>,
         fallback_text: String,
     },
+    /// Several `SendData` to the contact `friend`, in order. Consecutive ones share a SimpleX
+    /// message as a JSON batch (`[a,b]`, which every client splits on receipt) while the batch
+    /// fits the message limit uncompressed: each SimpleX message costs a relay round trip on
+    /// both sides, whatever its size. One that only fits compressed goes alone.
+    SendDataBatch {
+        friend: i64,
+        tag: String,
+        items: Vec<serde_json::Map<String, serde_json::Value>>,
+        fallback_text: String,
+    },
     /// The live message's text so far; `done` finishes it (`APIUpdateChatItem` live).
     /// `SendData` signed with the user's member key: in a channel, an owner's post as the
     /// channel that subscribers can verify (`sign=on`). Relays still read it.

@@ -209,13 +209,13 @@ impl Driver {
         self.save_all(false);
     }
 
-    /// Sends every queued frame, in order per connection.
+    /// Sends every queued frame, in order per connection: a connection's frames go together,
+    /// in as few SimpleX messages as they fit (specification §5.4).
     pub(crate) fn flush(&mut self) {
         for link in self.links.values_mut() {
-            for text in link.session.drain_transmit() {
-                if crate::sx::send_frame(&self.sx, link.friend, &text).is_err() {
-                    // The session retries unanswered requests; a refused send is one of them.
-                }
+            let texts = link.session.drain_transmit();
+            if !texts.is_empty() && crate::sx::send_frames(&self.sx, link.friend, &texts).is_err() {
+                // The session retries unanswered requests; a refused send is one of them.
             }
         }
     }

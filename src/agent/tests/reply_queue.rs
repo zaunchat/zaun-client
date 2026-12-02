@@ -86,7 +86,8 @@ fn a_join_through_a_short_address_sends_new_before_the_link_is_read() {
     assert_eq!(r.smp.count("NEW"), before + 1, "one reply queue, not two");
 }
 
-/// The relay new queues go on is reached at start, before anything is made; only that one.
+/// Relays new queues may go on are reached at start, before anything is made: two per operator.
+/// These two have none (no preset domain), so both, and nothing is made on either yet.
 #[test]
 fn the_reply_relay_is_opened_at_start_and_no_other() {
     let (first, second) = (FakeSmp::at("one.test"), FakeSmp::at("two.test"));
@@ -98,12 +99,13 @@ fn the_reply_relay_is_opened_at_start_and_no_other() {
     let clock = std::sync::Arc::new(TestClock(std::sync::atomic::AtomicI64::new(1)));
     let dir = Dir::new();
     let mut n = Node::open(&dir, "n", cfg, connector, clock);
-    pump(&mut [&mut n], WAIT, |n| {
-        n[0].take(|e| matches!(e, AgentEvent::Up { .. }).then_some(()))
+    pump(&mut [&mut n], WAIT, |_| {
+        (first.lock().connects + second.lock().connects == 2).then_some(())
     });
-    assert_eq!(first.lock().connects, 1);
-    assert_eq!(second.lock().connects, 0);
-    assert!(first.lock().queues.by_rcv.is_empty());
+    n.step(Duration::from_millis(50));
+    let (one, two) = (first.lock().connects, second.lock().connects);
+    assert_eq!((one, two), (1, 1), "{one} and {two} connects");
+    assert!(first.lock().queues.by_rcv.is_empty() && second.lock().queues.by_rcv.is_empty());
 }
 
 #[test]
@@ -186,4 +188,122 @@ fn a_reply_queue_made_early_is_subscribed_again_after_its_relay_reconnects() {
     pump(&mut [&mut a, &mut b], WAIT, |_| {
         (m.count("SUB") > subs).then_some(())
     });
+}
+
+/// `a`'s request from `b` through a short address: `a` has the `Req`, nothing answered yet.
+fn requested(r: &super::support::Rig) -> (Node, Node, Vec<u8>) {
+    let (mut a, mut b) = (r.node("a"), r.node("b"));
+    let (_, short) = short_address(&mut a);
+    let link = ConnectionLink::parse(&short).unwrap();
+    b.agent
+        .join(&mut b.store, &link, b"x".to_vec(), true)
+        .unwrap();
+    let inv = wait_for(&mut [&mut a, &mut b], 0, |e| match e {
+        AgentEvent::Req { inv_id, .. } => Some(inv_id.clone()),
+        _ => None,
+    });
+    (a, b, inv)
+}
+
+/// The request's ACK waits for the answer and leaves with it, so a relay never holds the
+/// answer's first reply back behind the ACK's (Agent.hs acks at once).
+#[test]
+fn a_request_is_acked_with_its_accept() {
+    let r = rig();
+    let (mut a, mut b, inv) = requested(&r);
+    let acks = r.smp.count("ACK");
+    a.step(Duration::from_millis(100));
+    assert_eq!(r.smp.count("ACK"), acks, "held until the answer");
+    a.agent
+        .accept_contact(&mut a.store, &inv, b"y".to_vec(), true)
+        .unwrap();
+    pump(&mut [&mut a], WAIT, |_| {
+        (r.smp.count("ACK") > acks).then_some(())
+    });
+    // The confirmation reaches the requester.
+    wait_for(&mut [&mut a, &mut b], 1, |e| {
+        matches!(e, AgentEvent::Conf { .. }).then_some(())
+    });
+}
+
+#[test]
+fn a_request_nobody_answers_is_acked_after_the_hold() {
+    let r = rig();
+    let (mut a, _b, inv) = requested(&r);
+    let acks = r.smp.count("ACK");
+    r.clock
+        .advance(crate::agent::connection::REQUEST_ACK_HOLD_MS);
+    pump(&mut [&mut a], WAIT, |_| {
+        (r.smp.count("ACK") > acks).then_some(())
+    });
+    // The request is still there to answer.
+    a.agent
+        .accept_contact(&mut a.store, &inv, b"y".to_vec(), true)
+        .unwrap();
+    assert_eq!(r.smp.count("ACK"), acks + 1, "acked once");
+}
+
+/// Accepting joins the requester's invitation: the reply queue's NEW goes beside the SKEY.
+#[test]
+fn an_accept_makes_its_reply_queue_beside_the_skey() {
+    let r = rig();
+    let (mut a, mut b, inv) = requested(&r);
+    let (news, skeys) = (r.smp.count("NEW"), r.smp.count("SKEY"));
+    let conn = a
+        .agent
+        .accept_contact(&mut a.store, &inv, b"y".to_vec(), true)
+        .unwrap();
+    // Both are out before the SKEY is answered.
+    let c = a.agent.conn(conn).unwrap();
+    assert!(
+        c.step.in_flight && c.step.reply_in_flight,
+        "SKEY and NEW out together"
+    );
+    // The confirmation reaches the requester.
+    wait_for(&mut [&mut a, &mut b], 1, |e| {
+        matches!(e, AgentEvent::Conf { .. }).then_some(())
+    });
+    assert_eq!(r.smp.count("NEW"), news + 1, "one reply queue");
+    assert!(r.smp.count("SKEY") > skeys);
+}
+
+/// A relay delivers a message again when its session ends before the ACK: a request whose ACK
+/// is held then is told once, and acked once, with its answer.
+#[test]
+fn a_request_delivered_again_during_the_hold_is_told_once() {
+    let (h, m) = (FakeSmp::at("host.test"), FakeSmp::at("member.test"));
+    let dir = Dir::new();
+    let mut a = node_on(&dir, "a", &h, &[&h, &m]);
+    let (_, short) = short_address(&mut a);
+    let mut b = node_on(&dir, "b", &m, &[&h, &m]);
+    b.agent
+        .join(
+            &mut b.store,
+            &ConnectionLink::parse(&short).unwrap(),
+            b"x".to_vec(),
+            true,
+        )
+        .unwrap();
+    let inv = wait_for(&mut [&mut a, &mut b], 0, |e| match e {
+        AgentEvent::Req { inv_id, .. } => Some(inv_id.clone()),
+        _ => None,
+    });
+    let subs = h.count("SUB");
+    h.drop_links();
+    pump(&mut [&mut a, &mut b], WAIT, |_| {
+        (h.count("SUB") > subs).then_some(())
+    });
+    for _ in 0..50 {
+        a.step(Duration::from_millis(5));
+    }
+    let again = a.take(|e| matches!(e, AgentEvent::Req { .. }).then_some(()));
+    assert!(again.is_none(), "the same request told twice");
+    let acks = h.count("ACK");
+    a.agent
+        .accept_contact(&mut a.store, &inv, b"y".to_vec(), true)
+        .unwrap();
+    pump(&mut [&mut a], WAIT, |_| {
+        (h.count("ACK") > acks).then_some(())
+    });
+    assert!(a.agent.held_requests.is_empty());
 }
