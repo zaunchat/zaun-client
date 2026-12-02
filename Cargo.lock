@@ -2588,7 +2588,7 @@ dependencies = [
 
 [[package]]
 name = "zaun-client"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "crossbeam-channel",
  "js-sys",

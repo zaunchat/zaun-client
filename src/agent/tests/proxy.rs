@@ -43,7 +43,8 @@ fn with_unknown_a_relay_of_our_own_is_reached_directly_and_another_through_a_pro
     send(&mut bob, cb, b"to alice");
     assert_eq!(next_msg(&mut [&mut alice, &mut bob], 0, ca).1, b"to alice");
     assert!(net.a.lock().forwarded.is_empty(), "a is Bob's own relay");
-    assert_eq!(net.a.lock().connects, 2);
+    // Alice's connection, Bob's, and the one Bob's SENDs to it use (`servers.rs`).
+    assert_eq!(net.a.lock().connects, 3);
     assert!(forwarded(&net.b, "SEND") >= 2, "b is not Alice's");
     assert_eq!(net.b.count("SEND"), forwarded(&net.b, "SEND"));
     assert_eq!(net.b.lock().connects, 1);
