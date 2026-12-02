@@ -16,6 +16,15 @@ pub enum Reply {
 pub struct Outgoing {
     pub request: Request,
     pub reply: Reply,
+    /// Commands handed over together with this one: they go out in the same write (one block when they fit).
+    pub more: Vec<(Request, Reply)>,
+}
+
+impl Outgoing {
+    /// This command and the ones queued with it, in order.
+    pub fn all(self) -> impl Iterator<Item = (Request, Reply)> {
+        std::iter::once((self.request, self.reply)).chain(self.more)
+    }
 }
 
 pub enum Ctl {

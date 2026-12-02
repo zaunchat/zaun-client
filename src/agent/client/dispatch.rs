@@ -39,7 +39,19 @@ impl AgentClient {
                 self.drive(store, id);
             }
         }
+        self.open_reply_server();
         Ok(())
+    }
+
+    /// Opens the session to the relay the next queue is made on, so that a first connect does
+    /// not start with TCP, TLS and the SMP handshake. That relay is one the client opens for its
+    /// first queue and then keeps (`close_unused_servers` keeps every configured relay); a relay
+    /// that does not answer only fails here, quietly, and is tried again when a command needs it.
+    fn open_reply_server(&mut self) {
+        #[cfg(feature = "native")]
+        if let Ok(server) = self.reply_server() {
+            let _ = self.servers.ensure(&server);
+        }
     }
 
     pub fn on_smp(&mut self, store: &mut Store, ev: SmpEvent) {
@@ -147,7 +159,7 @@ impl AgentClient {
         answer: Result<Response, SmpError>,
     ) {
         if !self.conns.contains_key(&id) {
-            return;
+            return self.on_orphan_answer(id, kind, answer);
         }
         let r = match kind {
             OpKind::NewQueue
@@ -156,6 +168,7 @@ impl AgentClient {
             | OpKind::Lset
             | OpKind::Skey
             | OpKind::Request => self.on_step_answer(store, id, kind, answer),
+            OpKind::ReplyQueue => self.on_reply_queue_answer(store, id, answer),
             OpKind::Sub => {
                 self.on_subscribed(id, answer);
                 Ok(())

@@ -33,6 +33,9 @@ pub struct AgentClient {
     pub(crate) by_rcv: HashMap<Vec<u8>, ConnId>,
     /// Eviction: emptied by `drain_events`, which the engine calls after each call into the agent.
     pub(crate) events: Vec<AgentEvent>,
+    /// The receive queue of a connection deleted while its NEW was out, to DEL once the NEW is
+    /// answered. Eviction: an entry leaves with that answer (every tagged command gets one), or on `close`.
+    pub(crate) orphans: HashMap<ConnId, crate::agent::records::RcvQueue>,
     /// Tests stop a queue rotation between its stored steps, to restart there.
     #[cfg(test)]
     pub(crate) hold_switch: bool,
@@ -89,6 +92,7 @@ impl AgentClient {
             conns: HashMap::new(),
             by_rcv: HashMap::new(),
             events: Vec::new(),
+            orphans: HashMap::new(),
             #[cfg(test)]
             hold_switch: false,
         }
@@ -114,10 +118,23 @@ impl AgentClient {
             .min()
     }
 
+    /// Holds the commands sent from here until `flush`, which writes each server's in one batch.
+    pub fn cork(&mut self) {
+        #[cfg(feature = "native")]
+        self.servers.cork();
+    }
+
+    /// Sends what `cork` held.
+    pub fn flush(&mut self) {
+        #[cfg(feature = "native")]
+        self.servers.flush();
+    }
+
     /// Closes every SMP connection; the state stays in the store.
     pub fn close(&mut self) {
         self.servers.close_all();
         self.ops.forget_server(|_| false);
+        self.orphans.clear();
         self.proxies.clear();
     }
 

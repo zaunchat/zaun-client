@@ -61,7 +61,10 @@ impl AgentClient {
             }
         };
         rec.agent_version = agent_v;
-        rec.rcv = Some(super::queues::new_rcv_queue(self.reply_server()?)?);
+        // A queue made while the short link resolved is kept (`reply_queue.rs`).
+        if rec.rcv.is_none() {
+            rec.rcv = Some(super::queues::new_rcv_queue(self.reply_server()?)?);
+        }
         rec.request = Some(ContactRequest {
             queue: SmpQueueInfo::from_uri(q, client_v),
             agent_version: agent_v,
@@ -82,11 +85,24 @@ impl AgentClient {
         let (mut rec, ratchet) = self.editable(id)?;
         let rq = rec.rcv.as_mut().ok_or(AgentError::Prohibited("no queue"))?;
         rq.rcv_id = ids.rcv_id;
-        rq.snd_id = ids.snd_id.clone();
+        rq.snd_id = ids.snd_id;
         rq.server_dh = Some(ids.rcv_dh_key);
+        self.conn_mut(id)?.sub.subscribed = true; // NEW subscribed it on this session
+        self.seal_request(store, id, rec, ratchet)
+    }
+
+    /// The reply queue of `rec` exists: build the request and seal it once, then send it.
+    pub(crate) fn seal_request(
+        &mut self,
+        store: &mut Store,
+        id: ConnId,
+        mut rec: ConnRecord,
+        ratchet: Option<Ratchet>,
+    ) -> Result<()> {
+        let rq = rec.rcv.as_ref().ok_or(AgentError::Prohibited("no queue"))?;
         let reply = SmpQueueInfo {
             client_version: rq.client_version,
-            address: queue_address(rq, ids.snd_id.clone())?,
+            address: queue_address(rq, rq.snd_id.clone())?,
         };
         let mut req = rec
             .request
@@ -99,7 +115,6 @@ impl AgentClient {
         rec.request = Some(req);
         rec.status = ConnStatus::Requesting;
         self.save(store, rec, ratchet, Batch::default())?;
-        self.conn_mut(id)?.sub.subscribed = true; // NEW subscribed it on this session
         self.drive(store, id);
         Ok(())
     }

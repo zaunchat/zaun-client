@@ -5,12 +5,13 @@ use simplex_client::limits::{MAX_ENCODED_MSG_LENGTH, MAX_ENCODED_MSG_LENGTH_PQ};
 /// Bytes kept for the `x.msg.new` wrapper around a frame text (the host reserves the same).
 const WRAPPER_RESERVE: usize = 256;
 
-/// The largest frame text, in UTF-8 bytes, that one message always carries: 7 673. Every
-/// `"` or `\` of the envelope doubles inside the JSON string, so the budget halves what the
-/// wrapper leaves.
-pub const TEXT_BUDGET: usize = (MAX_ENCODED_MSG_LENGTH - WRAPPER_RESERVE) / 2;
+/// The largest frame text, in bytes as written inside the JSON string that carries it
+/// (`framing::escaped_len`: every `"` or `\` counts twice), that one message always carries,
+/// uncompressed even to a post-quantum connection: 13 124.
+pub const TEXT_BUDGET: usize = MAX_ENCODED_MSG_LENGTH_PQ - WRAPPER_RESERVE;
 
 const _: () = assert!(TEXT_BUDGET + WRAPPER_RESERVE <= MAX_ENCODED_MSG_LENGTH_PQ);
+const _: () = assert!(TEXT_BUDGET + WRAPPER_RESERVE <= MAX_ENCODED_MSG_LENGTH);
 const _: () = assert!(TEXT_BUDGET >= zaun_community_protocol::framing::MIN_BUDGET);
 
 #[cfg(test)]
@@ -31,9 +32,12 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_text_of_escaped_characters_at_the_budget_is_sent() {
-        assert_eq!(TEXT_BUDGET, 7_673, "the same budget as zaun-host");
-        assert!(fits(&"\"".repeat(TEXT_BUDGET)));
-        assert!(fits(&"\\".repeat(TEXT_BUDGET)));
+    fn a_frame_text_at_the_budget_is_sent() {
+        assert_eq!(TEXT_BUDGET, 13_124, "the same budget as zaun-host");
+        assert!(fits(&"\"".repeat(TEXT_BUDGET / 2)));
+        assert!(fits(&"\\".repeat(TEXT_BUDGET / 2)));
+        assert!(fits(&"\u{1}".repeat(TEXT_BUDGET / 6)));
+        assert!(fits(&"x".repeat(TEXT_BUDGET)));
+        assert!(fits(&"日".repeat(TEXT_BUDGET / 3)));
     }
 }

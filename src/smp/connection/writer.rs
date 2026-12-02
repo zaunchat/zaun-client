@@ -84,10 +84,12 @@ pub fn run(
         select! {
             recv(cmd_rx) -> first => {
                 let Ok(first) = first else { return SmpError::Closed };
-                let mut batch = vec![to_prepared(first)];
-                batch.extend(cmd_rx.try_iter().take(DRAIN - 1).map(to_prepared));
-                if let Err(e) = send(sh, out, batch) {
-                    return e;
+                let mut batch: Vec<Prepared> = first.all().map(to_prepared).collect();
+                batch.extend(cmd_rx.try_iter().take(DRAIN - 1).flat_map(Outgoing::all).map(to_prepared));
+                for part in apart(batch) {
+                    if let Err(e) = send(sh, out, part) {
+                        return e;
+                    }
                 }
             }
             recv(ctl_rx) -> c => match c {
@@ -100,16 +102,52 @@ pub fn run(
     }
 }
 
+/// Splits `batch`, in order, so that no part names the same queue twice. A server runs the
+/// commands of one block last-first and checks them all before running any (`Server.hs`
+/// `client`, `foldrM`), so two commands on one queue, such as an ACK and a DEL, keep their order
+/// only in separate blocks. Commands without a queue (NEW, PING, PRXY) never conflict.
+fn apart(batch: Vec<Prepared>) -> Vec<Vec<Prepared>> {
+    let ids: Vec<&[u8]> = batch
+        .iter()
+        .map(|p| p.request.entity_id.as_slice())
+        .collect();
+    let starts = part_starts(&ids);
+    let mut parts: Vec<Vec<Prepared>> = Vec::with_capacity(starts.len());
+    for (i, p) in batch.into_iter().enumerate() {
+        match parts.last_mut() {
+            Some(part) if !starts.contains(&i) => part.push(p),
+            _ => parts.push(vec![p]),
+        }
+    }
+    parts
+}
+
+/// Where each part of `apart` starts: at 0, and at every entity already named in the current part.
+fn part_starts(ids: &[&[u8]]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut seen: Vec<&[u8]> = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        if i == 0 || (!id.is_empty() && seen.contains(id)) {
+            starts.push(i);
+            seen.clear();
+        }
+        if !id.is_empty() {
+            seen.push(id);
+        }
+    }
+    starts
+}
+
 struct Prepared {
     request: Request,
     reply: Reply,
     is_ping: bool,
 }
 
-fn to_prepared(o: Outgoing) -> Prepared {
+fn to_prepared((request, reply): (Request, Reply)) -> Prepared {
     Prepared {
-        request: o.request,
-        reply: o.reply,
+        request,
+        reply,
         is_ping: false,
     }
 }

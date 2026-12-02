@@ -57,6 +57,9 @@ impl AgentClient {
         }
         let ratchet = self.begin_request(&mut rec, &req)?;
         rec.link = None;
+        if rec.rcv.as_ref().is_some_and(|q| !q.rcv_id.is_empty()) {
+            return self.seal_request(store, id, rec, ratchet);
+        }
         self.save(store, rec, ratchet, Batch::default())?;
         self.drive(store, id);
         Ok(())

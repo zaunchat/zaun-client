@@ -22,6 +22,10 @@ pub(crate) struct StepState {
     pub retry_at: i64,
     /// The user data the LSET in flight carries: a newer update made meanwhile is sent after it.
     pub lset_sent: Option<Vec<u8>>,
+    /// The NEW of a joiner's reply queue, sent beside the LGET of the address it joins, waits for its answer.
+    pub reply_in_flight: bool,
+    /// The address link failed while that NEW was out: the queue it makes is deleted.
+    pub drop_reply: bool,
 }
 
 #[derive(Debug, Default)]

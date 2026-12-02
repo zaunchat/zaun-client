@@ -103,7 +103,9 @@ fn end_session(sh: &Shared, cmd_rx: &Receiver<Outgoing>, why: &SmpError) -> bool
 
 fn drain(sh: &Shared, cmd_rx: &Receiver<Outgoing>, err: &SmpError) {
     for o in cmd_rx.try_iter() {
-        sh.answer(&o.reply, Err(err.clone()));
+        for (_, reply) in o.all() {
+            sh.answer(&reply, Err(err.clone()));
+        }
     }
 }
 
@@ -117,7 +119,9 @@ fn pause(sh: &Shared, delay: Duration, ch: &Channels) -> bool {
         }
         select! {
             recv(ch.cmd_rx) -> o => if let Ok(o) = o {
-                sh.answer(&o.reply, Err(SmpError::NotConnected));
+                for (_, reply) in o.all() {
+                    sh.answer(&reply, Err(SmpError::NotConnected));
+                }
             },
             recv(ch.ctl_rx) -> c => if matches!(c, Ok(Ctl::Close) | Err(_)) {
                 return false;

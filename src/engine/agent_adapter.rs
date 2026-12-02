@@ -251,6 +251,14 @@ impl AgentPort for NativeAgent {
         self.client.next_wake()
     }
 
+    fn cork(&mut self) {
+        self.client.cork();
+    }
+
+    fn flush(&mut self) {
+        self.client.flush();
+    }
+
     fn close(&mut self) {
         self.client.close();
     }

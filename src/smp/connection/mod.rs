@@ -109,7 +109,37 @@ impl SmpConnection {
         if !self.is_up() {
             return Err(SmpError::NotConnected);
         }
-        match self.cmd_tx.try_send(Outgoing { request, reply }) {
+        self.enqueue_all(Outgoing {
+            request,
+            reply,
+            more: Vec::new(),
+        })
+    }
+
+    /// Queues `first` and `more` as one unit, so the writer sends them in one batch; answers arrive as with `send_tagged`.
+    pub fn send_tagged_batch(
+        &self,
+        first: (Request, u64),
+        more: Vec<(Request, u64)>,
+    ) -> Result<(), SmpError> {
+        if self.shared.is_closed() {
+            return Err(SmpError::Closed);
+        }
+        if !self.is_up() {
+            return Err(SmpError::NotConnected);
+        }
+        self.enqueue_all(Outgoing {
+            request: first.0,
+            reply: Reply::Tagged(first.1),
+            more: more
+                .into_iter()
+                .map(|(r, t)| (r, Reply::Tagged(t)))
+                .collect(),
+        })
+    }
+
+    fn enqueue_all(&self, o: Outgoing) -> Result<(), SmpError> {
+        match self.cmd_tx.try_send(o) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(SmpError::Busy),
             Err(TrySendError::Disconnected(_)) => Err(SmpError::Closed),

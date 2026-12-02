@@ -1,5 +1,6 @@
 //! SMP client tests: golden encodings from the Haskell `ServerTests.hs` syntax tests, then the connection against an in-memory server.
 mod auth;
+mod batch;
 mod commands;
 mod connection;
 mod deadline;

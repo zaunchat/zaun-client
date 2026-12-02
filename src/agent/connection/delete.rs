@@ -66,6 +66,9 @@ impl AgentClient {
             self.by_rcv.remove(&rq.rcv_id);
             // Best effort: a queue left behind expires on the server.
             self.request(conn, OpKind::Del, &rq.server.clone(), del_request(rq));
+        } else if let Some(rq) = c.rec.rcv.filter(|_| self.ops.new_pending(conn)) {
+            // Its NEW is out: the queue it makes is deleted when the answer comes.
+            self.orphans.insert(conn, rq);
         }
         let mut b = Batch::default();
         for prefix in records::conn_prefixes(conn) {

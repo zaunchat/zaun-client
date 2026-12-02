@@ -35,14 +35,22 @@ fn serve<A: AgentPort>(
         let job = room.then(|| sel.recv(&jobs));
         let out = engine.has_out().then(|| sel.send(events));
         let Ok(op) = sel.select_timeout(engine.sleep_for()) else {
+            engine.agent.cork();
             engine.tick();
+            engine.agent.flush();
             continue;
         };
+        // The commands this turn makes share a write: a reply that waits behind another's
+        // unacknowledged one (a relay without TCP_NODELAY) costs a round trip.
+        engine.agent.cork();
         let i = op.index();
         if Some(i) == req {
             match op.recv(requests) {
                 Ok(r) => engine.on_request(r),
-                Err(_) => break,
+                Err(_) => {
+                    engine.agent.flush();
+                    break;
+                }
             }
         } else if Some(i) == net {
             match op.recv(&smp) {
@@ -62,6 +70,7 @@ fn serve<A: AgentPort>(
                 return;
             }
         }
+        engine.agent.flush();
     }
     while let Some(e) = engine.pop_out() {
         if events.send(e).is_err() {

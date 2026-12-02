@@ -15,6 +15,7 @@ impl AgentClient {
         if let Err(err) = self.drive_step(id) {
             self.emit(crate::agent::client::AgentEvent::Err { conn: id, err });
         }
+        self.drive_reply_queue(id);
         self.drive_sub(id);
         self.kick(store, id);
     }
@@ -23,6 +24,10 @@ impl AgentClient {
         let now = self.now();
         let c = self.conn(id)?;
         if c.step.in_flight || c.step.retry_at > now {
+            return Ok(());
+        }
+        // The reply queue's NEW went beside the LGET: its answer, not a second NEW, comes next.
+        if c.rec.status == ConnStatus::Applying && c.step.reply_in_flight {
             return Ok(());
         }
         let Some((kind, server, request)) = self.step_request(&c.rec)? else {
@@ -110,7 +115,7 @@ impl AgentClient {
     }
 
     /// The configured password of `server`: records keep only the address.
-    fn basic_auth(&self, server: &SmpServer) -> Option<String> {
+    pub(super) fn basic_auth(&self, server: &SmpServer) -> Option<String> {
         let s = self.cfg.servers.iter().find(|s| *s == server)?;
         s.basic_auth.clone()
     }

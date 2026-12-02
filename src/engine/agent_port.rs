@@ -189,6 +189,10 @@ pub trait AgentPort {
     fn on_tick(&mut self, store: &mut Store, now_ms: i64);
     /// Wall-clock ms at which `on_tick` next has work; `None` when nothing waits.
     fn next_wake(&self) -> Option<i64>;
+    /// Holds outgoing commands until `flush`, so the commands of one engine turn go out together.
+    fn cork(&mut self) {}
+    /// Sends what `cork` held.
+    fn flush(&mut self) {}
     /// Closes the network; what the agent stored stays.
     fn close(&mut self);
     fn drain_events(&mut self) -> Vec<AgentEvent>;

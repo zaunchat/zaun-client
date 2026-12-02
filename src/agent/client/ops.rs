@@ -11,6 +11,8 @@ pub(crate) enum OpKind {
     Lkey,
     /// LGET of a contact short link: public, nothing is secured.
     Lget,
+    /// NEW of a joiner's reply queue, sent while the address's short link is still resolving.
+    ReplyQueue,
     /// SEND of our request to an address queue.
     Request,
     /// LSET of new user data for our own address's link.
@@ -49,6 +51,13 @@ impl Ops {
 
     pub(crate) fn insert(&mut self, tag: u64, op: Op) {
         self.map.insert(tag, op);
+    }
+
+    /// Whether a NEW made for `conn` still waits for its answer.
+    pub(crate) fn new_pending(&self, conn: ConnId) -> bool {
+        self.map
+            .values()
+            .any(|o| o.conn == conn && matches!(o.kind, OpKind::NewQueue | OpKind::ReplyQueue))
     }
 
     pub(crate) fn take(&mut self, tag: u64) -> Option<Op> {

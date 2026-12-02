@@ -42,10 +42,12 @@ impl AgentClient {
                 rec.lkey = Some(KeyPair::generate(Alg::X25519)?.private);
                 None
             }
-            // An address is read with LGET, which secures nothing: no key is made.
+            // An address is read with LGET, which secures nothing: no key is made. The reply
+            // queue is made meanwhile, on the relay it would be made on after LGET anyway.
             ConnectionLink::Short(l @ ConnShortLink::Contact { .. }) => {
                 let l = restore_short_link(&self.cfg.presets, l.clone());
                 rec.link = Some(l.to_uri());
+                rec.rcv = Some(new_rcv_queue(self.reply_server()?)?);
                 None
             }
         };
@@ -96,7 +98,7 @@ impl AgentClient {
         Ok(ratchet)
     }
 
-    pub(super) fn reply_server(&self) -> Result<crate::smp::SmpServer> {
+    pub(crate) fn reply_server(&self) -> Result<crate::smp::SmpServer> {
         let s = self.cfg.servers.first();
         s.cloned()
             .ok_or(AgentError::Prohibited("no SMP server configured"))

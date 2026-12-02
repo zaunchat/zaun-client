@@ -31,15 +31,21 @@ impl AgentClient {
                 OpKind::Skey => self.on_secured(store, id),
                 OpKind::Request => self.on_request_sent(store, id),
                 OpKind::Lset => self.on_link_updated(store, id),
-                OpKind::Sub | OpKind::Ack | OpKind::Send(_) | OpKind::Del | OpKind::Switch(_) => {
-                    Ok(())
-                }
+                OpKind::Sub
+                | OpKind::Ack
+                | OpKind::Send(_)
+                | OpKind::Del
+                | OpKind::Switch(_)
+                | OpKind::ReplyQueue => Ok(()),
             },
         };
         if r.is_err()
             && let Ok(c) = self.conn_mut(id)
         {
             c.step.retry_at = i64::MAX;
+        }
+        if r.is_err() && kind == OpKind::Lget {
+            self.abandon_reply_queue(store, id)?;
         }
         r
     }

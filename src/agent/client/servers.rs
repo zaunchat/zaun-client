@@ -5,7 +5,8 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 
 use crate::smp::{
-    Clock, ConnConfig, Connector, Request, SmpConnection, SmpError, SmpEvent, SmpServer,
+    Clock, ConnConfig, Connector, Request, SmpConnection, SmpError, SmpEvent, SmpEventKind,
+    SmpServer,
 };
 
 pub(crate) struct Servers {
@@ -15,6 +16,9 @@ pub(crate) struct Servers {
     clock: Arc<dyn Clock>,
     cfg: ConnConfig,
     events: Sender<SmpEvent>,
+    /// While corked, commands wait here and `flush` hands each server's over as one batch, so the
+    /// commands of one engine turn share a block. Eviction: emptied by every `flush`.
+    corked: Option<Vec<(SmpServer, Request, u64)>>,
 }
 
 impl Servers {
@@ -30,6 +34,7 @@ impl Servers {
             clock,
             cfg,
             events,
+            corked: None,
         }
     }
 
@@ -56,9 +61,58 @@ impl Servers {
         tag: u64,
     ) -> Result<(), SmpError> {
         self.ensure(server)?;
-        match self.slots.get(server) {
-            Some(c) => c.send_tagged(request, tag),
-            None => Err(SmpError::Closed),
+        let Some(c) = self.slots.get(server) else {
+            return Err(SmpError::Closed);
+        };
+        match self.corked.as_mut() {
+            // The same refusals as `send_tagged`, so that the caller retries as it would.
+            Some(held) if c.is_up() => {
+                held.push((server.clone(), request, tag));
+                Ok(())
+            }
+            Some(_) => Err(SmpError::NotConnected),
+            None => c.send_tagged(request, tag),
+        }
+    }
+
+    /// Holds commands until `flush`.
+    pub(crate) fn cork(&mut self) {
+        self.corked.get_or_insert_with(Vec::new);
+    }
+
+    /// Sends what was held, one batch per server in the order queued. A batch the connection no
+    /// longer takes is answered with the error, as a refused `send_tagged` would have been later.
+    pub(crate) fn flush(&mut self) {
+        let Some(held) = self.corked.take() else {
+            return;
+        };
+        let mut by_server: Vec<(SmpServer, Vec<(Request, u64)>)> = Vec::new();
+        for (server, request, tag) in held {
+            match by_server.iter_mut().find(|(s, _)| *s == server) {
+                Some((_, list)) => list.push((request, tag)),
+                None => by_server.push((server, vec![(request, tag)])),
+            }
+        }
+        for (server, list) in by_server {
+            let tags: Vec<u64> = list.iter().map(|(_, t)| *t).collect();
+            let mut list = list.into_iter();
+            let Some(first) = list.next() else { continue };
+            let sent = match self.slots.get(&server) {
+                Some(c) => c.send_tagged_batch(first, list.collect()),
+                None => Err(SmpError::Closed),
+            };
+            if let Err(e) = sent {
+                let server = Arc::new(server);
+                for tag in tags {
+                    let _ = self.events.send(SmpEvent {
+                        server: Arc::clone(&server),
+                        kind: SmpEventKind::Reply {
+                            tag,
+                            answer: Err(e.clone()),
+                        },
+                    });
+                }
+            }
         }
     }
 
