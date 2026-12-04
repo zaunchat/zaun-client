@@ -119,6 +119,14 @@ export class Community {
   enableBot(botId: string): Promise<BotCard>;
   disableBot(botId: string): Promise<BotCard>;
   removeBot(botId: string, options?: { keepData?: boolean }): Promise<void>;
+  /** Owner only: sets or clears (`null`: back to the card's `default`) the values of the
+   * settings a bot declares (`BotCard.config`); resolves with every value the owner has set,
+   * a secret one as `"••••"` (write-only). Rejects with `FORBIDDEN` (not the owner),
+   * `NOT_FOUND`, or `BAD_REQUEST` for a key the bot does not declare. zaun-host 0.4.0. */
+  configureBot(bot: BotCard | string, values: Record<string, string | null>): Promise<Record<string, string>>;
+  /** Owner only: the values set for a bot's settings (secrets as `"••••"`); a key not
+   * there uses its card's `default`. */
+  botConfig(bot: BotCard | string): Promise<Record<string, string>>;
   /** Owner only: marks a member connected over SimpleX as an external bot. */
   registerBot(member: Member | string, name?: string): Promise<BotCard>;
   /** As a bot: replaces this bot's commands. */

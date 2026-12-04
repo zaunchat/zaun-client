@@ -1048,6 +1048,26 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     async removeBot(botId, { keepData = false } = {}) {
       await this._command("bot.remove", { bot_id: botId, delete_data: !keepData });
     }
+    /** Owner only: sets or clears (`null`, back to the default) the values of settings bot
+     * `bot` (a card or its id) declares in its card's `config`; resolves with every value
+     * the owner has set, a secret one as `"••••"`. */
+    async configureBot(bot, values = {}) {
+      const set = {};
+      const unset = [];
+      for (const [key, value] of Object.entries(values ?? {})) {
+        if (value == null) unset.push(key);
+        else set[key] = String(value);
+      }
+      const body = { bot_id: typeof bot === "string" ? bot : bot.bot_id };
+      if (Object.keys(set).length) body.set = set;
+      if (unset.length) body.unset = unset;
+      return (await this._command("bot.configure", body)).values;
+    }
+    /** Owner only: the values set for a bot's settings (secrets as `"••••"`); a key not
+     * there uses its card's `default`. */
+    botConfig(bot) {
+      return this.configureBot(bot);
+    }
     /** Owner only: marks `member` (connected over SimpleX) as an external bot. */
     registerBot(member, name) {
       const id = typeof member === "string" ? member : member.id;

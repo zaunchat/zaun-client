@@ -2,6 +2,7 @@
 
 mod channel;
 mod community;
+mod config;
 mod events;
 mod interaction;
 mod message;

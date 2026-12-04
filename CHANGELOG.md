@@ -27,6 +27,12 @@ Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
 - `Event::MessageUpdate::mentions` and JS `messageUpdate`'s `message.mentions`: the mentions
   the host kept when the edit changed them, `None` / `null` when it left them.
 - `index.d.ts`: bots' `local_network` capability and a bot card's `config` settings.
+- Bot settings (`bot.configure`, zaun-host 0.4.0): `Community::configure_bot(bot, [(key,
+  Some(value) | None)])` and `bot_config(bot)` in Rust, `community.configureBot(bot, { key:
+  value | null })` and `botConfig(bot)` in JS. Owner only. `null` / `None` clears a key back
+  to its default; both answer every value the owner has set, a secret one as `"••••"` (it is
+  write-only). The settings themselves (description, default, secret) are on the bot card's
+  `config`, which every member can read.
 
 #### Changed
 

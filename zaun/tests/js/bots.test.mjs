@@ -122,3 +122,19 @@ test("set_commands sends builders as wire objects; canUse follows the command's 
   assert.equal(me.canUse({ name: "x", default_member_permissions: "256" }, CHANNEL), false);
   assert.equal(me.canUse({ name: "x", default_member_permissions: "0" }, CHANNEL), false, "owner only");
 });
+
+test("the owner sets and clears a bot's settings and reads them back", async () => {
+  const { raw, client } = setup();
+  const values = { greeting: "hi", token: "••••" };
+  raw.command = async (community, channel, name, body) => {
+    raw.calls.push([name, channel ?? null, body]);
+    return { values };
+  };
+  const c = client.community(COMMUNITY);
+  assert.deepEqual(await c.configureBot({ bot_id: BOT }, { token: "s3cret", greeting: "hi", media: null }), values);
+  assert.deepEqual(await c.botConfig(BOT), values);
+  assert.deepEqual(raw.calls, [
+    ["bot.configure", null, { bot_id: BOT, set: { token: "s3cret", greeting: "hi" }, unset: ["media"] }],
+    ["bot.configure", null, { bot_id: BOT }],
+  ]);
+});
