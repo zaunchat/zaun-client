@@ -98,7 +98,8 @@ impl Client {
         self.command_json::<member::Timeout>(community, None, body)
     }
 
-    /// Leaves a community; the host then removes this member and the client forgets it.
+    /// Leaves a community; once the host accepts, the driver forgets it (the host sends the
+    /// leaver no `member.removed`).
     ///
     /// # Errors
     /// The host refused (the owner cannot leave) or did not answer.

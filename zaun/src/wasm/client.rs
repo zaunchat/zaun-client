@@ -559,7 +559,8 @@ impl ZaunClient {
         self.in_community(community, <command::member::Timeout as Body>::NAME, body)
     }
 
-    /// Leaves `community`; `removed` follows and it is forgotten.
+    /// Leaves `community`; once the host accepts, it is forgotten (state and member key) and
+    /// `removed` follows with `{ t: "left" }`.
     #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
     pub fn leave(&self, community: &str) -> js_sys::Promise {
         self.in_community(

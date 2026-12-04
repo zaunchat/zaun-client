@@ -19,21 +19,7 @@ impl Driver {
             link.dirty = true;
         }
         if let Catalogue::MemberRemoved(removed) = &event {
-            self.links.remove(&friend);
-            let _ = self.sx.remove_friend(friend);
-            if let Ok(mut cache) = self.cache.lock() {
-                cache.remove(&community);
-            }
-            let _ = self.store.remove(&community);
-            self.pins
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&community);
-            crate::voice::end(&self.voice, community);
-            return self.emit(Event::Removed {
-                community,
-                reason: removed.reason,
-            });
+            return self.removed(community, removed.reason);
         }
         if let Catalogue::DescriptorUpdated(d) = &event {
             self.descriptor_updated(friend, community, d);

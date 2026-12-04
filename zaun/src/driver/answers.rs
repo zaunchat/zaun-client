@@ -4,8 +4,9 @@
 use zaun_community_protocol::client::owner::{self, DescriptorContent};
 use zaun_community_protocol::client::{ClientEvent, Response, member};
 use zaun_community_protocol::command::sync::SnapshotPart;
-use zaun_community_protocol::command::{community, invite};
+use zaun_community_protocol::command::{Body, community, invite};
 use zaun_community_protocol::error_code::ErrorCode;
+use zaun_community_protocol::event::RemovalReason;
 use zaun_community_protocol::ids::{CommunityId, MemberId, RequestId};
 use zaun_community_protocol::signed::{ValidPair, validate_pair};
 
@@ -215,7 +216,12 @@ impl Driver {
         };
         match waiter {
             Waiter::User(tx) => {
+                // The host tells the leaver nothing: a successful leave ends it here.
+                let left = r.kind == <community::Leave as Body>::NAME && r.result.is_ok();
                 let _ = tx.send(Ok(r));
+                if left && let Some(c) = self.links.get(&friend).and_then(|l| l.community) {
+                    self.removed(c, RemovalReason::Left);
+                }
             }
             Waiter::Joined { key, reply, .. } => {
                 let result = r
@@ -378,7 +384,7 @@ impl Driver {
     }
 
     /// A join or a creation succeeded: keys and state saved, cache made, snapshot asked for.
-    fn bound(
+    pub(crate) fn bound(
         &mut self,
         friend: i64,
         community: CommunityId,
@@ -386,6 +392,9 @@ impl Driver {
         owner: bool,
         keys: &[(&str, &zaun_community_protocol::crypto::SecretKey)],
     ) -> crate::Result<CommunityId> {
+        // An earlier membership's leftovers (left, or removed while away) would block the
+        // keys; the host has just accepted this one in their place.
+        self.supersede(community, friend);
         for (name, key) in keys {
             self.store.create_key(&community, name, key)?;
         }

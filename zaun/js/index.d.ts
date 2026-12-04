@@ -98,6 +98,9 @@ export class Community {
   member(id: string): Member;
   role(id: string): Role;
   createInvite(options?: { maxUses?: number; expiresIn?: number }): Promise<string>;
+  /** Leaves (the owner cannot). Once the host accepts, the community is forgotten here: its
+   * state and member key leave the store, `communityDelete` follows with `{ t: "left" }`, and
+   * a later join of it from the same store starts afresh. */
   leave(): Promise<void>;
   /** Bot commands in this community, as last heard (each with its `bot_id`). */
   readonly commands: Collection<string, ApplicationCommandData>;
@@ -725,7 +728,9 @@ export interface ClientEvents {
   memberUpdate: [member: Member];
   memberRemove: [member: Member, reason: unknown];
   communityUpdate: [community: Community];
-  communityDelete: [community: Community, reason: unknown];
+  /** This member left, or was kicked or banned (while connected), and the community is
+   * forgotten here. `reason.t`: `"left"`, `"kicked"`, `"banned"`, `"rejected"`, `"expired"`. */
+  communityDelete: [community: Community, reason: { t: "kicked" | "banned" | "left" | "rejected" | "expired" }];
   voiceStateUpdate: [state: VoiceState];
   /** Someone else is typing: `members` in a named channel; in an anonymous one `members` is
    * empty and `count` is 1, 2 or 3 (three or more). */

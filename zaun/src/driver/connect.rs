@@ -33,6 +33,11 @@ impl Driver {
     pub(crate) fn on_request(&mut self, request: Request) {
         match request {
             Request::Join { link, name, reply } => {
+                if self.connected(link.community_id) {
+                    let e = Error::Protocol("already a member of this community".into());
+                    let _ = reply.send(Err(e));
+                    return;
+                }
                 let address = link.host_address.clone();
                 let Ok(key) = generate_member_key() else {
                     let _ = reply.send(Err(Error::Protocol("no randomness".into())));

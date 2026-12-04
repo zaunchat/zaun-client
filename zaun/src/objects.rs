@@ -232,7 +232,10 @@ impl Community {
             .create_invite(self.id, max_uses, expires_in.map(|d| d.as_secs()))
     }
 
-    /// Leaves the community; it is forgotten here.
+    /// Leaves the community (the owner cannot). Once the host accepts, it is forgotten here:
+    /// its state and member key leave the store, [`Event::CommunityDelete`](crate::Event)
+    /// follows with `RemovalReason::Left`, and a later [`Client::join`](crate::Client::join)
+    /// of it starts afresh.
     ///
     /// # Errors
     /// The host refused or did not answer.

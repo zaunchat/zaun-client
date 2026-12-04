@@ -43,6 +43,16 @@ Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
 #### Fixed
 
 - `mention::parse` ends a tag at the first `>`, `<` or space, as `parseMentions` does.
+- Leaving forgets the community. The host sends the leaver no event, so a successful
+  `community.leave` (`Community::leave`, JS `community.leave()`, or the command by name) kept
+  it in the cache and the store: a restart brought it back as connecting, and joining it again
+  failed with `member.key exists`. Now its connection, cache, saved state, member key and pins
+  go once the host accepts, and `Event::CommunityDelete` / JS `communityDelete` follows with
+  reason `left`, as a kick or ban seen while connected already did.
+- A join of a community this device held before (left before this fix, or removed while
+  away) replaces what that membership left (its key, state and dead connection) once the
+  host accepts the join. A join of a community connected in this run is refused before
+  anything is sent (`already a member of this community`).
 
 ## [0.6.0] - 2026-11-26
 
