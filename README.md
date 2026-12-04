@@ -106,6 +106,22 @@ footer, fields, an image and a thumbnail (`EmbedBuilder` in Rust and JS). Pictur
 fetched from the web, which would show readers' IP addresses to whoever runs the server:
 they are attachments of the message, uploaded and end-to-end encrypted like any other file.
 
+**Mentions** notify only whom a message names. `<@id>` and `<@&id>` in the text just show
+where (`mention::member`, `Member::mention`; `userMention` in JS); the message's mentions list
+is what the host honours, so pasted text never pings anyone on its own. A post or an edit names
+them with `MessageOptions` / `EditMessage` (`mention_member`, `mention_role`,
+`mention_everyone`, `mentions_from_content`), or in JS with `mentions` and discord.js's
+`allowedMentions`:
+
+```js
+await channel.send({ content: `hi ${userMention(ada)}`, mentions: { members: [ada] } });
+await message.edit({ content: `and ${roleMention(staff)}`, allowedMentions: { parse: ["roles"] } });
+```
+
+An edit that names none leaves the message's mentions as they were; one that names any
+replaces them all (an empty set clears them). Edits need zaun-host 0.4.0, and
+`MessageUpdate` / `messageUpdate` carries the new mentions when an edit changed them.
+
 **Voice** is a mesh of WebRTC connections, one per other participant, and every frame is
 end-to-end encrypted on top of WebRTC's own encryption. Each sender seals its Opus frames
 with SFrame (RFC 9605) under a key that only reaches the others wrapped with X-Wing, a

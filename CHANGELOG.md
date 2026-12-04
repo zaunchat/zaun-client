@@ -6,6 +6,44 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### zaun-client (the `zaun` crate and its JS package; since zaun-v0.3.0)
+
+Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
+
+#### Added
+
+- Mentions on messages, in posts, and helpers to show them: Rust `Message::mentions` /
+  `mentions_member` / `mentions_me` / `silent`, `MessageOptions::mention_member` /
+  `mention_role` / `mention_everyone` / `mentions` / `mentions_from_content`, and the
+  `mention` module; JS `message.mentions` (`MessageMentions`), `mentionsMe`, `silent`,
+  `channel.send({ mentions, allowedMentions })`, `userMention`, `roleMention`,
+  `everyoneMention`, `parseMentions`, `MentionLimits`. The content alone notifies nobody.
+- Edits take mentions: `EditMessage` has the same builders as `MessageOptions`, and JS
+  `message.edit({ mentions, allowedMentions })` names them as `send` does (`allowedMentions`
+  reads the text the message is left with). An edit that names none sends no `mentions`, and
+  the host leaves the message's own; one that names any replaces them all, and an empty set
+  clears them. The edited `Message` takes the mentions it sent. Naming anyone needs
+  `SEND_MESSAGES` and counts against the mentions rate limit. A 0.3.0 host ignores them.
+- `Event::MessageUpdate::mentions` and JS `messageUpdate`'s `message.mentions`: the mentions
+  the host kept when the edit changed them, `None` / `null` when it left them.
+- `index.d.ts`: bots' `local_network` capability and a bot card's `config` settings.
+
+#### Changed
+
+- **Breaking (Rust):** `Event::MessageUpdate` has a new field, `mentions`, so a pattern
+  that names every field needs it (or `..`).
+- JS `invokeCommand` and `autocomplete` take a slash command's name (`"help"`) as well as a
+  command object or id: a string is a known command id, else a name looked up in
+  `community.commands`, else an id-shaped string sent as is. A name several bots have, or a
+  string that is none of these, now rejects with `bad_argument` before anything is sent (it
+  used to go to the host as an id, which refused it).
+- zaun-community protocol, engine and host pins move from debb9d7 (host 0.3.0) to f92f7fe
+  (host 0.4.0).
+
+#### Fixed
+
+- `mention::parse` ends a tag at the first `>`, `<` or space, as `parseMentions` does.
+
 ## [0.6.0] - 2026-11-26
 
 This release is breaking: `store::StoreError` implements `From<rusqlite::Error>`, and that
