@@ -479,12 +479,25 @@ export const everyoneMention: "@everyone";
 export function parseMentions(content: string): MentionsData;
 export const MentionLimits: { readonly members: 50; readonly roles: 20 };
 
-/** New text, an embed, or `{ content?, embeds? }`: text not given stays; `embeds` replaces
- * them all (`[]` removes them) and may show only attachments the message has. */
+/** New text, an embed, or `{ content?, embeds?, mentions?, allowedMentions? }`: text not
+ * given stays; `embeds` replaces them all (`[]` removes them) and may show only attachments
+ * the message has. */
 export type MessageEditOptions =
   | string
   | EmbedBuilder
-  | { content?: string; embeds?: (EmbedBuilder | EmbedData)[] | null };
+  | {
+      content?: string;
+      embeds?: (EmbedBuilder | EmbedData)[] | null;
+      /** As `send`'s. With neither this nor `allowedMentions` the message keeps its mentions
+       * (the edit sends none, and the host leaves them). With either, the ones named replace
+       * them all: `{}` or nothing the content shows clears them, `@everyone` too. Naming
+       * anyone needs SEND_MESSAGES and counts against the mentions rate limit
+       * (`RATE_LIMITED`). zaun-host 0.4.0 or newer; an older host ignores it. */
+      mentions?: MentionsInput;
+      /** As `send`'s, applied to the text the message is left with (the new `content`, or
+       * its own). */
+      allowedMentions?: AllowedMentions;
+    };
 
 export class Channel {
   readonly client: Client;
@@ -571,9 +584,10 @@ export class Message {
   readonly interaction: { interaction_id: string; type: number; name?: string; member_id: string } | null;
   /** A deferred bot reply still "thinking…". */
   readonly loading: boolean;
-  /** Who it mentions; `null` on a partial message whose event did not say. On a message
-   * `send` returns, the ones asked for (the host may have dropped some). */
-  readonly mentions: MessageMentions | null;
+  /** Who it mentions; `null` on a partial message whose event did not say (an edit that
+   * left them as they were). On a message `send` returns, and after an `edit` that named
+   * some, the ones asked for (the host may have dropped some). */
+  mentions: MessageMentions | null;
   /** Whether it mentions this client's member: by id, by one of its roles, or `@everyone`. */
   readonly mentionsMe: boolean;
   /** Sent with SuppressNotifications: its mentions notify nobody. */
@@ -581,6 +595,8 @@ export class Message {
   /** Clicks a button, or chooses `values` in a select; resolves with the interaction id. */
   click(customId: string, values?: string[]): Promise<string>;
   reply(options: MessageOptions): Promise<Message>;
+  /** Resolves with this message, its `content`, `embeds` and (when the edit named any)
+   * `mentions` as sent. */
   edit(options: MessageEditOptions): Promise<Message>;
   delete(): Promise<void>;
   react(emoji: string): Promise<void>;

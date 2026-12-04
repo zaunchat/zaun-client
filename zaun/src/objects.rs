@@ -944,8 +944,9 @@ impl Message {
     }
 
     /// Edits this message (one of this member's): new text (`message.edit("…")`), or an
-    /// [`EditMessage`] that also replaces or removes the embeds. Text not given stays.
-    /// Pictures of new embeds must be attachments the message already has.
+    /// [`EditMessage`] that also replaces or removes the embeds or the mentions. Text not
+    /// given stays, and so do the mentions unless the edit names some (then they replace
+    /// them all). Pictures of new embeds must be attachments the message already has.
     ///
     /// # Errors
     /// A picture still to upload or a broken embed ([`Error::Protocol`]), embeds to a host
@@ -953,23 +954,22 @@ impl Message {
     /// answer.
     pub fn edit(&mut self, options: impl Into<EditMessage>) -> Result<()> {
         let o = options.into();
-        let content = o.content.unwrap_or_else(|| self.content.clone());
+        let content = o.content.clone().unwrap_or_else(|| self.content.clone());
         let own: Vec<AttachmentId> = self.attachments.iter().map(|a| a.attachment_id).collect();
         // A message this client just posted does not list its attachments (only their ids
         // were at hand), so the host alone checks its pictures.
         let own = (!own.is_empty()).then_some(own.as_slice());
         let c = &self.channel.community;
-        let embeds = c.client.edit_with(
-            c.id,
-            self.channel.id,
-            self.id,
-            &content,
-            o.embeds.as_deref(),
-            own,
-        )?;
+        let edited = c
+            .client
+            .edit_with(c.id, self.channel.id, self.id, &content, &o, own)?;
         self.content = content;
-        if let Some(embeds) = embeds {
+        if let Some(embeds) = edited.embeds {
             self.embeds = embeds;
+        }
+        // As asked: the host may drop some (`Event::MessageUpdate` says which it kept).
+        if let Some(mentions) = edited.mentions {
+            self.mentions = mentions;
         }
         Ok(())
     }
@@ -1062,28 +1062,22 @@ impl PartialMessage {
     }
 
     /// Edits this message (one of this member's): new text, or an [`EditMessage`] with its
-    /// text and new embeds (whose pictures must be attachments the message already has).
+    /// text and new embeds (whose pictures must be attachments the message already has) or
+    /// mentions.
     ///
     /// # Errors
     /// No text given ([`Error::Protocol`]: a partial message does not know its own, and the
     /// protocol replaces it), or as [`Message::edit`].
     pub fn edit(&self, options: impl Into<EditMessage>) -> Result<()> {
         let o = options.into();
-        let Some(content) = o.content else {
+        let Some(content) = &o.content else {
             return Err(Error::Protocol(
                 "message.edit: a partial message's text is not known; give the text".into(),
             ));
         };
         let c = &self.channel.community;
         c.client
-            .edit_with(
-                c.id,
-                self.channel.id,
-                self.id,
-                &content,
-                o.embeds.as_deref(),
-                None,
-            )
+            .edit_with(c.id, self.channel.id, self.id, content, &o, None)
             .map(drop)
     }
 

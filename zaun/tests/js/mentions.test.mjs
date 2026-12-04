@@ -40,6 +40,10 @@ function fakeRaw() {
       calls.push(["send", body]);
       return { message_id: "M".repeat(22), sequence: 7, timestamp: 1000 };
     },
+    async editMessageWith(community, channel, message, edit) {
+      calls.push(["edit", edit]);
+      return { sequence: 8 };
+    },
   };
 }
 
@@ -50,6 +54,14 @@ function setup() {
 }
 
 const sent = (raw) => raw.calls.filter((c) => c[0] === "send").map((c) => c[1]);
+const edits = (raw) => raw.calls.filter((c) => c[0] === "edit").map((c) => c[1]);
+
+/** One of this member's messages, mentioning Ada. */
+const mine = (channel, content = `hi ${userMention(ADA)}`) =>
+  new Message(channel, {
+    message_id: "M".repeat(22), author: ME, content,
+    mentions: { everyone: false, members: [ADA], roles: [] },
+  });
 
 test("the text of a mention, for members, roles and everyone", () => {
   const { client } = setup();
@@ -101,6 +113,56 @@ test("too many mentions are refused before anything is sent", async () => {
   const roles = Array.from({ length: 21 }, (_, n) => `${String(n).padStart(21, "0")}A`);
   await assert.rejects(channel.send({ content: "x", mentions: { roles } }), (e) => e instanceof ZaunError && e.code === "bad_argument");
   assert.equal(sent(raw).length, 0);
+});
+
+test("an edit naming no mentions sends none, so the message keeps its own", async () => {
+  const { raw, channel } = setup();
+  const m = mine(channel);
+  await m.edit(`bye ${userMention(ADA)} @everyone`);
+  await m.edit({ content: "again", embeds: [] });
+  const [text, embeds] = edits(raw);
+  assert.equal("mentions" in text, false);
+  assert.equal("mentions" in embeds, false);
+  assert.deepEqual(m.mentions.toJSON(), { everyone: false, members: [ADA], roles: [] });
+});
+
+test("an edit notifies only whom it names, and the message takes them", async () => {
+  const { raw, client, channel } = setup();
+  const c = client.community(COMMUNITY);
+  const m = mine(channel);
+  await m.edit({ content: "staff, look", mentions: { roles: [c.role(STAFF)], users: [ADA, c.member(ADA)] } });
+  await m.edit({ mentions: {} });
+  const [named, cleared] = edits(raw);
+  assert.deepEqual(named, {
+    content: "staff, look",
+    mentions: { everyone: false, members: [ADA], roles: [STAFF] },
+  });
+  // Text not given stays; `{}` names nobody, which clears them.
+  assert.deepEqual(cleared, { content: "staff, look", mentions: { everyone: false, members: [], roles: [] } });
+  assert.equal(m.mentions.empty, true);
+});
+
+test("an edit's allowedMentions reads the text the message is left with", async () => {
+  const { raw, channel } = setup();
+  const content = `${userMention(ADA)} ${userMention(ME)} ${roleMention(STAFF)} ${roleMention(MODS)} @everyone`;
+  const m = mine(channel, content);
+  await m.edit({ allowedMentions: { parse: ["users", "everyone"] } });
+  await m.edit({ content: `${userMention(ADA)} ${roleMention(MODS)}`, allowedMentions: { users: [ADA], roles: [MODS] } });
+  await m.edit({ allowedMentions: { parse: [] } });
+  const [kept, ids, none] = edits(raw);
+  assert.deepEqual(kept.mentions, { everyone: true, members: [ADA, ME], roles: [] });
+  assert.deepEqual(ids.mentions, { everyone: false, members: [ADA], roles: [MODS] });
+  assert.deepEqual(none.mentions, { everyone: false, members: [], roles: [] });
+  assert.deepEqual(m.mentions.toJSON(), { everyone: false, members: [], roles: [] });
+});
+
+test("too many mentions on an edit are refused before anything is sent", async () => {
+  const { raw, channel } = setup();
+  const m = mine(channel);
+  const members = Array.from({ length: 51 }, (_, n) => `${String(n).padStart(21, "0")}A`);
+  await assert.rejects(m.edit({ mentions: { members } }), (e) => e instanceof ZaunError && e.code === "bad_argument");
+  assert.equal(edits(raw).length, 0);
+  assert.deepEqual(m.mentions.toJSON(), { everyone: false, members: [ADA], roles: [] });
 });
 
 test("message.mentions resolves members and roles from the cache", () => {

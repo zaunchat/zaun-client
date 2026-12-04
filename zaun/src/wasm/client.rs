@@ -380,8 +380,9 @@ impl ZaunClient {
         }
     }
 
-    /// Edits one of this member's messages: `{ content, embeds? }`. Without `embeds` they
-    /// stay; `[]` removes them; new ones may show only attachments the message has.
+    /// Edits one of this member's messages: `{ content, embeds?, mentions? }`. Without
+    /// `embeds` they stay; `[]` removes them; new ones may show only attachments the message
+    /// has. Without `mentions` they stay; given, they replace them all (an empty set clears).
     #[wasm_bindgen(js_name = editMessageWith, unchecked_return_type = "Promise<any>")]
     pub fn edit_message_with(
         &self,
@@ -391,10 +392,7 @@ impl ZaunClient {
         edit: JsValue,
     ) -> js_sys::Promise {
         let edit = from_js(&edit);
-        let mut body = json!({ "message_id": message, "content": edit["content"] });
-        if !edit["embeds"].is_null() {
-            body["embeds"] = edit["embeds"].clone();
-        }
+        let body = crate::edit::body(message, &edit);
         let checked = id::<CommunityId>(community, "community")
             .and_then(|c| self.embeds_for(c, &edit["embeds"]));
         match checked {

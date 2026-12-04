@@ -1,10 +1,10 @@
-//! Posting and editing with embeds: check everything that can be checked here, upload each
-//! file and picture once, then send one `message.send` (or `message.edit`).
+//! Posting with embeds and files: check everything that can be checked here, upload each
+//! file and picture once, then send one `message.send`.
 
 use serde_json::{Value, json};
 use zaun_community_protocol::command::message;
 use zaun_community_protocol::command::object::Embed;
-use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId, MessageId};
+use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId};
 use zaun_community_protocol::limits::ATTACHMENTS_PER_MESSAGE;
 
 use super::embed::{EmbedBuilder, Picture};
@@ -107,7 +107,7 @@ fn body_of(o: &MessageOptions, embeds: &[Embed], ids: &[AttachmentId]) -> Result
     Ok(body)
 }
 
-fn json_of(embeds: &[Embed]) -> Result<Value> {
+pub(super) fn json_of(embeds: &[Embed]) -> Result<Value> {
     serde_json::to_value(embeds).map_err(|e| Error::Protocol(format!("embeds: {e}")))
 }
 
@@ -210,46 +210,6 @@ impl Client {
             })
             .map(drop)
             .map_err(|e| Error::Protocol(format!("thread: {e}")))
-    }
-
-    /// Edits `msg` to `content` and, when given, `embeds`, whose pictures must be among
-    /// `attachments` (the message's own, when known). Answers the embeds as sent.
-    ///
-    /// # Errors
-    /// A picture still to upload or a broken embed ([`Error::Protocol`]), a host without
-    /// embeds ([`Error::Unsupported`]), or the host refused.
-    pub(crate) fn edit_with(
-        &self,
-        community: CommunityId,
-        channel: ChannelId,
-        msg: MessageId,
-        content: &str,
-        embeds: Option<&[EmbedBuilder]>,
-        attachments: Option<&[AttachmentId]>,
-    ) -> Result<Option<Vec<Embed>>> {
-        let embeds = embeds
-            .map(|list| {
-                list.iter()
-                    .map(|b| {
-                        b.to_embed().ok_or_else(|| {
-                            Error::Protocol(
-                                "embeds: an edit uploads nothing; a picture must be an \
-                                 attachment the message already has"
-                                    .into(),
-                            )
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?;
-        let mut body = json!({ "message_id": msg.to_b64(), "content": content });
-        if let Some(e) = &embeds {
-            embed::check(e, attachments)?;
-            self.with_cache(|cache| embed::allowed(cache.get(&community), e))?;
-            body["embeds"] = json_of(e)?;
-        }
-        self.command_json::<message::Edit>(community, Some(channel), body)?;
-        Ok(embeds)
     }
 }
 

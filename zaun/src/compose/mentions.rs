@@ -6,6 +6,22 @@ use zaun_community_protocol::ids::{MemberId, RoleId};
 use super::options::MessageOptions;
 use crate::mention;
 
+/// `member` added to `m` (made empty first when absent), once.
+pub(super) fn add_member(m: &mut Option<Mentions>, member: MemberId) {
+    let list = &mut m.get_or_insert_with(Mentions::default).members;
+    if !list.contains(&member) {
+        list.push(member);
+    }
+}
+
+/// `role` added to `m` (made empty first when absent), once.
+pub(super) fn add_role(m: &mut Option<Mentions>, role: RoleId) {
+    let list = &mut m.get_or_insert_with(Mentions::default).roles;
+    if !list.contains(&role) {
+        list.push(role);
+    }
+}
+
 impl MessageOptions {
     fn mentions_mut(&mut self) -> &mut Mentions {
         self.mentions.get_or_insert_with(Mentions::default)
@@ -15,10 +31,7 @@ impl MessageOptions {
     /// counts once; at most 50.
     #[must_use]
     pub fn mention_member(mut self, member: MemberId) -> Self {
-        let list = &mut self.mentions_mut().members;
-        if !list.contains(&member) {
-            list.push(member);
-        }
+        add_member(&mut self.mentions, member);
         self
     }
 
@@ -26,10 +39,7 @@ impl MessageOptions {
     /// that is not mentionable unless this member has `MENTION_EVERYONE`. At most 20.
     #[must_use]
     pub fn mention_role(mut self, role: RoleId) -> Self {
-        let list = &mut self.mentions_mut().roles;
-        if !list.contains(&role) {
-            list.push(role);
-        }
+        add_role(&mut self.mentions, role);
         self
     }
 

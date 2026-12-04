@@ -648,10 +648,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     reply(options) {
       return this.channel.send({ ...messageOptions(options), reply: this });
     }
-    /** Edits this message (one of this member's): new text, or `{ content?, embeds? }`.
-     * Text not given stays (a partial message needs it); `embeds` replaces them all (`[]`
-     * removes them), and their pictures must be attachments the message has (an Attachment,
-     * its id, or `"attachment://name"`). */
+    /** Edits this message (one of this member's): new text, or `{ content?, embeds?,
+     * mentions?, allowedMentions? }`. Text not given stays (a partial message needs it);
+     * `embeds` replaces them all (`[]` removes them), and their pictures must be attachments
+     * the message has (an Attachment, its id, or `"attachment://name"`). With neither
+     * `mentions` nor `allowedMentions` the mentions stay; with either, they are named as
+     * `send` names them (`allowedMentions` reads the text the message is left with) and
+     * replace them all. */
     async edit(options) {
       const o = messageOptions(options);
       let content = o.content;
@@ -661,10 +664,14 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       }
       const edit = { content };
       if (o.embeds != null) edit.embeds = fill(plan(o, [...this.attachments.values()]).embeds, []);
+      const mentions = mentionsBody(o, content, bad);
+      if (mentions) edit.mentions = mentions;
       if (edit.embeds?.length) now(() => this.client.raw.checkEmbeds(this.community.id, edit.embeds));
       await call(this.client.raw.editMessageWith(this.community.id, this.channel.id, this.id, edit));
       this.content = content;
       if (edit.embeds) this.embeds = edit.embeds.map((e) => new Embed(this, e));
+      // As asked; `messageUpdate` says which the host kept.
+      if (mentions) this.mentions = new MessageMentions(this, mentions);
       return this;
     }
     async delete() {

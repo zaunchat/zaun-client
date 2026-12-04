@@ -107,7 +107,7 @@ impl From<EmbedBuilder> for MessageOptions {
 }
 
 /// An edit of one of this member's messages. A plain `&str` replaces the text and leaves the
-/// embeds as they are.
+/// embeds and mentions as they are.
 ///
 /// An edit uploads nothing: an embed's pictures must be attachments the message already has
 /// ([`Picture::Attachment`], or an [`Attachment`](crate::Attachment) of it).
@@ -115,6 +115,10 @@ impl From<EmbedBuilder> for MessageOptions {
 pub struct EditMessage {
     pub(crate) content: Option<String>,
     pub(crate) embeds: Option<Vec<EmbedBuilder>>,
+    /// `None` leaves the message's mentions as they are; `Some` replaces them all.
+    pub(crate) mentions: Option<zaun_community_protocol::command::object::Mentions>,
+    /// Whether the text sent (new, or kept) adds the mentions it shows.
+    pub(crate) mentions_from_content: bool,
 }
 
 impl EditMessage {
@@ -192,12 +196,13 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_of_the_text_alone_leaves_the_embeds() {
+    fn an_edit_of_the_text_alone_leaves_the_embeds_and_mentions() {
         let e = EditMessage::from("new");
         assert_eq!((e.content.as_deref(), e.embeds), (Some("new"), None));
         let cleared = EditMessage::new().clear_embeds();
         assert_eq!((cleared.content, cleared.embeds), (None, Some(Vec::new())));
         let one = EditMessage::from(EmbedBuilder::new().title("t"));
         assert_eq!(one.embeds.map(|e| e.len()), Some(1));
+        assert_eq!((e.mentions, e.mentions_from_content), (None, false));
     }
 }

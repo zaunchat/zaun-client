@@ -50,6 +50,7 @@ mod client;
 mod compose;
 mod dm;
 mod driver;
+mod edit;
 mod embed;
 mod error;
 mod event;
