@@ -1,6 +1,7 @@
 //! The thread that owns every community session: SimpleX events in, frames out, timers, cache.
 
 mod answers;
+mod apps;
 mod connect;
 mod files;
 mod inbound;

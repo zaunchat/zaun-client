@@ -99,3 +99,29 @@ impl CommunityData {
             .is_some_and(|r| r.has(bits))
     }
 }
+
+impl CommunityData {
+    /// Whether `member` may use bot command `command` in `channel` (§8.14): `VIEW_CHANNEL` and
+    /// `USE_APPLICATION_COMMANDS` there, plus the command's `default_member_permissions`
+    /// (`"0"`: the owner only). As the rest of this view, it can show more than the host allows.
+    #[must_use]
+    pub fn can_use(
+        &self,
+        member: &MemberId,
+        channel: &ChannelId,
+        command: &zaun_community_protocol::command::object::ApplicationCommand,
+        now_ms: u64,
+    ) -> bool {
+        let Some(r) = self.permissions(member, Some(channel), now_ms) else {
+            return false;
+        };
+        let base = Permissions::VIEW_CHANNEL | Permissions::USE_APPLICATION_COMMANDS;
+        let owner = self.is_owner && *member == self.me;
+        match command.default_member_permissions {
+            _ if !r.has(base) => false,
+            None => true,
+            Some(bits) if bits.is_empty() => owner,
+            Some(bits) => owner || r.has(bits),
+        }
+    }
+}

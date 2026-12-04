@@ -141,3 +141,64 @@ fn the_owner_can_everything_only_for_itself() {
     assert!(c.can(&ME, Some(&GENERAL), Permissions::ADMINISTRATOR, 0));
     assert!(!c.can(&OTHER, None, Permissions::ADMINISTRATOR, 0));
 }
+
+const BOT: &str = "BBBBBBBBBBBBBBBBBBBBBA";
+
+fn card() -> Value {
+    json!({"bot_id": BOT, "member_id": OTHER.to_b64(), "app_id": "org.example.ping",
+        "name": "Ping", "version": "1.0.0", "publisher": null, "signed": false,
+        "kind": "hosted", "state": "enabled", "permissions": "65536", "capabilities": {},
+        "installed_at": 1, "installed_by": null, "updated_at": 1, "granted_at": 1})
+}
+
+#[test]
+fn a_bots_commands_are_replaced_whole_and_leave_with_the_bot() {
+    let mut c = community();
+    c.apply(&event("bot.updated", card()));
+    let cmd = |id: u8, name: &str| {
+        json!({"command_id": MemberId::from_bytes([id; 16]).to_b64(), "name": name,
+            "description": "d"})
+    };
+    let set = |list: Value| event("command.updated", json!({"bot_id": BOT, "commands": list}));
+    c.apply(&set(json!([cmd(5, "ping"), cmd(6, "echo")])));
+    assert_eq!(c.commands.len(), 2);
+    assert!(c.commands.values().all(|x| x.bot_id.is_some()));
+    c.apply(&set(json!([cmd(5, "ping")])));
+    assert_eq!(c.commands.len(), 1);
+    assert_eq!(c.bots.len(), 1);
+    c.apply(&event(
+        "bot.removed",
+        json!({"bot_id": BOT, "member_id": OTHER.to_b64()}),
+    ));
+    assert!(c.commands.is_empty() && c.bots.is_empty());
+}
+
+#[test]
+fn using_a_command_needs_use_application_commands_and_its_default_permissions() {
+    let mut c = community();
+    let cmd = |perms: Value| {
+        serde_json::from_value::<zaun_community_protocol::command::object::ApplicationCommand>(
+            json!({"name": "ban", "description": "d", "default_member_permissions": perms}),
+        )
+        .unwrap()
+    };
+    assert!(
+        !c.can_use(&ME, &GENERAL, &cmd(Value::Null), 0),
+        "no USE_APPLICATION_COMMANDS"
+    );
+    let everyone = Permissions::VIEW_CHANNEL | Permissions::USE_APPLICATION_COMMANDS;
+    c.roles.insert(
+        RoleId::EVERYONE,
+        role(RoleId::EVERYONE, "@everyone", everyone, 0),
+    );
+    assert!(c.can_use(&ME, &GENERAL, &cmd(Value::Null), 0));
+    assert!(!c.can_use(
+        &ME,
+        &GENERAL,
+        &cmd(json!(bits(Permissions::BAN_MEMBERS))),
+        0
+    ));
+    assert!(!c.can_use(&ME, &GENERAL, &cmd(json!("0")), 0), "owner only");
+    c.is_owner = true;
+    assert!(c.can_use(&ME, &GENERAL, &cmd(json!("0")), 0), "owner only");
+}

@@ -37,6 +37,8 @@
 //! application hide what a member cannot do, and the host still decides.
 
 mod api;
+#[cfg(not(target_arch = "wasm32"))]
+mod bots;
 mod budget;
 #[cfg(not(target_arch = "wasm32"))]
 mod builder;
@@ -59,6 +61,7 @@ mod perms;
 mod pins;
 mod store;
 mod sx;
+pub mod ui;
 /// Voice: natively a str0m mesh over UDP; in WebAssembly the same rules (`voice/web.rs`)
 /// over the browser's WebRTC, driven from `wasm/voice.rs`.
 #[cfg_attr(target_arch = "wasm32", path = "voice/web.rs")]
@@ -74,6 +77,8 @@ mod cache_tests;
 mod perf_tests;
 
 pub use api::HandOff;
+#[cfg(not(target_arch = "wasm32"))]
+pub use bots::{EphemeralReply, Interaction, InteractionFailure, ModalOpen, Response, Suggestions};
 pub use budget::TEXT_BUDGET;
 #[cfg(not(target_arch = "wasm32"))]
 pub use builder::ClientBuilder;

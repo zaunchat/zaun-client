@@ -20,5 +20,8 @@ const api = create(raw, async () => {}, prepareVoice);
 
 export const {
   Client, Community, Channel, Message, Member, Role, Attachment, Embed, EmbedBuilder,
-  VoiceConnection, Collection, Permissions, ZaunError, RawClient, SimplexClient,
+  VoiceConnection, Collection, Permissions, ZaunError, RawClient, SimplexClient, Interaction,
+  ComponentType, ButtonStyle, TextInputStyle, MessageFlags, InteractionType, ApplicationCommandType,
+  OptionType, ButtonBuilder, SelectBuilder, ActionRowBuilder, TextInputBuilder, ModalBuilder,
+  ContainerBuilder, CommandBuilder,
 } = api;

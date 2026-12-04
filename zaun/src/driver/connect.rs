@@ -355,7 +355,7 @@ pub(crate) fn fail_waiters(
             Waiter::HandOff { reply, .. } => {
                 let _ = reply.send(Err(error()));
             }
-            Waiter::Snapshot(_) | Waiter::Reauth(_) => {}
+            Waiter::Snapshot(_) | Waiter::Apps(_) | Waiter::Reauth(_) => {}
         }
     }
 }

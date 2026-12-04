@@ -1,43 +1,12 @@
-//! Any command by its wire name and JSON body, as a typed one is sent: the body is decoded as
-//! that command's type, so the session checks it the same way.
+//! Any command by its wire name and JSON body, checked as the protocol's typed command
+//! (`Command::parse`) and sent through `Session::send_command`, as a typed one is.
 
 use serde_json::Value;
+use zaun_community_protocol::client::ClientError;
+use zaun_community_protocol::command::Command;
 use zaun_community_protocol::ids::{ChannelId, CommunityId};
 
 use crate::driver::SendFn;
-
-/// `by_name! { "wire.name" => BodyType; … }`: `NAMES` and `send_fn`.
-macro_rules! by_name {
-    ($($name:literal => $body:ty;)*) => {
-        /// Every command name the table knows, in the protocol's order.
-        #[cfg(test)]
-        pub(crate) const NAMES: &[&str] = &[$($name),*];
-
-        /// The send of command `name` with `body`, or why there is none.
-        pub(crate) fn send_fn(
-            name: &str,
-            body: serde_json::Value,
-            community: zaun_community_protocol::ids::CommunityId,
-            channel: Option<zaun_community_protocol::ids::ChannelId>,
-        ) -> Result<(crate::driver::SendFn, &'static str), String> {
-            match name {
-                $($name => {
-                    let body: $body = serde_json::from_value(body)
-                        .map_err(|e| format!("{}: {e}", $name))?;
-                    let send: crate::driver::SendFn = Box::new(
-                        move |s: &mut zaun_community_protocol::client::Session, now| {
-                            s.send(&body, Some(community), channel, now)
-                        },
-                    );
-                    Ok((send, $name))
-                })*
-                _ => Err(format!("no command is called {name:?}")),
-            }
-        }
-    };
-}
-
-mod table;
 
 /// The send of command `name`, refusing the ones the client sends itself (`session.hello`) and
 /// signals, which have no response.
@@ -50,7 +19,13 @@ pub(crate) fn named(
     if name == "session.hello" || name.starts_with("signal.") {
         return Err(format!("{name} is not sent through command()"));
     }
-    table::send_fn(name, body, community, channel)
+    let command = Command::parse(name, &body.to_string()).map_err(|e| format!("{name}: {e}"))?;
+    let kind = command.name();
+    let send: SendFn = Box::new(move |s, now| {
+        s.send_command(&command, Some(community), channel, now)?
+            .ok_or(ClientError::WrongKind(kind))
+    });
+    Ok((send, kind))
 }
 
 /// A response's body as JSON, or the host's refusal.
@@ -66,10 +41,16 @@ pub(crate) fn answer(
 
 #[cfg(test)]
 mod tests {
-    use zaun_community_protocol::command::Command;
+    use serde_json::json;
+    use zaun_community_protocol::ids::CommunityId;
 
     #[test]
-    fn the_table_names_every_command_of_the_protocol() {
-        assert_eq!(super::table::NAMES, Command::NAMES);
+    fn every_protocol_command_but_hello_and_signals_is_sendable_by_name() {
+        let c = CommunityId::from_bytes([1; 32]);
+        assert!(super::named("command.list", json!({}), c, None).is_ok());
+        assert!(super::named("bot.list", json!({}), c, None).is_ok());
+        assert!(super::named("session.hello", json!({}), c, None).is_err());
+        assert!(super::named("signal.typing", json!({}), c, None).is_err());
+        assert!(super::named("no.such", json!({}), c, None).is_err());
     }
 }

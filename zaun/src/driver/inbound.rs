@@ -59,6 +59,9 @@ impl Driver {
                     author: m.author_id,
                     content: m.content,
                     embeds: m.embeds,
+                    components: m.components,
+                    flags: m.flags,
+                    interaction: m.interaction_metadata.map(|b| *b),
                     reply_to: m.reply_to,
                     attachments: m.attachments,
                     timestamp: envelope.timestamp,
@@ -110,6 +113,7 @@ impl Driver {
                 c.loaded = true;
             }
             self.emit(Event::Ready(community));
+            self.request_apps(friend);
         }
     }
 

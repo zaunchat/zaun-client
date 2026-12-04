@@ -1,0 +1,109 @@
+// Bots from JS: commands, interactions and components over a stand-in for the WebAssembly
+// client that records its calls (`node --test zaun/tests/js/*.test.mjs`).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { create } from "../../js/api.mjs";
+
+const api = create({ RawClient: {}, SimplexClient: {} }, async () => {});
+const { Client, ActionRowBuilder, ButtonBuilder, ModalBuilder, TextInputBuilder, CommandBuilder, MessageFlags } = api;
+
+const COMMUNITY = "C".repeat(43);
+const CHANNEL = "H".repeat(22);
+const BOT = "B".repeat(22);
+
+function fakeRaw(data = {}) {
+  const calls = [];
+  const handlers = {};
+  return {
+    calls,
+    handlers,
+    on(name, f) {
+      handlers[name] = f;
+    },
+    off() {},
+    community: () => ({ me: "ME", is_owner: true, channels: {}, roles: {}, members: {}, commands: {}, bots: {}, ...data }),
+    permissions: () => ({ permissions: String((1n << 0n) | (1n << 27n)) }),
+    async command(community, channel, name, body) {
+      calls.push([name, channel ?? null, body]);
+      if (name === "interaction.create") return { interaction_id: "I".repeat(22) };
+      if (name === "command.set") return { commands: body.commands.map((c, i) => ({ ...c, command_id: `${i}`.padStart(22, "K") })) };
+      return {};
+    },
+  };
+}
+
+function setup(data) {
+  const raw = fakeRaw(data);
+  return { raw, client: new Client(raw) };
+}
+
+test("a member runs a command, clicks a button and submits a modal as interaction.create", async () => {
+  const { raw, client } = setup();
+  const channel = client.community(COMMUNITY).channel(CHANNEL);
+  await channel.invokeCommand({ command_id: "K".repeat(22) }, [{ name: "q", type: 3, value: "x" }]);
+  await channel.submitModal("M".repeat(22), "fb", [{ custom_id: "t", value: "hi" }]);
+  const types = raw.calls.map(([n, ch, b]) => [n, ch, b.type]);
+  assert.deepEqual(types, [
+    ["interaction.create", CHANNEL, 2],
+    ["interaction.create", CHANNEL, 5],
+  ]);
+  assert.equal(raw.calls[1][2].data.modal_id, "M".repeat(22));
+});
+
+test("a bot answers with builders, ephemerally, and by deferring", async () => {
+  const { raw, client } = setup();
+  let interaction;
+  client.on("interactionCreate", (i) => (interaction = i));
+  raw.handlers.update({
+    community: COMMUNITY, channel: CHANNEL, actor: null, type: "interaction.created",
+    event: { interaction_id: "I".repeat(22), type: 2, bot_id: BOT, channel_id: CHANNEL,
+      member: { member_id: "ME" }, data: { command_id: "K".repeat(22), name: "ping", type: 1,
+      options: [{ name: "n", type: 4, value: 3 }] } },
+  });
+  assert.equal(interaction.commandName, "ping");
+  assert.equal(interaction.option("n"), 3);
+  const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("again").setLabel("Again"));
+  await interaction.reply({ content: "pong", components: [row] });
+  await interaction.reply({ content: "secret", ephemeral: true });
+  await interaction.defer({ ephemeral: true });
+  await interaction.showModal(new ModalBuilder().setCustomId("fb").setTitle("Feedback")
+    .addField("Text", new TextInputBuilder().setCustomId("t").setStyle(2)));
+  const [reply, secret, deferred, modal] = raw.calls.map((c) => c[2]);
+  assert.equal(reply.type, 4);
+  assert.deepEqual(reply.data.components[0].components[0], { type: 2, style: 1, custom_id: "again", label: "Again" });
+  assert.equal(secret.data.flags, MessageFlags.Ephemeral);
+  assert.deepEqual([deferred.type, deferred.data.flags], [5, MessageFlags.Ephemeral]);
+  assert.equal(modal.type, 9);
+  assert.equal(modal.data.components[0].type, 18);
+});
+
+test("live interaction events reach the member as typed events", () => {
+  const { raw, client } = setup();
+  const seen = [];
+  for (const name of ["modalOpen", "autocomplete", "interactionFail", "interactionReply", "botUpdate", "commandsUpdate"]) {
+    client.on(name, (...args) => seen.push([name, args]));
+  }
+  const send = (type, event) => raw.handlers.update({ community: COMMUNITY, channel: CHANNEL, actor: null, type, event });
+  send("interaction.modal", { interaction_id: "I".repeat(22), custom_id: "fb", title: "T", components: [] });
+  send("interaction.autocomplete", { interaction_id: "I".repeat(22), choices: [{ name: "a", value: "a" }] });
+  send("interaction.failed", { interaction_id: "I".repeat(22), reason: "timeout" });
+  send("interaction.message", { interaction_id: "I".repeat(22), op: "created", message: { message_id: "E".repeat(22), content: "only you", flags: 64 } });
+  send("bot.updated", { bot_id: BOT, name: "Ping" });
+  send("command.updated", { bot_id: BOT, commands: [] });
+  assert.deepEqual(seen.map(([n]) => n), ["modalOpen", "autocomplete", "interactionFail", "interactionReply", "botUpdate", "commandsUpdate"]);
+  assert.equal(seen[0][1][0].channel.id, CHANNEL);
+  assert.equal(seen[3][1][0].message.content, "only you");
+  assert.equal(seen[3][1][0].message.flags, 64);
+});
+
+test("set_commands sends builders as wire objects; canUse follows the command's permissions", async () => {
+  const { raw, client } = setup({ is_owner: false, members: { ME: { member_id: "ME", role_ids: [] } } });
+  const community = client.community(COMMUNITY);
+  const set = await community.setCommands([new CommandBuilder().setName("ping").setDescription("Ping")]);
+  assert.equal(raw.calls[0][2].commands[0].name, "ping");
+  assert.equal(set[0].command_id.length, 22);
+  const me = community.me;
+  assert.equal(me.canUse({ name: "x" }, CHANNEL), true);
+  assert.equal(me.canUse({ name: "x", default_member_permissions: "256" }, CHANNEL), false);
+  assert.equal(me.canUse({ name: "x", default_member_permissions: "0" }, CHANNEL), false, "owner only");
+});

@@ -62,6 +62,7 @@ pub(super) fn error(e: &Error) -> JsValue {
 pub(super) fn event(e: &Event) -> (&'static str, Value) {
     match e {
         Event::Ready(c) => ("ready", json!({ "community": c })),
+        Event::Apps(c) => ("apps", json!({ "community": c })),
         Event::Message(m) => (
             "message",
             json!({
@@ -72,6 +73,9 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
                 "author": m.author,
                 "content": m.content,
                 "embeds": m.embeds,
+                "components": m.components,
+                "flags": m.flags,
+                "interaction_metadata": m.interaction,
                 "reply_to": m.reply_to,
                 "attachments": m.attachments,
                 "timestamp": m.timestamp,

@@ -47,7 +47,8 @@ export type PermissionFlag =
   | "ApproveMembers" | "SendMessages" | "ReadMessageHistory" | "ManageMessages" | "AttachFiles"
   | "EmbedLinks" | "AddReactions" | "MentionEveryone" | "CreateThreads" | "ManageThreads"
   | "SendMessagesInThreads" | "BypassSlowmode" | "Connect" | "Speak" | "Stream" | "Video"
-  | "MuteMembers" | "DeafenMembers" | "MoveMembers" | "ManageReports" | "ManageSafety";
+  | "MuteMembers" | "DeafenMembers" | "MoveMembers" | "ManageReports" | "ManageSafety"
+  | "UseApplicationCommands";
 export type PermissionResolvable = bigint | string | Permissions | PermissionResolvable[];
 
 export class Permissions {
@@ -80,6 +81,198 @@ export class Community {
   role(id: string): Role;
   createInvite(options?: { maxUses?: number; expiresIn?: number }): Promise<string>;
   leave(): Promise<void>;
+  /** Bot commands in this community, as last heard (each with its `bot_id`). */
+  readonly commands: Collection<string, ApplicationCommandData>;
+  /** Installed bots' public cards, as last heard. */
+  readonly bots: Collection<string, BotCard>;
+  fetchBots(): Promise<BotCard[]>;
+  bot(botId: string): Promise<BotCard>;
+  /** Owner only: installs the `.zbot` uploaded as attachment `pkg`. */
+  installBot(pkg: string, options?: { grants?: { permissions?: string; capabilities?: BotCapabilities }; rolePosition?: number }): Promise<BotCard>;
+  updateBot(botId: string, pkg: string): Promise<BotCard>;
+  grantBot(botId: string, grants: { permissions?: PermissionResolvable; capabilities?: BotCapabilities }): Promise<BotCard>;
+  enableBot(botId: string): Promise<BotCard>;
+  disableBot(botId: string): Promise<BotCard>;
+  removeBot(botId: string, options?: { keepData?: boolean }): Promise<void>;
+  /** Owner only: marks a member connected over SimpleX as an external bot. */
+  registerBot(member: Member | string, name?: string): Promise<BotCard>;
+  /** As a bot: replaces this bot's commands. */
+  setCommands(commands: (CommandBuilder | ApplicationCommandData)[]): Promise<ApplicationCommandData[]>;
+}
+
+// ---- Bots (specification §8.13, §8.14): wire objects in the protocol's snake_case -------
+
+export interface BotCapabilities {
+  message_content?: boolean;
+  members?: boolean;
+  presence?: boolean;
+  timers?: boolean;
+  attachments?: boolean;
+  storage_bytes?: number;
+  network?: string[];
+}
+
+/** A bot's public card: every member can read what it was granted. */
+export interface BotCard {
+  bot_id: string;
+  member_id: string;
+  app_id: string;
+  name: string;
+  description?: string;
+  version: string;
+  publisher: string | null;
+  signed: boolean;
+  kind: "hosted" | "external";
+  state: "enabled" | "disabled" | "pending_approval" | "crashed";
+  permissions: string;
+  capabilities: Required<BotCapabilities>;
+  requested?: { permissions: string; capabilities: BotCapabilities };
+  events: string[];
+  installed_at: number;
+  installed_by: string | null;
+  updated_at: number;
+  granted_at: number;
+}
+
+export interface CommandOptionData {
+  type: number;
+  name: string;
+  description: string;
+  required?: boolean;
+  choices?: { name: string; value: string | number }[];
+  options?: CommandOptionData[];
+  channel_types?: unknown[];
+  min_value?: number;
+  max_value?: number;
+  min_length?: number;
+  max_length?: number;
+  autocomplete?: boolean;
+}
+
+export interface ApplicationCommandData {
+  command_id?: string;
+  bot_id?: string;
+  /** ApplicationCommandType: 1 slash, 2 user, 3 message. */
+  type?: number;
+  name: string;
+  description?: string;
+  options?: CommandOptionData[];
+  default_member_permissions?: string | null;
+}
+
+/** An option value given to a command: `{ name, type, value?, options?, focused? }`. */
+export interface OptionValueData {
+  name: string;
+  type: number;
+  value?: string | number | boolean;
+  options?: OptionValueData[];
+  focused?: boolean;
+}
+
+/** A component as the wire has it; `type` is a ComponentType. */
+export type ComponentData = { type: number; [key: string]: unknown };
+
+export type BotMessageOptions =
+  | string
+  | {
+      content?: string;
+      embeds?: (EmbedBuilder | EmbedData)[];
+      components?: (ComponentData | { toJSON(): ComponentData })[];
+      attachments?: string[];
+      flags?: number;
+      ephemeral?: boolean;
+    };
+
+/** As a bot: someone used one of this bot's commands, components or modals. */
+export class Interaction {
+  readonly community: Community;
+  readonly id: string;
+  /** InteractionType: 2 command, 3 component, 4 autocomplete, 5 modal submit. */
+  readonly type: number;
+  readonly channel: Channel;
+  readonly member: Member;
+  /** The interaction as the host sent it. */
+  readonly data: any;
+  readonly commandName: string | null;
+  readonly options: OptionValueData[];
+  readonly customId: string | null;
+  readonly values: string[];
+  option(name: string): string | number | boolean | null;
+  field(customId: string): string | null;
+  respond(type: number, data?: unknown): Promise<{ message_id?: string }>;
+  reply(options: BotMessageOptions): Promise<{ message_id?: string }>;
+  defer(options?: { ephemeral?: boolean }): Promise<{ message_id?: string }>;
+  deferUpdate(): Promise<unknown>;
+  update(options: BotMessageOptions): Promise<{ message_id?: string }>;
+  autocomplete(choices: { name: string; value: string | number }[]): Promise<unknown>;
+  showModal(modal: ModalBuilder | { custom_id: string; title: string; components: ComponentData[] }): Promise<unknown>;
+  followUp(options: BotMessageOptions): Promise<{ message_id?: string }>;
+  editReply(options: BotMessageOptions): Promise<void>;
+  deleteReply(): Promise<void>;
+}
+
+export const ComponentType: Record<string, number>;
+export const ButtonStyle: { Primary: 1; Secondary: 2; Success: 3; Danger: 4; Link: 5 };
+export const TextInputStyle: { Short: 1; Paragraph: 2 };
+export const MessageFlags: { SuppressEmbeds: 4; Ephemeral: 64; Loading: 128; SuppressNotifications: 4096; IsComponentsV2: 32768 };
+export const InteractionType: { ApplicationCommand: 2; MessageComponent: 3; Autocomplete: 4; ModalSubmit: 5 };
+export const ApplicationCommandType: { ChatInput: 1; User: 2; Message: 3 };
+export const OptionType: Record<string, number>;
+
+declare class Builder<T> {
+  data: T;
+  toJSON(): T;
+}
+export class ButtonBuilder extends Builder<ComponentData> {
+  constructor(data?: object);
+  setStyle(style: number): this;
+  setLabel(label: string): this;
+  setEmoji(emoji: string): this;
+  setCustomId(id: string): this;
+  setURL(url: string): this;
+  setDisabled(disabled?: boolean): this;
+}
+export class SelectBuilder extends Builder<ComponentData> {
+  constructor(type?: number, data?: object);
+  setCustomId(id: string): this;
+  setPlaceholder(text: string): this;
+  setRange(min: number, max: number): this;
+  addOption(label: string, value: string, more?: { description?: string; emoji?: string; default?: boolean }): this;
+}
+export class ActionRowBuilder extends Builder<ComponentData> {
+  constructor(components?: (ComponentData | { toJSON(): ComponentData })[]);
+  addComponents(...components: (ComponentData | { toJSON(): ComponentData })[]): this;
+}
+export class TextInputBuilder extends Builder<ComponentData> {
+  constructor(data?: object);
+  setCustomId(id: string): this;
+  setStyle(style: number): this;
+  setLength(min: number, max: number): this;
+  setRequired(required?: boolean): this;
+  setPlaceholder(text: string): this;
+  setValue(text: string): this;
+}
+export class ModalBuilder extends Builder<{ custom_id: string; title: string; components: ComponentData[] }> {
+  constructor(data?: object);
+  setCustomId(id: string): this;
+  setTitle(title: string): this;
+  addField(label: string, input: ComponentData | { toJSON(): ComponentData }, description?: string): this;
+  addText(content: string): this;
+}
+export class ContainerBuilder extends Builder<ComponentData> {
+  constructor(data?: object);
+  setAccentColor(rgb: number): this;
+  addText(content: string): this;
+  addSeparator(spacing?: 1 | 2): this;
+  addComponents(...components: (ComponentData | { toJSON(): ComponentData })[]): this;
+}
+export class CommandBuilder extends Builder<ApplicationCommandData> {
+  constructor(data?: object);
+  setName(name: string): this;
+  setDescription(text: string): this;
+  setType(type: number): this;
+  setDefaultMemberPermissions(bits: string | bigint): this;
+  addOption(option: CommandOptionData | { toJSON(): CommandOptionData }): this;
 }
 
 export interface FileToSend {
@@ -196,6 +389,14 @@ export class Channel {
   isVoice(): boolean;
   isCategory(): boolean;
   send(options: MessageOptions): Promise<Message>;
+  /** Runs a bot command here; resolves with the interaction id (answers come as events). */
+  invokeCommand(command: ApplicationCommandData | string, options?: OptionValueData[], target?: string): Promise<string>;
+  /** Clicks a button, or chooses `values` in a select, of bot message `message` (its id). */
+  click(message: string, customId: string, values?: string[]): Promise<string>;
+  /** Asks for suggestions for the option marked `focused`; they come as `autocomplete`. */
+  autocomplete(command: ApplicationCommandData | string, options: OptionValueData[]): Promise<string>;
+  /** Submits a modal from `modalOpen` (its `interaction` is `modal`). */
+  submitModal(modal: string, customId: string, components: { custom_id: string; value?: string; values?: string[] }[]): Promise<string>;
   /** Joins this voice channel (browsers with WebRTC only). Relayed through the host's TURN
    * server unless `allowDirect`, and sealed end to end. */
   join(options?: { track?: MediaStreamTrack | null; selfMute?: boolean; selfDeaf?: boolean; allowDirect?: boolean }): Promise<VoiceConnection>;
@@ -232,6 +433,16 @@ export class Message {
   /** Known only by what an event said (no history is kept): its id, and for an edit its new
    * text and author. It still acts: reply, edit, delete, react. */
   readonly partial: boolean;
+  /** A bot's buttons, selects and layout; `null` on a partial message. */
+  readonly components: ComponentData[] | null;
+  /** MessageFlags bits. */
+  readonly flags: number;
+  /** The interaction a bot's reply answers. */
+  readonly interaction: { interaction_id: string; type: number; name?: string; member_id: string } | null;
+  /** A deferred bot reply still "thinking…". */
+  readonly loading: boolean;
+  /** Clicks a button, or chooses `values` in a select; resolves with the interaction id. */
+  click(customId: string, values?: string[]): Promise<string>;
   reply(options: MessageOptions): Promise<Message>;
   edit(options: MessageEditOptions): Promise<Message>;
   delete(): Promise<void>;
@@ -253,6 +464,11 @@ export class Member {
   readonly roles: Collection<string, Role> & { add(role: Role | string): Promise<void>; remove(role: Role | string): Promise<void> };
   readonly data: any;
   permissions(channel?: Channel | string): Permissions;
+  /** The bot this member is, if it is one. */
+  readonly botId: string | null;
+  readonly isBot: boolean;
+  /** Whether this member may use bot `command` in `channel`, as the cache sees it. */
+  canUse(command: ApplicationCommandData, channel?: Channel | string): boolean;
   kick(reason?: string): Promise<void>;
   ban(reason?: string): Promise<void>;
   /** For `ms` milliseconds; `null` lifts it. */
@@ -267,6 +483,8 @@ export class Role {
   readonly color: number | null;
   readonly position: number;
   readonly permissions: Permissions;
+  /** The bot whose managed role this is. */
+  readonly managedBy: string | null;
   delete(): Promise<void>;
 }
 
@@ -351,6 +569,18 @@ export interface ClientEvents {
   warning: [warning: { detail: string }];
   change: [];
   raw: [update: { community: string; channel: string | null; actor: string | null; type: string; event: unknown }];
+  /** The community's bots and their commands loaded (just after `ready`). */
+  appsReady: [community: Community];
+  commandsUpdate: [community: Community, botId: string];
+  botUpdate: [community: Community, card: BotCard];
+  botRemove: [community: Community, botId: string, member: Member];
+  /** As a bot: someone used one of this bot's commands, components or modals. */
+  interactionCreate: [interaction: Interaction];
+  /** A bot's ephemeral reply: only this member sees it, nothing keeps it; key by `message.id`. */
+  interactionReply: [reply: { community: Community; channel: Channel | null; interaction: string; op: "created" | "updated" | "deleted"; message: Message | null; data: any }];
+  modalOpen: [modal: { community: Community; channel: Channel | null; interaction: string; customId: string; title: string; components: ComponentData[] }];
+  autocomplete: [suggestions: { community: Community; channel: Channel | null; interaction: string; choices: { name: string; value: string | number }[] }];
+  interactionFail: [failure: { community: Community; channel: Channel | null; interaction: string; reason: "timeout" | "bot_error" | "bot_unavailable" }];
 }
 
 export class Client {

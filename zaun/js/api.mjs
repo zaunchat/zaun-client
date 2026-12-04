@@ -10,6 +10,8 @@
 //   const lounge = community.channels.find((c) => c.name === "lounge");
 //   const voice = await lounge.join({ track });
 
+import * as ui from "./components.mjs";
+
 /** Builds the API over `raw` (the module's exports); `ready` loads the module first, and
  * `prepareVoice` (when given) readies the runtime's voice transport before a first join. */
 export function create(raw, ready, prepareVoice = async () => {}) {
@@ -68,6 +70,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     ManageNicknames: 14, ApproveMembers: 15, SendMessages: 16, ReadMessageHistory: 17,
     ManageMessages: 18, AttachFiles: 19, EmbedLinks: 20, AddReactions: 21, MentionEveryone: 22,
     CreateThreads: 23, ManageThreads: 24, SendMessagesInThreads: 25, BypassSlowmode: 26,
+    UseApplicationCommands: 27,
     Connect: 32, Speak: 33, Stream: 34, Video: 35, MuteMembers: 36, DeafenMembers: 37,
     MoveMembers: 38, ManageReports: 48, ManageSafety: 49,
   };
@@ -378,6 +381,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get permissions() {
       return new Permissions(this.data?.permissions ?? "0");
     }
+    /** The bot whose managed role this is (only the owner's grants change it). */
+    get managedBy() {
+      return this.data?.managed_by ?? null;
+    }
     async delete() {
       await call(this.client.raw.deleteRole(this.community.id, this.id));
     }
@@ -438,6 +445,22 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     /** This member is this client. */
     get isMe() {
       return this.community.data?.me === this.id;
+    }
+    /** The bot this member is, if it is one. */
+    get botId() {
+      return this.data?.bot_id ?? null;
+    }
+    get isBot() {
+      return this.botId !== null;
+    }
+    /** Whether this member may use bot `command` in `channel`, as the cache sees it. */
+    canUse(command, channel) {
+      const p = this.permissions(channel);
+      if (!p.has(Permissions.Flags.ViewChannel | Permissions.Flags.UseApplicationCommands)) return false;
+      const need = command.default_member_permissions;
+      if (need == null) return true;
+      const owner = this.isMe && this.community.isOwner;
+      return BigInt(need) === 0n ? owner : owner || p.has(BigInt(need));
     }
     /** What this member may do in the community, or in `channel`, as the cache sees it. */
     permissions(channel) {
@@ -557,6 +580,21 @@ export function create(raw, ready, prepareVoice = async () => {}) {
        * left them as they were). */
       this.embeds =
         data.embeds == null && this.partial ? null : (data.embeds ?? []).map((e) => new Embed(this, e));
+      /** A bot's buttons, selects and layout (plain wire objects; `type` is ComponentType). */
+      this.components = data.components ?? (this.partial ? null : []);
+      /** MessageFlags bits. */
+      this.flags = data.flags ?? 0;
+      /** The interaction a bot's reply answers: `{ interaction_id, type, name?, member_id }`. */
+      this.interaction = data.interaction_metadata ?? null;
+    }
+    /** A deferred bot reply still "thinking…". */
+    get loading() {
+      return (this.flags & ui.MessageFlags.Loading) !== 0;
+    }
+    /** Clicks a button, or chooses `values` in a select, of this (bot) message; resolves
+     * with the interaction id. The bot's answer arrives as events. */
+    click(customId, values) {
+      return this.channel.click(this.id, customId, values);
     }
     get author() {
       return this.authorId ? new Member(this.community, this.authorId) : null;
@@ -633,6 +671,32 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     get name() {
       return this.data?.name ?? "";
+    }
+    async #interact(type, data) {
+      const body = { type, data };
+      const r = await call(this.client.raw.command(this.community.id, this.id, "interaction.create", body));
+      return r.interaction_id;
+    }
+    /** Runs bot command `command` (an object from `community.commands`, or its id) here with
+     * `options` (`[{ name, type, value }]`); `target` is the member or message a user or
+     * message command acts on. Resolves with the interaction id; the answer comes as events. */
+    invokeCommand(command, options = [], target) {
+      const id = typeof command === "string" ? command : command.command_id;
+      return this.#interact(2, { command_id: id, options, target_id: target });
+    }
+    /** Clicks a button, or chooses `values` in a select, of bot message `message` (its id). */
+    click(message, customId, values) {
+      return this.#interact(3, { message_id: message, custom_id: customId, values: values ?? [] });
+    }
+    /** Asks for suggestions for the option marked `focused: true`; they come as `autocomplete`. */
+    autocomplete(command, options) {
+      const id = typeof command === "string" ? command : command.command_id;
+      return this.#interact(4, { command_id: id, options });
+    }
+    /** Submits a modal a bot opened (`modalOpen`): `modal` is that event's `interaction`;
+     * `components`: `[{ custom_id, value? , values? }]`. */
+    submitModal(modal, customId, components) {
+      return this.#interact(5, { modal_id: modal, custom_id: customId, components });
     }
     /** `"text"`, `"announcement"`, `"voice"`, `"category"`, `"forum"` or `"stage"`. */
     get type() {
@@ -830,6 +894,64 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     async leave() {
       await call(this.client.raw.leave(this.id));
     }
+    /** Sends any command by name and resolves with its response body. */
+    _command(name, body, channel = null) {
+      return call(this.client.raw.command(this.id, channel ?? undefined, name, body));
+    }
+    /** Bot commands in this community, as last heard (each with its `bot_id`). */
+    get commands() {
+      const out = new Collection();
+      for (const [id, c] of Object.entries(this.data?.commands ?? {})) out.set(id, c);
+      return out;
+    }
+    /** Installed bots' public cards, as last heard. */
+    get bots() {
+      const out = new Collection();
+      for (const [id, b] of Object.entries(this.data?.bots ?? {})) out.set(id, b);
+      return out;
+    }
+    /** Every bot's card from the host (owners also get each one's full request). */
+    async fetchBots() {
+      return (await this._command("bot.list", {})).bots;
+    }
+    /** One bot's card from the host. */
+    bot(botId) {
+      return this._command("bot.get", { bot_id: botId });
+    }
+    /** Owner only: installs the `.zbot` uploaded as attachment `pkg`; `grants`: `{ permissions?,
+     * capabilities? }`, absent for everything the manifest asks within the host's ceiling. */
+    installBot(pkg, { grants, rolePosition } = {}) {
+      return this._command("bot.install", { package: pkg, grants, role_position: rolePosition });
+    }
+    /** Owner only: a newer package of the same publisher. */
+    updateBot(botId, pkg) {
+      return this._command("bot.update", { bot_id: botId, package: pkg });
+    }
+    /** Owner only: replaces a bot's grants (approves a waiting update when it covers it). */
+    grantBot(botId, { permissions, capabilities } = {}) {
+      const bits = permissions == null ? undefined : Permissions.resolve(permissions).toString();
+      return this._command("bot.grant", { bot_id: botId, permissions: bits, capabilities });
+    }
+    enableBot(botId) {
+      return this._command("bot.enable", { bot_id: botId });
+    }
+    disableBot(botId) {
+      return this._command("bot.disable", { bot_id: botId });
+    }
+    /** Owner only: removes a bot, its role and commands, and its data unless `keepData`. */
+    async removeBot(botId, { keepData = false } = {}) {
+      await this._command("bot.remove", { bot_id: botId, delete_data: !keepData });
+    }
+    /** Owner only: marks `member` (connected over SimpleX) as an external bot. */
+    registerBot(member, name) {
+      const id = typeof member === "string" ? member : member.id;
+      return this._command("bot.register", { member_id: id, name });
+    }
+    /** As a bot: replaces this bot's commands (CommandBuilders or wire objects); resolves
+     * with them as the host keeps them (with ids). */
+    async setCommands(commands) {
+      return (await this._command("command.set", { commands: commands.map(ui.json) })).commands;
+    }
     toString() {
       return this.name;
     }
@@ -928,6 +1050,103 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   }
 
   /** What `update` events of the protocol are called here. */
+  /** A bot message body from text or `{ content, embeds, components, attachments, flags,
+   * ephemeral }`. Embeds here are their data (pictures must be attachment ids). */
+  function botBody(options) {
+    const o = typeof options === "string" ? { content: options } : { ...(options ?? {}) };
+    const out = {};
+    if (o.content != null) out.content = String(o.content);
+    if (o.embeds) out.embeds = o.embeds.map((e) => (e instanceof EmbedBuilder ? e.data : ui.json(e)));
+    if (o.components) out.components = o.components.map(ui.json);
+    if (o.attachments) out.attachments = o.attachments;
+    let flags = o.flags ?? 0;
+    if (o.ephemeral) flags |= ui.MessageFlags.Ephemeral;
+    if (flags) out.flags = flags;
+    return out;
+  }
+
+  /** As a bot: someone used one of this bot's commands, components or modals. Answer within
+   * 3 s (`reply`, `defer`, …); follow-ups and edits work for 15 minutes. */
+  class Interaction extends Base {
+    constructor(community, data) {
+      super(community.client);
+      this.community = community;
+      this.data = data;
+      this.id = data.interaction_id;
+      /** InteractionType: 2 command, 3 component, 4 autocomplete, 5 modal submit. */
+      this.type = data.type;
+      this.channel = new Channel(community, data.channel_id);
+      this.member = new Member(community, data.member?.member_id);
+    }
+    get commandName() {
+      return this.data.data?.name ?? null;
+    }
+    get options() {
+      return this.data.data?.options ?? [];
+    }
+    /** The value of option `name` (top level, or inside the subcommand). */
+    option(name) {
+      const find = (list) => {
+        for (const o of list ?? []) {
+          if (o.name === name) return o.value;
+          const inner = find(o.options);
+          if (inner !== undefined) return inner;
+        }
+        return undefined;
+      };
+      return find(this.options) ?? null;
+    }
+    get customId() {
+      return this.data.data?.custom_id ?? null;
+    }
+    /** A select's chosen values. */
+    get values() {
+      return this.data.data?.values ?? [];
+    }
+    /** A submitted modal input's text by `custom_id`. */
+    field(customId) {
+      return (this.data.data?.components ?? []).find((c) => c.custom_id === customId)?.value ?? null;
+    }
+    respond(type, data) {
+      return this.community._command("interaction.respond", { interaction_id: this.id, type, data });
+    }
+    /** A message in the channel, or only to the invoker with `{ ephemeral: true }`. */
+    reply(options) {
+      return this.respond(4, botBody(options));
+    }
+    /** "Thinking…" now; the message later with `editReply`. */
+    defer({ ephemeral = false } = {}) {
+      return this.respond(5, ephemeral ? { flags: ui.MessageFlags.Ephemeral } : {});
+    }
+    /** Acknowledges a component click without a visible change yet. */
+    deferUpdate() {
+      return this.respond(6);
+    }
+    /** Edits the message holding the clicked component. */
+    update(options) {
+      return this.respond(7, botBody(options));
+    }
+    /** Autocomplete suggestions: `[{ name, value }]`, up to 25. */
+    autocomplete(choices) {
+      return this.respond(8, { choices });
+    }
+    /** Opens a modal (a ModalBuilder or `{ custom_id, title, components }`). */
+    showModal(modal) {
+      return this.respond(9, ui.json(modal));
+    }
+    /** Another message after the answer (up to 10). */
+    followUp(options) {
+      return this.community._command("interaction.followup", { interaction_id: this.id, ...botBody(options) });
+    }
+    /** Edits the answer; ends a deferred "thinking…". */
+    async editReply(options) {
+      await this.community._command("interaction.original.edit", { interaction_id: this.id, ...botBody(options) });
+    }
+    async deleteReply() {
+      await this.community._command("interaction.original.delete", { interaction_id: this.id });
+    }
+  }
+
   const UPDATES = {
     "message.updated": "messageUpdate",
     "message.deleted": "messageDelete",
@@ -949,6 +1168,14 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     "voice.joined": "voiceStateUpdate",
     "voice.updated": "voiceStateUpdate",
     "voice.left": "voiceStateUpdate",
+    "command.updated": "commandsUpdate",
+    "bot.updated": "botUpdate",
+    "bot.removed": "botRemove",
+    "interaction.created": "interactionCreate",
+    "interaction.message": "interactionReply",
+    "interaction.modal": "modalOpen",
+    "interaction.autocomplete": "autocomplete",
+    "interaction.failed": "interactionFail",
   };
 
   class Client {
@@ -973,6 +1200,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         f(v);
       });
       on("ready", ({ community }) => this.#emit("ready", this.community(community)));
+      on("apps", ({ community }) => this.#emit("appsReady", this.community(community)));
       on("message", (m) => {
         const channel = new Channel(this.community(m.community), m.channel);
         this.#emit("messageCreate", new Message(channel, m));
@@ -1173,6 +1401,30 @@ export function create(raw, ready, prepareVoice = async () => {}) {
             serverDeaf: flag(p.server_deaf),
           });
         }
+        case "commandsUpdate":
+          return this.#emit(name, community, e.bot_id);
+        case "botUpdate":
+          return this.#emit(name, community, e);
+        case "botRemove":
+          return this.#emit(name, community, e.bot_id, new Member(community, e.member_id));
+        case "interactionCreate":
+          return this.#emit(name, new Interaction(community, e));
+        case "interactionReply":
+          // Ephemeral: only this member sees it and nothing keeps it; key it by message_id.
+          return this.#emit(name, {
+            community, channel, interaction: e.interaction_id, op: e.op,
+            message: e.message && channel ? new Message(channel, e.message) : null,
+            data: e.message ?? null,
+          });
+        case "modalOpen":
+          return this.#emit(name, {
+            community, channel, interaction: e.interaction_id, customId: e.custom_id,
+            title: e.title, components: e.components ?? [],
+          });
+        case "autocomplete":
+          return this.#emit(name, { community, channel, interaction: e.interaction_id, choices: e.choices ?? [] });
+        case "interactionFail":
+          return this.#emit(name, { community, channel, interaction: e.interaction_id, reason: e.reason });
         default:
           return undefined;
       }
@@ -1198,6 +1450,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     Attachment,
     Embed,
     EmbedBuilder,
+    Interaction,
+    ...ui,
     VoiceConnection,
     Collection,
     Permissions,

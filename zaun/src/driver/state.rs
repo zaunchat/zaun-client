@@ -190,6 +190,8 @@ pub(crate) enum Waiter {
         resign: Option<Resign>,
     },
     Snapshot(SnapshotPart),
+    /// `command.list` or `bot.list`, after the snapshot.
+    Apps(super::apps::AppsPart),
     /// `migration.reauth` at a community's new host.
     Reauth(CommunityId),
     /// `community.descriptor.publish` of a hand-off.

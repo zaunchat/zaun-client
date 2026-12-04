@@ -255,6 +255,7 @@ impl Driver {
                 let _ = reply.send(result);
             }
             Waiter::Snapshot(part) => self.snapshot_page(friend, part, &r),
+            Waiter::Apps(part) => self.apps_page(friend, part, &r),
             Waiter::Reauth(c) => self.reauthed(friend, c, &r),
             Waiter::HandOff {
                 community,

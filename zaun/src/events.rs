@@ -5,6 +5,7 @@ use zaun_community_protocol::command::object::Embed;
 use zaun_community_protocol::event::{Event as Catalogue, RemovalReason, VoiceLeftReason};
 use zaun_community_protocol::ids::HostId;
 
+use crate::bots::{EphemeralReply, Interaction, InteractionFailure, ModalOpen, Suggestions};
 use crate::client::Client;
 use crate::event::Event as Inner;
 use crate::objects::{Channel, Community, Member, Message, PartialMessage, Role};
@@ -15,6 +16,41 @@ pub enum Event {
     /// A community is connected and its cache loaded: after a join, a creation, a restart, or
     /// the host coming back.
     Ready(Community),
+    /// The community's bots and their commands loaded (just after [`Event::Ready`]).
+    AppsReady(Community),
+    /// A bot's commands changed ([`Community::commands`] has the new list).
+    CommandsUpdate {
+        /// The community.
+        community: Community,
+        /// The bot.
+        bot: zaun_community_protocol::ids::BotId,
+    },
+    /// A bot was installed, updated, re-granted, enabled, disabled or crashed: its card.
+    BotUpdate {
+        /// The community.
+        community: Community,
+        /// The bot's public card.
+        card: Box<zaun_community_protocol::command::object::BotCard>,
+    },
+    /// A bot was removed.
+    BotRemove {
+        /// The community.
+        community: Community,
+        /// The bot.
+        bot: zaun_community_protocol::ids::BotId,
+        /// Its member.
+        member: Member,
+    },
+    /// As a bot: someone used one of this bot's commands, components or modals.
+    InteractionCreate(Box<Interaction>),
+    /// A bot's ephemeral reply to this member.
+    InteractionReply(EphemeralReply),
+    /// A bot asks this member to fill in a modal.
+    ModalOpen(ModalOpen),
+    /// A bot's autocomplete suggestions.
+    Autocomplete(Suggestions),
+    /// One of this member's interactions got no answer.
+    InteractionFail(InteractionFailure),
     /// A new message.
     MessageCreate(Message),
     /// A message was edited by its author.
@@ -197,6 +233,7 @@ impl Client {
         let community = |id| self.community(id);
         match e {
             Inner::Ready(c) => Event::Ready(community(c)),
+            Inner::Apps(c) => Event::AppsReady(community(c)),
             Inner::Message(m) => {
                 let channel = community(m.community).channel(m.channel);
                 Event::MessageCreate(Message {
@@ -206,6 +243,9 @@ impl Client {
                     author: m.author,
                     content: m.content,
                     embeds: m.embeds,
+                    components: m.components,
+                    flags: m.flags,
+                    interaction: m.interaction,
                     reply_to: m.reply_to,
                     attachments: m.attachments,
                     timestamp: m.timestamp,
@@ -259,6 +299,9 @@ impl Client {
                         author: m.author,
                         content: m.content,
                         embeds: m.embeds,
+                        components: m.components,
+                        flags: m.flags,
+                        interaction: m.interaction,
                         reply_to: m.reply_to,
                         attachments: m.attachments,
                         timestamp: m.timestamp,
@@ -334,6 +377,47 @@ impl Client {
             (Catalogue::MemberRolesUpdated(m), _) => Event::MemberUpdate(member(m.member_id)),
             (Catalogue::MemberTimedOut(m), _) => Event::MemberUpdate(member(m.member_id)),
             (Catalogue::MemberLeft(m), _) => Event::MemberRemove(member(m.member_id)),
+            (Catalogue::CommandUpdated(u), _) => Event::CommandsUpdate {
+                community,
+                bot: u.bot_id,
+            },
+            (Catalogue::BotUpdated(card), _) => Event::BotUpdate { community, card },
+            (Catalogue::BotRemoved(r), _) => Event::BotRemove {
+                member: member(r.member_id),
+                community,
+                bot: r.bot_id,
+            },
+            (Catalogue::InteractionCreated(data), _) => {
+                Event::InteractionCreate(Box::new(Interaction { community, data }))
+            }
+            (Catalogue::InteractionMessage(m), channel) => {
+                Event::InteractionReply(EphemeralReply {
+                    channel,
+                    interaction: m.interaction_id,
+                    op: m.op,
+                    message: m.message,
+                })
+            }
+            (Catalogue::InteractionModal(m), channel) => Event::ModalOpen(ModalOpen {
+                channel,
+                interaction: m.interaction_id,
+                custom_id: m.custom_id,
+                title: m.title,
+                components: m.components,
+            }),
+            (Catalogue::InteractionAutocomplete(a), channel) => Event::Autocomplete(Suggestions {
+                community,
+                channel,
+                interaction: a.interaction_id,
+                choices: a.choices,
+            }),
+            (Catalogue::InteractionFailed(f), channel) => {
+                Event::InteractionFail(InteractionFailure {
+                    channel,
+                    interaction: f.interaction_id,
+                    reason: f.reason,
+                })
+            }
             (Catalogue::VoiceJoined(v), _) => voice(&community, v.channel_id, &v.participant, true),
             (Catalogue::VoiceUpdated(v), _) => {
                 voice(&community, v.channel_id, &v.participant, false)

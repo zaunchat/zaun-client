@@ -61,7 +61,7 @@ impl Community {
 
     /// `f` over the cache, without copying it; `None` when this client does not belong to
     /// the community (any more).
-    fn read<T>(&self, f: impl FnOnce(&CommunityData) -> T) -> Option<T> {
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&CommunityData) -> T) -> Option<T> {
         self.client.read(&self.id, f)
     }
 
@@ -461,6 +461,9 @@ impl Channel {
                 author: m.author_id,
                 content: m.content,
                 embeds: m.embeds,
+                components: m.components,
+                flags: m.flags,
+                interaction: m.interaction_metadata.map(|b| *b),
                 reply_to: m.reply_to,
                 attachments: m.attachments,
                 timestamp: m.created_at,
@@ -531,6 +534,9 @@ impl Channel {
                 .unwrap_or_else(|| MemberId::from_bytes([0; 16])),
             content,
             embeds,
+            components: Vec::new(),
+            flags: 0,
+            interaction: None,
             reply_to,
             attachments: Vec::new(),
             timestamp: sent.timestamp,
@@ -814,6 +820,9 @@ pub struct Message {
     pub(crate) author: MemberId,
     pub(crate) content: String,
     pub(crate) embeds: Vec<Embed>,
+    pub(crate) components: Vec<zaun_community_protocol::command::object::Component>,
+    pub(crate) flags: u32,
+    pub(crate) interaction: Option<zaun_community_protocol::command::object::InteractionMetadata>,
     pub(crate) reply_to: Option<MessageId>,
     pub(crate) attachments: Vec<AttachmentData>,
     pub(crate) timestamp: u64,

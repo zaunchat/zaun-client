@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use zaun_community_protocol::command::object::{
-    Channel, CommunityProfile, Member, Role, VoiceParticipant,
+    ApplicationCommand, BotCard, Channel, CommunityProfile, Member, Role, VoiceParticipant,
 };
 use zaun_community_protocol::command::session::HostAttachments;
 use zaun_community_protocol::command::sync::SnapshotItem;
 use zaun_community_protocol::event::Event;
-use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, RoleId};
+use zaun_community_protocol::ids::{BotId, ChannelId, CommandId, CommunityId, MemberId, RoleId};
 
 /// A community as this client last heard of it. Cheap to clone; a clone does not update.
 ///
@@ -45,6 +45,11 @@ pub struct CommunityData {
     /// The capabilities this client and the host both support (`frag`, `embeds`, …), from the
     /// host's last welcome; empty before one. Replaced at each welcome, so it never grows.
     pub capabilities: Vec<String>,
+    /// The bots' application commands (§8.14), each with its `bot_id`. A bot's whole list is
+    /// replaced by `command.updated` and dropped with the bot, so it never outgrows the bots.
+    pub commands: BTreeMap<CommandId, ApplicationCommand>,
+    /// Installed bots' public cards (§8.13); an entry leaves with `bot.removed`.
+    pub bots: BTreeMap<BotId, BotCard>,
 }
 
 impl CommunityData {
@@ -62,6 +67,20 @@ impl CommunityData {
             members: BTreeMap::new(),
             attachments: None,
             capabilities: Vec::new(),
+            commands: BTreeMap::new(),
+            bots: BTreeMap::new(),
+        }
+    }
+
+    /// Replaces bot `bot`'s commands (`command.updated`, or its part of `command.list`).
+    pub(crate) fn set_commands(&mut self, bot: BotId, commands: &[ApplicationCommand]) {
+        self.commands.retain(|_, c| c.bot_id != Some(bot));
+        for c in commands {
+            if let Some(id) = c.command_id {
+                let mut c = c.clone();
+                c.bot_id = Some(bot);
+                self.commands.insert(id, c);
+            }
         }
     }
 
@@ -205,7 +224,20 @@ impl CommunityData {
             | Event::SignalPresence(_)
             | Event::AttachmentUpdated(_)
             | Event::VoiceSignal(_)
-            | Event::VoiceKeys(_) => {}
+            | Event::VoiceKeys(_)
+            | Event::InteractionCreated(_)
+            | Event::InteractionMessage(_)
+            | Event::InteractionModal(_)
+            | Event::InteractionAutocomplete(_)
+            | Event::InteractionFailed(_) => {}
+            Event::BotUpdated(card) => {
+                self.bots.insert(card.bot_id, (**card).clone());
+            }
+            Event::BotRemoved(r) => {
+                self.bots.remove(&r.bot_id);
+                self.commands.retain(|_, c| c.bot_id != Some(r.bot_id));
+            }
+            Event::CommandUpdated(u) => self.set_commands(u.bot_id, &u.commands),
             Event::VoiceJoined(j) => self.voice_set(j.channel_id, &j.participant),
             Event::VoiceUpdated(u) => self.voice_set(u.channel_id, &u.participant),
             Event::VoiceLeft(l) => {

@@ -1,6 +1,6 @@
 //! What a [`Client`](crate::Client) reports. The cache is already updated when an event arrives.
 
-use zaun_community_protocol::command::object::{Attachment, Embed};
+use zaun_community_protocol::command::object::{Attachment, Component, Embed, InteractionMetadata};
 use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId, MessageId};
 
@@ -21,6 +21,12 @@ pub struct Message {
     pub content: String,
     /// Its rich embeds; their pictures are among `attachments`.
     pub embeds: Vec<Embed>,
+    /// A bot's buttons, selects and layout (§8.14); empty for a person's message.
+    pub components: Vec<Component>,
+    /// Message flags (`flags::SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, `LOADING`, …), 0 for none.
+    pub flags: u32,
+    /// The interaction a bot's reply answers.
+    pub interaction: Option<InteractionMetadata>,
     /// The message it answers, if any.
     pub reply_to: Option<MessageId>,
     /// Files on the message; an [`Attachment`](crate::Attachment) handle downloads one.
@@ -35,6 +41,9 @@ pub enum Event {
     /// A community is connected and its cache is loaded: after a join, a creation, a restart,
     /// or the host coming back.
     Ready(CommunityId),
+    /// The community's bots and their commands loaded (after `Ready`); later changes come as
+    /// `bot.*` and `command.updated` updates.
+    Apps(CommunityId),
     /// A new message (`message.created`).
     Message(Message),
     /// Any other community event, after the cache applied it.
