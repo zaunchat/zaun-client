@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "debb9d7ad73309088054d7d265cf89389e451414" }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "f92f7fe1c019cdda0fd4e59eecd857b096211f51" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -41,8 +41,8 @@ js-sys = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = "3"
-zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "debb9d7ad73309088054d7d265cf89389e451414" }
-zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "debb9d7ad73309088054d7d265cf89389e451414" }
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "f92f7fe1c019cdda0fd4e59eecd857b096211f51" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "f92f7fe1c019cdda0fd4e59eecd857b096211f51" }
 
 [lints.rust]
 unsafe_code = "deny"
