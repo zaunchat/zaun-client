@@ -292,6 +292,7 @@ export interface DmChannelData {
   channel_id: string;
   participants: [string, string];
   [field: string]: unknown;
+}
 
 export interface FileToSend {
   name: string;
@@ -409,6 +410,8 @@ export class Channel {
   readonly typing: { kind: "named"; member_ids: string[] } | { kind: "anonymous"; count: 1 | 2 | 3 } | null;
   /** Says this member is typing; `false` (nothing sent) where typing is `off`. */
   startTyping(): boolean;
+  /** typing: sets who sees typing here (`MANAGE_CHANNELS`). */
+  setTypingMode(mode: "named" | "anonymous" | "off"): Promise<void>;
   isText(): boolean;
   isVoice(): boolean;
   isCategory(): boolean;

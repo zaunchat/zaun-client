@@ -740,6 +740,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     startTyping() {
       return this.client.raw.startTyping(this.community.id, this.id);
     }
+    /** typing: sets who sees typing here (`MANAGE_CHANNELS`): `"named"`, `"anonymous"` or
+     * `"off"`. */
+    async setTypingMode(mode) {
+      await call(this.client.raw.command(this.community.id, this.id, "channel.update", { typing: mode }));
+      this.client._fresh();
+    }
     /** Who is in this voice channel now. */
     get members() {
       const out = new Collection();

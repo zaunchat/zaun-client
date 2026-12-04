@@ -1,5 +1,7 @@
 //! Typing on a channel handle: say this member is typing, and read who else is.
 
+use zaun_community_protocol::command::channel::Update;
+use zaun_community_protocol::json::Patch;
 use zaun_community_protocol::model::TypingMode;
 
 use crate::driver::Request;
@@ -34,6 +36,23 @@ impl Channel {
             .client
             .read(&self.community.id, |c| c.typing_in(&self.id, now).cloned())
             .flatten()
+    }
+
+    /// Sets who sees typing here (`channel.update`, needs `MANAGE_CHANNELS`): `Named`,
+    /// `Anonymous` or `Off`. The cache follows with the host's `channel.updated`.
+    ///
+    /// # Errors
+    /// [`Error::Refused`](crate::Error::Refused) (`FORBIDDEN` without the permission), or no
+    /// answer.
+    pub fn set_typing_mode(&self, mode: TypingMode) -> Result<()> {
+        let body = Update {
+            typing: Patch::Set(mode),
+            ..Update::default()
+        };
+        self.community
+            .client
+            .command(self.community.id, Some(self.id), body)
+            .map(drop)
     }
 
     /// The channel's typing setting (`named` when the cache does not have it).
