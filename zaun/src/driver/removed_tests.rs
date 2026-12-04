@@ -17,13 +17,13 @@ use crate::cache::CommunityData;
 use crate::event::Event;
 use crate::store::{Saved, Store};
 
-const COMMUNITY: CommunityId = CommunityId::from_bytes([5; 32]);
-const HOST: HostId = HostId::from_bytes([7; 32]);
+pub(super) const COMMUNITY: CommunityId = CommunityId::from_bytes([5; 32]);
+pub(super) const HOST: HostId = HostId::from_bytes([7; 32]);
 const ME: MemberId = MemberId::from_bytes([9; 16]);
-const STALE: i64 = 3;
+pub(super) const STALE: i64 = 3;
 
 /// A client on a relay that is never reached, for its SimpleX handle.
-fn offline_client(dir: &Path) -> crate::Client {
+pub(super) fn offline_client(dir: &Path) -> crate::Client {
     crate::Client::builder(dir)
         .name("removed")
         .key("zaun-client-removed-test-only")
@@ -33,7 +33,7 @@ fn offline_client(dir: &Path) -> crate::Client {
         .unwrap()
 }
 
-fn driver(client: &crate::Client, store: &Path) -> (Driver, Receiver<Event>) {
+pub(super) fn driver(client: &crate::Client, store: &Path) -> (Driver, Receiver<Event>) {
     let shares = Shares {
         cache: std::sync::Arc::default(),
         pins: crate::pins::Book::default(),
@@ -51,7 +51,7 @@ fn driver(client: &crate::Client, store: &Path) -> (Driver, Receiver<Event>) {
 }
 
 /// What a member of `COMMUNITY` has here: its key, its state, and its connection `friend`.
-fn member_here(d: &mut Driver, store: &Path, friend: i64) {
+pub(super) fn member_here(d: &mut Driver, store: &Path, friend: i64) {
     let saved = Saved {
         community_id: COMMUNITY,
         host_id: HOST,

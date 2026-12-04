@@ -120,8 +120,10 @@ pub enum Event {
     VoiceStateUpdate(VoiceState),
     /// The community's profile changed.
     CommunityUpdate(Community),
-    /// This client left a community, or was removed from it (kicked, banned, …) while
-    /// connected; it is forgotten here, keys and saved state included.
+    /// This client left a community, or was removed from it (kicked, banned, …); it is
+    /// forgotten here, keys and saved state included. A removal while this client was away
+    /// comes on its next session, from a host after 0.4.0 (which says it again after a
+    /// welcome without the binding, or sends an uncorrelated `BANNED`).
     CommunityDelete {
         /// The community.
         community: Community,

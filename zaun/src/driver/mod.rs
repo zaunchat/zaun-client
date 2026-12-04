@@ -2,6 +2,9 @@
 
 mod answers;
 mod apps;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod away_tests;
 mod connect;
 mod files;
 mod inbound;

@@ -258,6 +258,9 @@ pub(crate) struct Link {
     /// commands in order), so the binding does not ask again; cleared when one of those parts
     /// is answered before the binding, which then asks.
     pub(crate) early_snapshot: bool,
+    /// Resumed, and welcomed without its binding: the member was removed while away, and the
+    /// host says why next (`member.removed`). Nothing is loaded meanwhile.
+    pub(crate) unbound: bool,
 }
 
 impl Link {
@@ -275,6 +278,7 @@ impl Link {
             pair: None,
             pair_saved: None,
             early_snapshot: false,
+            unbound: false,
         }
     }
 

@@ -2,7 +2,7 @@
 //! waiters; a join's answer saves the community.
 
 use zaun_community_protocol::client::owner::{self, DescriptorContent};
-use zaun_community_protocol::client::{ClientEvent, Response, member};
+use zaun_community_protocol::client::{ClientEvent, ProtocolError, Response, member};
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::command::{Body, community, invite};
 use zaun_community_protocol::error_code::ErrorCode;
@@ -59,6 +59,12 @@ impl Driver {
                 }
             }
             ClientEvent::Retrying { .. } | ClientEvent::Gap(_) => {}
+            ClientEvent::ProtocolError(ProtocolError::UncorrelatedError(e)) => {
+                self.uncorrelated(friend, &e);
+            }
+            // Before the welcome: what the host sent while this client was away, which it
+            // says again once the session is up.
+            ClientEvent::ProtocolError(ProtocolError::NotReady) => {}
             ClientEvent::ProtocolError(_) => {
                 self.emit(Event::Warning(
                     "ignored a malformed message from the host".into(),
@@ -189,6 +195,11 @@ impl Driver {
             }
             Some(Purpose::Move(c)) => return self.move_welcomed(friend, c),
             Some(Purpose::Resume) | None => {
+                if link.community.is_some() && link.session.binding().is_none() {
+                    // Removed while away (zaun-host 0.4.1): `member.removed` follows.
+                    link.unbound = true;
+                    return;
+                }
                 // Unless it went behind the hello already.
                 let early = std::mem::take(&mut link.early_snapshot);
                 self.note_host(friend);

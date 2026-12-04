@@ -60,6 +60,13 @@ Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
   failed with `member.key exists`. Now its connection, cache, saved state, member key and pins
   go once the host accepts, and `Event::CommunityDelete` / JS `communityDelete` follows with
   reason `left`, as a kick or ban seen while connected already did.
+- A member removed while its client was away hears it on the next session. A host after
+  0.4.0 keeps such a connection, welcomes the next hello without the binding, then says
+  `member.removed` again; the client now waits for it quietly (no snapshot warnings, no
+  disconnect) and forgets the community with the kick or ban reason. An uncorrelated
+  `BANNED` on a community's connection, which may come before the welcome, does the same.
+  The removal is reported once even when both arrive. A 0.4.0 host still drops such a
+  connection, and the community stays unreachable until it is joined again.
 - A join of a community this device held before (left before this fix, or removed while
   away) replaces what that membership left (its key, state and dead connection) once the
   host accepts the join. A join of a community connected in this run, or whose root key this

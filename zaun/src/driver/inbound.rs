@@ -123,6 +123,10 @@ impl Driver {
         };
         let Ok(page) = r.decode::<sync::Snapshot>() else {
             link.loading = link.loading.saturating_sub(1);
+            if link.unbound {
+                // Asked for behind the hello; the host no longer binds this member.
+                return;
+            }
             return self.emit(Event::Warning(format!("the {part:?} snapshot was refused")));
         };
         let mut found = Vec::new();

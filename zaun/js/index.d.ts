@@ -743,8 +743,10 @@ export interface ClientEvents {
   memberUpdate: [member: Member];
   memberRemove: [member: Member, reason: unknown];
   communityUpdate: [community: Community];
-  /** This member left, or was kicked or banned (while connected), and the community is
-   * forgotten here. `reason.t`: `"left"`, `"kicked"`, `"banned"`, `"rejected"`, `"expired"`. */
+  /** This member left, or was kicked or banned, and the community is forgotten here. A
+   * removal while this client was away arrives on its next session (a host after 0.4.0 says
+   * it again after the welcome; a 0.4.0 host does not, and the community stays unreachable
+   * until it is joined again). `reason.t`: `"left"`, `"kicked"`, `"banned"`, `"rejected"`, `"expired"`. */
   communityDelete: [community: Community, reason: { t: "kicked" | "banned" | "left" | "rejected" | "expired" }];
   voiceStateUpdate: [state: VoiceState];
   /** Someone else is typing: `members` in a named channel; in an anonymous one `members` is
