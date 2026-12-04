@@ -1,7 +1,7 @@
 //! What a [`Client`] reports, as objects that act for themselves. The cache is already
 //! updated when an event arrives.
 
-use zaun_community_protocol::command::object::Embed;
+use zaun_community_protocol::command::object::{Embed, Mentions};
 use zaun_community_protocol::event::{Event as Catalogue, RemovalReason, VoiceLeftReason};
 use zaun_community_protocol::ids::HostId;
 
@@ -74,6 +74,9 @@ pub enum Event {
         /// Its new embeds; `None` when the edit left them as they were, `Some` of none when
         /// it removed them all.
         embeds: Option<Vec<Embed>>,
+        /// Who it mentions now, as the host honoured them; `None` when the edit left its
+        /// mentions as they were (a 0.3 host never says).
+        mentions: Option<Mentions>,
         /// When it was edited, ms since the Unix epoch.
         edited_at: u64,
     },
@@ -379,6 +382,7 @@ impl Client {
                 author: actor,
                 content: m.content,
                 embeds: m.embeds,
+                mentions: m.mentions,
                 edited_at: m.edited_at,
             },
             (Catalogue::MessageDeleted(m), Some(channel)) => Event::MessageDelete {

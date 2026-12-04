@@ -133,7 +133,7 @@ test("mentionsMe counts this member's roles and @everyone; silent says it notifi
   assert.equal(msg({ everyone: false, members: [], roles: [] }).mentions.empty, true);
 });
 
-test("events carry mentions: a new message has them, an edit's partial message may not", () => {
+test("events carry mentions: a new message has them, an edit's only when it changed them", () => {
   const { raw } = setup();
   const seen = [];
   const client = new Client(raw);
@@ -147,5 +147,13 @@ test("events carry mentions: a new message has them, an edit's partial message m
     community: COMMUNITY, channel: CHANNEL, actor: ADA, type: "message.updated",
     event: { message_id: "M".repeat(22), content: "edited" },
   });
-  assert.deepEqual(seen, [{ everyone: false, members: [ME], roles: [] }, null]);
+  raw.handlers.get("update")({
+    community: COMMUNITY, channel: CHANNEL, actor: ADA, type: "message.updated",
+    event: { message_id: "M".repeat(22), content: "edited", mentions: { everyone: true, members: [], roles: [STAFF] } },
+  });
+  assert.deepEqual(seen, [
+    { everyone: false, members: [ME], roles: [] },
+    null,
+    { everyone: true, members: [], roles: [STAFF] },
+  ]);
 });

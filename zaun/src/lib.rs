@@ -82,6 +82,9 @@ mod wire;
 mod cache_tests;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
+mod events_tests;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod perf_tests;
 #[cfg(test)]
 mod presence_tests;

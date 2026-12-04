@@ -139,6 +139,18 @@ export interface BotCapabilities {
   attachments?: boolean;
   storage_bytes?: number;
   network?: string[];
+  /** Exact `host:port` addresses next to the host it may reach (≤ 8); only the operator's
+   * ceiling lets any be granted. Absent when none. */
+  local_network?: string[];
+}
+
+/** A setting a bot's manifest declares; the owner sets its value. */
+export interface BotConfigKey {
+  description: string;
+  /** Used while the owner has set nothing; never for a secret. */
+  default?: string;
+  /** Masked wherever it is shown. */
+  secret?: boolean;
 }
 
 /** A bot's public card: every member can read what it was granted. */
@@ -154,9 +166,11 @@ export interface BotCard {
   kind: "hosted" | "external";
   state: "enabled" | "disabled" | "pending_approval" | "crashed";
   permissions: string;
-  capabilities: Required<BotCapabilities>;
+  capabilities: Required<Omit<BotCapabilities, "local_network">> & Pick<BotCapabilities, "local_network">;
   requested?: { permissions: string; capabilities: BotCapabilities };
   events: string[];
+  /** The settings it declares, never their values (absent when none). */
+  config?: Record<string, BotConfigKey>;
   installed_at: number;
   installed_by: string | null;
   updated_at: number;

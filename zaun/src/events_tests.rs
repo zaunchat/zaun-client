@@ -1,0 +1,66 @@
+//! Events as the application sees them: an edit says what became of the message's mentions.
+
+use serde_json::{Value, json};
+use zaun_community_protocol::command::object::Mentions;
+use zaun_community_protocol::event::{Event as Catalogue, Parsed};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, MessageId};
+
+use crate::event::Event as Inner;
+use crate::events::Event;
+
+const COMMUNITY: CommunityId = CommunityId::from_bytes([9; 32]);
+const CHANNEL: ChannelId = ChannelId::from_bytes([3; 16]);
+const AUTHOR: MemberId = MemberId::from_bytes([1; 16]);
+const ADA: MemberId = MemberId::from_bytes([2; 16]);
+const MESSAGE: MessageId = MessageId::from_bytes([5; 16]);
+
+/// A client on a relay that is never reached (nothing is dialled: it has no communities).
+fn offline_client(dir: &std::path::Path) -> crate::Client {
+    crate::Client::builder(dir)
+        .name("events")
+        .key("zaun-client-events-test-only")
+        .relay("smp://LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI=@127.0.0.1:1")
+        .log(std::io::sink())
+        .start()
+        .unwrap()
+}
+
+fn updated(body: &Value) -> Inner {
+    let Ok(Parsed::Known(event)) = Catalogue::parse("message.updated", &body.to_string()) else {
+        panic!("message.updated did not parse");
+    };
+    Inner::Update {
+        community: COMMUNITY,
+        channel: Some(CHANNEL),
+        actor: Some(AUTHOR),
+        event: Box::new(event),
+    }
+}
+
+#[test]
+fn an_edit_event_carries_the_new_mentions_and_none_when_they_stayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = offline_client(dir.path());
+    let mentioned = json!({ "everyone": false, "members": [ADA.to_b64()], "roles": [] });
+    let edits = [
+        json!({ "message_id": MESSAGE.to_b64(), "content": "hi", "edited_at": 2,
+                "mentions": mentioned }),
+        json!({ "message_id": MESSAGE.to_b64(), "content": "hi", "edited_at": 3 }),
+    ];
+    let seen: Vec<Option<Mentions>> = edits
+        .iter()
+        .map(|body| match client.wrap(updated(body)) {
+            Event::MessageUpdate {
+                message, mentions, ..
+            } if message.id() == MESSAGE => mentions,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let ada = Mentions {
+        everyone: false,
+        members: vec![ADA],
+        roles: Vec::new(),
+    };
+    assert_eq!(seen, vec![Some(ada), None]);
+    client.close();
+}
