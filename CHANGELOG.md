@@ -24,6 +24,11 @@ Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
   the host leaves the message's own; one that names any replaces them all, and an empty set
   clears them. The edited `Message` takes the mentions it sent. Naming anyone needs
   `SEND_MESSAGES` and counts against the mentions rate limit. A 0.3.0 host ignores them.
+- JS bots' messages take mentions: `interaction.reply`, `followUp`, `update` and `editReply`
+  accept `mentions` and `allowedMentions` as `send` does (Rust bots already set
+  `MessageBody::mentions`). On `update` and `editReply` absent keeps the message's mentions
+  and any set replaces them; `allowedMentions` reads only the `content` given. `reply`,
+  `update` and `followUp` are now async, so a bad body rejects instead of throwing.
 - `Event::MessageUpdate::mentions` and JS `messageUpdate`'s `message.mentions`: the mentions
   the host kept when the edit changed them, `None` / `null` when it left them.
 - `index.d.ts`: bots' `local_network` capability and a bot card's `config` settings.

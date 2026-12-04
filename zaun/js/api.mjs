@@ -1177,7 +1177,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
 
   /** What `update` events of the protocol are called here. */
   /** A bot message body from text or `{ content, embeds, components, attachments, flags,
-   * ephemeral }`. Embeds here are their data (pictures must be attachment ids). */
+   * ephemeral, mentions, allowedMentions }`. Embeds here are their data (pictures must be
+   * attachment ids). Mentions are named as `send` names them; `allowedMentions` reads the
+   * `content` given here (none on an edit that keeps its text, which then names nobody). */
   function botBody(options) {
     const o = typeof options === "string" ? { content: options } : { ...(options ?? {}) };
     const out = {};
@@ -1185,6 +1187,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     if (o.embeds) out.embeds = o.embeds.map((e) => (e instanceof EmbedBuilder ? e.data : ui.json(e)));
     if (o.components) out.components = o.components.map(ui.json);
     if (o.attachments) out.attachments = o.attachments;
+    const mentions = mentionsBody(o, o.content ?? "", bad);
+    if (mentions) out.mentions = mentions;
     let flags = o.flags ?? 0;
     if (o.ephemeral) flags |= ui.MessageFlags.Ephemeral;
     if (flags) out.flags = flags;
@@ -1237,7 +1241,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       return this.community._command("interaction.respond", { interaction_id: this.id, type, data });
     }
     /** A message in the channel, or only to the invoker with `{ ephemeral: true }`. */
-    reply(options) {
+    async reply(options) {
       return this.respond(4, botBody(options));
     }
     /** "Thinking…" now; the message later with `editReply`. */
@@ -1249,7 +1253,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       return this.respond(6);
     }
     /** Edits the message holding the clicked component. */
-    update(options) {
+    async update(options) {
       return this.respond(7, botBody(options));
     }
     /** Autocomplete suggestions: `[{ name, value }]`, up to 25. */
@@ -1261,7 +1265,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       return this.respond(9, ui.json(modal));
     }
     /** Another message after the answer (up to 10). */
-    followUp(options) {
+    async followUp(options) {
       return this.community._command("interaction.followup", { interaction_id: this.id, ...botBody(options) });
     }
     /** Edits the answer; ends a deferred "thinking…". */

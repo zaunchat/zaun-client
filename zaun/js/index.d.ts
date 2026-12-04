@@ -235,6 +235,13 @@ export type BotMessageOptions =
       attachments?: string[];
       flags?: number;
       ephemeral?: boolean;
+      /** Who it notifies, as `send`'s. On `reply` and `followUp` none when absent; on `update`
+       * and `editReply` absent keeps the message's mentions and any set replaces them (`{}`
+       * clears). */
+      mentions?: MentionsInput;
+      /** As `send`'s, applied to the `content` given here: an edit that keeps its text and
+       * gives this names nobody, clearing the mentions. */
+      allowedMentions?: AllowedMentions;
     };
 
 /** As a bot: someone used one of this bot's commands, components or modals. */

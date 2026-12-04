@@ -138,3 +138,35 @@ test("the owner sets and clears a bot's settings and reads them back", async () 
     ["bot.configure", null, { bot_id: BOT }],
   ]);
 });
+
+test("a bot's replies and edits name their mentions as posts and edits do", async () => {
+  const { raw, client } = setup();
+  const ADA = "BBBBBBBBBBBBBBBBBBBBBQ";
+  const STAFF = "SSSSSSSSSSSSSSSSSSSSSg";
+  let interaction;
+  client.on("interactionCreate", (i) => (interaction = i));
+  raw.handlers.update({
+    community: COMMUNITY, channel: CHANNEL, actor: null, type: "interaction.created",
+    event: { interaction_id: "I".repeat(22), type: 2, bot_id: BOT, channel_id: CHANNEL,
+      member: { member_id: "ME" }, data: { command_id: "K".repeat(22), name: "ping", type: 1 } },
+  });
+  const shown = `<@${ADA}> <@&${STAFF}> @everyone`;
+  await interaction.reply(shown);
+  await interaction.reply({ content: shown, allowedMentions: { parse: ["users"] } });
+  await interaction.followUp({ content: "staff", mentions: { roles: [STAFF] } });
+  await interaction.editReply({ content: "edited" });
+  await interaction.editReply({ mentions: {} });
+  await interaction.update({ content: shown, allowedMentions: { roles: [STAFF] } });
+  const bodies = raw.calls.map(([name, , body]) => [name, (body.data ?? body).mentions]);
+  assert.deepEqual(bodies, [
+    ["interaction.respond", undefined],
+    ["interaction.respond", { everyone: false, members: [ADA], roles: [] }],
+    ["interaction.followup", { everyone: false, members: [], roles: [STAFF] }],
+    ["interaction.original.edit", undefined],
+    ["interaction.original.edit", { everyone: false, members: [], roles: [] }],
+    ["interaction.respond", { everyone: false, members: [], roles: [STAFF] }],
+  ]);
+  const many = Array.from({ length: 51 }, (_, n) => `${String(n).padStart(21, "0")}A`);
+  await assert.rejects(interaction.reply({ content: "x", mentions: { members: many } }), (e) => e.code === "bad_argument");
+  assert.equal(raw.calls.length, 6);
+});
