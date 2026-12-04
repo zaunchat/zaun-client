@@ -438,7 +438,9 @@ export class Channel {
   isVoice(): boolean;
   isCategory(): boolean;
   send(options: MessageOptions): Promise<Message>;
-  /** Runs a bot command here; resolves with the interaction id (answers come as events). */
+  /** Runs a bot command here: a command object, its id, or a slash command's name (`"help"`,
+   * looked up in `community.commands`; rejects when no bot or several have it). Resolves with
+   * the interaction id (answers come as events). */
   invokeCommand(command: ApplicationCommandData | string, options?: OptionValueData[], target?: string): Promise<string>;
   /** Clicks a button, or chooses `values` in a select, of bot message `message` (its id). */
   click(message: string, customId: string, values?: string[]): Promise<string>;

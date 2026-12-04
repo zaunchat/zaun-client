@@ -692,20 +692,35 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       const r = await call(this.client.raw.command(this.community.id, this.id, "interaction.create", body));
       return r.interaction_id;
     }
-    /** Runs bot command `command` (an object from `community.commands`, or its id) here with
+    /** Runs bot command `command` (an object from `community.commands`, its id, or a slash
+     * command's name such as `"help"`) here with
      * `options` (`[{ name, type, value }]`); `target` is the member or message a user or
      * message command acts on. Resolves with the interaction id; the answer comes as events. */
-    invokeCommand(command, options = [], target) {
-      const id = typeof command === "string" ? command : command.command_id;
+    async invokeCommand(command, options = [], target) {
+      const id = this.#commandId(command);
       return this.#interact(2, { command_id: id, options, target_id: target });
+    }
+    /** A command object's id; a string is a command id, or else a slash command's name
+     * (`"help"`), looked up in `community.commands`. */
+    #commandId(command) {
+      if (typeof command !== "string") return command.command_id;
+      const known = this.community.commands;
+      if (known.has(command)) return command;
+      const named = [...known.values()].filter((c) => c.name === command && (c.type ?? 1) === 1);
+      if (named.length === 1) return named[0].command_id;
+      if (named.length > 1) {
+        throw bad(`more than one bot has /${command}: give its command object or id`);
+      }
+      if (/^[A-Za-z0-9_-]{22}$/.test(command)) return command;
+      throw bad(`no command /${command} here`);
     }
     /** Clicks a button, or chooses `values` in a select, of bot message `message` (its id). */
     click(message, customId, values) {
       return this.#interact(3, { message_id: message, custom_id: customId, values: values ?? [] });
     }
     /** Asks for suggestions for the option marked `focused: true`; they come as `autocomplete`. */
-    autocomplete(command, options) {
-      const id = typeof command === "string" ? command : command.command_id;
+    async autocomplete(command, options) {
+      const id = this.#commandId(command);
       return this.#interact(4, { command_id: id, options });
     }
     /** Submits a modal a bot opened (`modalOpen`): `modal` is that event's `interaction`;

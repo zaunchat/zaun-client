@@ -50,6 +50,21 @@ test("a member runs a command, clicks a button and submits a modal as interactio
   assert.equal(raw.calls[1][2].data.modal_id, "M".repeat(22));
 });
 
+test("invokeCommand takes a slash command's name", async () => {
+  const { raw, client } = setup({ commands: {
+    ["K".repeat(22)]: { command_id: "K".repeat(22), name: "help", type: 1, bot_id: BOT },
+    ["L".repeat(22)]: { command_id: "L".repeat(22), name: "dup", type: 1, bot_id: BOT },
+    ["N".repeat(22)]: { command_id: "N".repeat(22), name: "dup", type: 1, bot_id: BOT },
+  } });
+  const channel = client.community(COMMUNITY).channel(CHANNEL);
+  await channel.invokeCommand("help");
+  await channel.invokeCommand("Q".repeat(22));
+  assert.equal(raw.calls[0][2].data.command_id, "K".repeat(22));
+  assert.equal(raw.calls[1][2].data.command_id, "Q".repeat(22));
+  await assert.rejects(channel.invokeCommand("dup"), /more than one/);
+  await assert.rejects(channel.invokeCommand("nope"), /no command/);
+});
+
 test("a bot answers with builders, ephemerally, and by deferring", async () => {
   const { raw, client } = setup();
   let interaction;
