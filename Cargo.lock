@@ -3772,7 +3772,7 @@ dependencies = [
 [[package]]
 name = "zaun-bot-runtime"
 version = "0.2.5"
-source = "git+https://github.com/zaunchat/zaun-community?rev=2f77485967e9ea33554052193510be62cd7755e4#2f77485967e9ea33554052193510be62cd7755e4"
+source = "git+https://github.com/zaunchat/zaun-community?rev=a03db1a11d9b8c3465eb49c15d87150d558e8e20#a03db1a11d9b8c3465eb49c15d87150d558e8e20"
 dependencies = [
  "crossbeam-channel",
  "rusqlite",
@@ -3809,7 +3809,7 @@ dependencies = [
 [[package]]
 name = "zaun-community-engine"
 version = "0.2.5"
-source = "git+https://github.com/zaunchat/zaun-community?rev=2f77485967e9ea33554052193510be62cd7755e4#2f77485967e9ea33554052193510be62cd7755e4"
+source = "git+https://github.com/zaunchat/zaun-community?rev=a03db1a11d9b8c3465eb49c15d87150d558e8e20#a03db1a11d9b8c3465eb49c15d87150d558e8e20"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3822,7 +3822,7 @@ dependencies = [
 [[package]]
 name = "zaun-community-protocol"
 version = "0.2.5"
-source = "git+https://github.com/zaunchat/zaun-community?rev=2f77485967e9ea33554052193510be62cd7755e4#2f77485967e9ea33554052193510be62cd7755e4"
+source = "git+https://github.com/zaunchat/zaun-community?rev=a03db1a11d9b8c3465eb49c15d87150d558e8e20#a03db1a11d9b8c3465eb49c15d87150d558e8e20"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -3843,7 +3843,7 @@ dependencies = [
 [[package]]
 name = "zaun-host"
 version = "0.2.5"
-source = "git+https://github.com/zaunchat/zaun-community?rev=2f77485967e9ea33554052193510be62cd7755e4#2f77485967e9ea33554052193510be62cd7755e4"
+source = "git+https://github.com/zaunchat/zaun-community?rev=a03db1a11d9b8c3465eb49c15d87150d558e8e20#a03db1a11d9b8c3465eb49c15d87150d558e8e20"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3865,7 +3865,7 @@ dependencies = [
 [[package]]
 name = "zaun-voice"
 version = "0.2.5"
-source = "git+https://github.com/zaunchat/zaun-community?rev=2f77485967e9ea33554052193510be62cd7755e4#2f77485967e9ea33554052193510be62cd7755e4"
+source = "git+https://github.com/zaunchat/zaun-community?rev=a03db1a11d9b8c3465eb49c15d87150d558e8e20#a03db1a11d9b8c3465eb49c15d87150d558e8e20"
 dependencies = [
  "crossbeam-channel",
  "rustls",
