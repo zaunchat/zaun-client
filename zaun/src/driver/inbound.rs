@@ -66,6 +66,10 @@ impl Driver {
             if let Catalogue::SignalTyping(t) = &event {
                 c.saw_typing(t, now);
             }
+            // presence: who is online, and doing what (§10.5).
+            if let Catalogue::SignalPresence(p) = &event {
+                c.saw_presence(p);
+            }
         }
         if let Some(e) = dm_event {
             return self.emit(e);
@@ -160,6 +164,7 @@ impl Driver {
             }
             self.emit(Event::Ready(community));
             self.request_apps(friend);
+            self.request_presences(friend);
         }
     }
 

@@ -18,6 +18,16 @@ pub enum Event {
     Ready(Community),
     /// The community's bots and their commands loaded (just after [`Event::Ready`]).
     AppsReady(Community),
+    /// Who is online loaded (just after [`Event::Ready`]); [`Community::presences`] has it.
+    PresencesReady(Community),
+    /// A member's status or activity changed; offline members leave
+    /// [`Community::presences`].
+    PresenceUpdate {
+        /// The community.
+        community: Community,
+        /// What everyone sees now.
+        presence: crate::Presence,
+    },
     /// A bot's commands changed ([`Community::commands`] has the new list).
     CommandsUpdate {
         /// The community.
@@ -253,6 +263,7 @@ impl Client {
         match e {
             Inner::Ready(c) => Event::Ready(community(c)),
             Inner::Apps(c) => Event::AppsReady(community(c)),
+            Inner::Presences(c) => Event::PresencesReady(community(c)),
             Inner::Message(m) => {
                 let channel = community(m.community).channel(m.channel);
                 Event::MessageCreate(Message {
@@ -463,6 +474,10 @@ impl Client {
                 }),
                 mute: None,
             }),
+            (Catalogue::SignalPresence(p), _) => Event::PresenceUpdate {
+                community,
+                presence: crate::Presence::from(&p),
+            },
             (Catalogue::SignalTyping(t), _) => match crate::TypingNow::from_signal(&t) {
                 Some(typing) => Event::TypingStart {
                     channel: community.channel(t.channel_id),

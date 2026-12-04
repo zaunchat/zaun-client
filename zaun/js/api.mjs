@@ -435,6 +435,19 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get timedOutUntil() {
       return date(this.data?.timeout_until);
     }
+    /** presence: `{ status, activity }` as everyone sees it (`offline` when unknown). */
+    get presence() {
+      const p = this.community.data?.presences?.[this.id];
+      return { status: p?.status?.t ?? "offline", activity: p?.activity ?? null };
+    }
+    /** Their custom status text, if set. */
+    get statusText() {
+      return this.data?.status_text ?? null;
+    }
+    /** Their custom status emoji, if set. */
+    get statusEmoji() {
+      return this.data?.status_emoji ?? null;
+    }
     get isTimedOut() {
       const until = this.data?.timeout_until;
       return until != null && until > Date.now();
@@ -942,6 +955,23 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     /** Owner only: installs the `.zbot` uploaded as attachment `pkg`; `grants`: `{ permissions?,
      * capabilities? }`, absent for everything the manifest asks within the host's ceiling. */
+    /** presence: every member not offline, with what they are doing. */
+    get presences() {
+      const all = this.data?.presences ?? {};
+      return Object.values(all).map((p) => ({
+        member: new Member(this, p.member_id),
+        status: p.status?.t ?? "offline",
+        activity: p.activity ?? null,
+      }));
+    }
+    /** Sets this member's custom status here; no text and no emoji clears it. */
+    setStatusText(text, { emoji, expiresAt } = {}) {
+      return this._command("member.status.set", {
+        text: text ?? undefined,
+        emoji: emoji ?? undefined,
+        expires_at: expiresAt instanceof Date ? expiresAt.getTime() : (expiresAt ?? undefined),
+      });
+    }
     installBot(pkg, { grants, rolePosition } = {}) {
       return this._command("bot.install", { package: pkg, grants, role_position: rolePosition });
     }
@@ -1199,6 +1229,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     "interaction.autocomplete": "autocomplete",
     "interaction.failed": "interactionFail",
     "signal.typing": "typingStart",
+    "signal.presence": "presenceUpdate",
   };
 
   class Client {
@@ -1224,6 +1255,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       });
       on("ready", ({ community }) => this.#emit("ready", this.community(community)));
       on("apps", ({ community }) => this.#emit("appsReady", this.community(community)));
+      on("presences", ({ community }) => this.#emit("presencesReady", this.community(community)));
       on("message", (m) => {
         const channel = new Channel(this.community(m.community), m.channel);
         this.#emit("messageCreate", new Message(channel, m));
@@ -1245,6 +1277,14 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
 
     /** The WebAssembly client underneath, which takes ids. */
+    /**
+     * presence: sets this member's status (`"online"`, `"idle"`, `"dnd"`, `"invisible"`) and
+     * activity in every community; `false` when either is not valid. At most one change per
+     * 3 s is shown; the latest wins.
+     */
+    setPresence(status, activity = null) {
+      return this.#raw.setPresence(status, activity);
+    }
     get raw() {
       return this.#raw;
     }
@@ -1413,6 +1453,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
           return this.#emit(name, new Member(community, e.member_id ?? u.actor), e.reason ?? null);
         case "communityUpdate":
           return this.#emit(name, community);
+        case "presenceUpdate":
+          // presence: what everyone sees now (offline members leave `community.presences`).
+          return this.#emit(name, {
+            member: new Member(community, e.member_id),
+            status: e.status?.t ?? "offline",
+            activity: e.activity ?? null,
+          });
         case "typingStart": {
           // typing: names in a named channel, only a count (3 = three or more) in an anonymous one.
           const ch = new Channel(community, e.channel_id ?? u.channel);

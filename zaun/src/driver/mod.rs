@@ -7,6 +7,7 @@ mod files;
 mod inbound;
 mod moves;
 mod pins;
+mod presence;
 mod restore;
 mod run;
 mod state;

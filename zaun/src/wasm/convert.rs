@@ -63,6 +63,7 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
     match e {
         Event::Ready(c) => ("ready", json!({ "community": c })),
         Event::Apps(c) => ("apps", json!({ "community": c })),
+        Event::Presences(c) => ("presences", json!({ "community": c })),
         Event::Message(m) => (
             "message",
             json!({

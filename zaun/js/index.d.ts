@@ -4,6 +4,24 @@
 import type { RawClient, SimplexClient } from "../pkg/web/zaun_client.js";
 export { RawClient, SimplexClient };
 
+/** presence: what a member is doing (specification §10.5). */
+export interface Activity {
+  type: "playing" | "streaming" | "listening" | "watching" | "competing" | "custom";
+  name: string;
+  details?: string;
+  state?: string;
+  /** streaming only: an https link, opened only after the reader confirms. */
+  url?: string;
+  started_at?: number;
+  /** custom only. */
+  emoji?: string;
+}
+/** presence: a member's status and activity as everyone sees it. */
+export interface Presence {
+  status: "online" | "idle" | "dnd" | "offline";
+  activity: Activity | null;
+}
+
 export interface StartOptions {
   /** The store's passphrase. */
   key: string;
@@ -88,6 +106,10 @@ export class Community {
   fetchBots(): Promise<BotCard[]>;
   bot(botId: string): Promise<BotCard>;
   /** Owner only: installs the `.zbot` uploaded as attachment `pkg`. */
+  /** presence: every member not offline. */
+  readonly presences: Array<Presence & { member: Member }>;
+  /** Sets this member's custom status here; no text and no emoji clears it. */
+  setStatusText(text: string | null, options?: { emoji?: string; expiresAt?: Date | number }): Promise<any>;
   installBot(pkg: string, options?: { grants?: { permissions?: string; capabilities?: BotCapabilities }; rolePosition?: number }): Promise<BotCard>;
   updateBot(botId: string, pkg: string): Promise<BotCard>;
   grantBot(botId: string, grants: { permissions?: PermissionResolvable; capabilities?: BotCapabilities }): Promise<BotCard>;
@@ -493,6 +515,11 @@ export class Member {
   readonly joinedAt: Date | null;
   readonly timedOutUntil: Date | null;
   readonly isTimedOut: boolean;
+  /** presence: status and activity (`offline` when unknown). */
+  readonly presence: Presence;
+  /** Custom status text and emoji, if set. */
+  readonly statusText: string | null;
+  readonly statusEmoji: string | null;
   readonly isMe: boolean;
   readonly roles: Collection<string, Role> & { add(role: Role | string): Promise<void>; remove(role: Role | string): Promise<void> };
   readonly data: any;
@@ -616,6 +643,10 @@ export interface ClientEvents {
   raw: [update: { community: string; channel: string | null; actor: string | null; type: string; event: unknown }];
   /** The community's bots and their commands loaded (just after `ready`). */
   appsReady: [community: Community];
+  /** presence: who is online loaded (after `ready`). */
+  presencesReady: [community: Community];
+  /** presence: a member's status or activity changed. */
+  presenceUpdate: [presence: Presence & { member: Member }];
   commandsUpdate: [community: Community, botId: string];
   botUpdate: [community: Community, card: BotCard];
   botRemove: [community: Community, botId: string, member: Member];
@@ -630,6 +661,8 @@ export interface ClientEvents {
 
 export class Client {
   static start(options: StartOptions): Promise<Client>;
+  /** presence: status and activity in every community; `false` when either is not valid. */
+  setPresence(status: "online" | "idle" | "dnd" | "invisible", activity?: Activity | null): boolean;
   readonly raw: RawClient;
   readonly simplex: SimplexClient;
   readonly communities: Collection<string, Community>;

@@ -4,6 +4,7 @@
 
 mod client;
 mod convert;
+mod presence;
 mod shared;
 mod timer;
 mod typing;

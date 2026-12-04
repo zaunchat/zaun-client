@@ -56,6 +56,9 @@ pub struct CommunityData {
     /// Typing: who else is typing per channel ([`CommunityData::typing_in`]). One entry per
     /// channel, replaced by each `signal.typing`, gone with the channel.
     pub typing: BTreeMap<ChannelId, crate::typing::TypingSeen>,
+    /// Presence: every member not offline, as others see them (`presence.list`, then each
+    /// `signal.presence`); see [`CommunityData::presence_of`].
+    pub presences: BTreeMap<MemberId, zaun_community_protocol::event::PresenceSignal>,
 }
 
 impl CommunityData {
@@ -77,6 +80,7 @@ impl CommunityData {
             commands: BTreeMap::new(),
             bots: BTreeMap::new(),
             typing: BTreeMap::new(),
+            presences: BTreeMap::new(),
         }
     }
 

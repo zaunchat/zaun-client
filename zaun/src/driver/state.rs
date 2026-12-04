@@ -105,6 +105,11 @@ pub(crate) enum Request {
         community: CommunityId,
         channel: ChannelId,
     },
+    /// presence: set this member's status and activity in every community.
+    Presence {
+        status: zaun_community_protocol::command::signal::PresenceStatus,
+        activity: Option<zaun_community_protocol::command::object::Activity>,
+    },
     /// Save and stop.
     Stop,
 }
@@ -197,6 +202,8 @@ pub(crate) enum Waiter {
     Snapshot(SnapshotPart),
     /// `command.list` or `bot.list`, after the snapshot.
     Apps(super::apps::AppsPart),
+    /// presence: `presence.list`, asked for once the community is ready.
+    Presences,
     /// `migration.reauth` at a community's new host.
     Reauth(CommunityId),
     /// `community.descriptor.publish` of a hand-off.

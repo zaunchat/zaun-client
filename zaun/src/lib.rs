@@ -56,11 +56,13 @@ mod event;
 #[cfg(not(target_arch = "wasm32"))]
 mod events;
 pub mod files;
+// presence: status, activities and their cache (§10.5).
 mod named;
 #[cfg(not(target_arch = "wasm32"))]
 mod objects;
 mod perms;
 mod pins;
+pub mod presence;
 mod store;
 mod sx;
 mod typing;
@@ -78,6 +80,8 @@ mod cache_tests;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod perf_tests;
+#[cfg(test)]
+mod presence_tests;
 #[cfg(test)]
 mod typing_tests;
 
@@ -100,6 +104,7 @@ pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
 pub use objects::{
     Attachment, Channel, Community, Member, Message, PartialMessage, PendingMessage, Role,
 };
+pub use presence::Presence;
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};

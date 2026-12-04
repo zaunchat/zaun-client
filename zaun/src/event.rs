@@ -46,6 +46,8 @@ pub enum Event {
     /// The community's bots and their commands loaded (after `Ready`); later changes come as
     /// `bot.*` and `command.updated` updates.
     Apps(CommunityId),
+    /// presence: the community's presences loaded (after `Ready`).
+    Presences(CommunityId),
     /// A new message (`message.created`).
     Message(Message),
     /// Any other community event, after the cache applied it.

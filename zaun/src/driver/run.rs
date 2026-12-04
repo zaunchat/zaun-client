@@ -55,6 +55,8 @@ pub(crate) struct Driver {
     )>,
     clock: crate::sx::WallClock,
     last_save_ms: u64,
+    /// presence: the wished presence and where it still has to go (driver/presence.rs).
+    pub(crate) presence_out: super::presence::PresenceOut,
 }
 
 /// What the driver shares with the [`Client`](crate::Client) handle.
@@ -89,6 +91,7 @@ impl Driver {
             posts: Vec::new(),
             clock: crate::sx::WallClock::default(),
             last_save_ms: 0,
+            presence_out: super::presence::PresenceOut::default(),
         }
     }
 
@@ -215,6 +218,7 @@ impl Driver {
             }
         }
         self.expire(now);
+        self.flush_presence(now);
         self.try_moves();
         self.settle_posts();
         self.save_all(false);
