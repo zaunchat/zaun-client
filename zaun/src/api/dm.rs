@@ -4,14 +4,13 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zaun_community_protocol::command::Body;
+use zaun_community_protocol::command::dm::{Close, List, Open, SettingsGet, SettingsUpdate};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 
 use crate::client::Client;
-use crate::dm::{
-    DmChannel, DmChannels, DmClose, DmList, DmOpen, DmSettings, SettingsGet, SettingsUpdate,
-};
+use crate::dm::{DmChannel, DmSettings};
 use crate::driver::Request;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 impl Client {
     /// Sends a DM command, then applies its answer to the cache and says what changed.
@@ -35,7 +34,10 @@ impl Client {
     /// `FORBIDDEN{reason:"dms_closed"}` (the member turned DMs from bots off),
     /// `RATE_LIMITED{category:"dms"}`, `NOT_FOUND`, or no answer.
     pub(crate) fn open_dm(&self, community: CommunityId, member: MemberId) -> Result<DmChannel> {
-        self.dm_command(community, DmOpen { member_id: member })
+        let channel = self.dm_command(community, Open { member_id: member })?;
+        DmChannel::from_channel(&channel).ok_or_else(|| {
+            Error::Protocol("dm.open answered a channel that is not a DM".to_owned())
+        })
     }
 
     /// Closes a DM for this member; it leaves the cache.
@@ -45,7 +47,7 @@ impl Client {
     pub(crate) fn close_dm(&self, community: CommunityId, channel: ChannelId) -> Result<()> {
         self.dm_command(
             community,
-            DmClose {
+            Close {
                 channel_id: channel,
             },
         )
@@ -57,8 +59,12 @@ impl Client {
     /// # Errors
     /// The host refused or did not answer.
     pub(crate) fn fetch_dms(&self, community: CommunityId) -> Result<Vec<DmChannel>> {
-        let list: DmChannels = self.dm_command(community, DmList {})?;
-        Ok(list.channels)
+        let list = self.dm_command(community, List {})?;
+        Ok(list
+            .channels
+            .iter()
+            .filter_map(DmChannel::from_channel)
+            .collect())
     }
 
     /// This member's DM setting.

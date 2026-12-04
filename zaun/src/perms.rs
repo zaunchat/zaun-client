@@ -82,6 +82,8 @@ impl CommunityData {
             parent_overrides: parent.as_deref(),
             sync_with_parent: ch.sync_with_parent,
             locked: ch.locked,
+            // DMs live in `dms`, never in `channels`, so a cached channel has no participants.
+            participants: None,
         }))
     }
 

@@ -3,7 +3,7 @@
 use std::sync::PoisonError;
 
 use zaun_community_protocol::client::{ReceivedEvent, Response};
-use zaun_community_protocol::command::sync::SnapshotPart;
+use zaun_community_protocol::command::sync::{self, SnapshotPart};
 use zaun_community_protocol::event::Event as Catalogue;
 
 use super::answers::request_part;
@@ -42,14 +42,33 @@ impl Driver {
             self.upload_settled(a);
         }
         let now = self.now();
+        // DM: `dm.created` for a DM the cache did not know, and `dm.closed`, become events.
+        let mut dm_event = None;
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
+            dm_event = match &event {
+                Catalogue::DmCreated(ch) => crate::dm::DmChannel::from_channel(ch)
+                    .filter(|dm| !c.dms.contains_key(&dm.channel_id))
+                    .map(|dm| Event::DmCreated { community, dm }),
+                Catalogue::DmClosed(d) => {
+                    c.dms
+                        .contains_key(&d.channel_id)
+                        .then_some(Event::DmClosed {
+                            community,
+                            channel: d.channel_id,
+                        })
+                }
+                _ => None,
+            };
             c.apply(&event);
             // typing: who is typing, per channel (named or anonymous, §10.5).
             if let Catalogue::SignalTyping(t) = &event {
                 c.saw_typing(t, now);
             }
+        }
+        if let Some(e) = dm_event {
+            return self.emit(e);
         }
         if crate::voice::route(&self.voice, community, &event) {
             return;
@@ -111,14 +130,7 @@ impl Driver {
             link.loading = 0;
             return;
         };
-        // DM: DM channels leave the page before it is decoded (no `dm` kind in the protocol
-        // crate yet).
-        let split = r
-            .result
-            .as_ref()
-            .ok()
-            .and_then(|raw| crate::dm::split(raw.get()));
-        let Some((page, dms)) = split else {
+        let Ok(page) = r.decode::<sync::Snapshot>() else {
             link.loading = link.loading.saturating_sub(1);
             return self.emit(Event::Warning(format!("the {part:?} snapshot was refused")));
         };
@@ -126,14 +138,8 @@ impl Driver {
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
-            for item in page.items {
-                c.absorb(item);
-            }
-            for dm in dms {
-                if c.dms.insert(dm.channel_id, dm.clone()).is_none() {
-                    found.push(dm);
-                }
-            }
+            // DM: open DMs come as channel items of kind `dm`.
+            found.extend(page.items.into_iter().filter_map(|item| c.absorb(item)));
         }
         let more = match page.next {
             Some(next) => request_part(link, community, part, Some(next), now),

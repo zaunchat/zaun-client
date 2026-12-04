@@ -141,10 +141,18 @@ impl CommunityData {
         list.push(p);
     }
 
-    /// Takes one snapshot item.
-    pub(crate) fn absorb(&mut self, item: SnapshotItem) {
+    /// Takes one snapshot item; a DM the cache did not know yet is returned.
+    pub(crate) fn absorb(&mut self, item: SnapshotItem) -> Option<crate::dm::DmChannel> {
         match item {
             SnapshotItem::Channel(c) => {
+                // DM: a DM is never one of the visible channels; it goes to `dms`.
+                if let Some(dm) = crate::dm::DmChannel::from_channel(&c) {
+                    return self
+                        .dms
+                        .insert(dm.channel_id, dm.clone())
+                        .is_none()
+                        .then_some(dm);
+                }
                 self.channels.insert(c.channel_id, *c);
             }
             SnapshotItem::Role(r) => {
@@ -155,6 +163,7 @@ impl CommunityData {
                 self.members.insert(c.member.member_id, c.member);
             }
         }
+        None
     }
 
     /// Applies one event; message, reaction, signal and report events change nothing here.
@@ -162,8 +171,19 @@ impl CommunityData {
         match event {
             Event::CommunityUpdated(p) => self.profile = Some(*p),
             Event::ChannelCreated(c) => {
-                self.channels
-                    .insert(c.channel.channel_id, c.channel.clone());
+                if crate::dm::DmChannel::from_channel(&c.channel).is_none() {
+                    self.channels
+                        .insert(c.channel.channel_id, c.channel.clone());
+                }
+            }
+            // DM: opened (by either side) and closed for this member.
+            Event::DmCreated(c) => {
+                if let Some(dm) = crate::dm::DmChannel::from_channel(c) {
+                    self.dms.insert(dm.channel_id, dm);
+                }
+            }
+            Event::DmClosed(d) => {
+                self.dms.remove(&d.channel_id);
             }
             Event::ChannelUpdated(c) => {
                 self.channels.insert(c.channel_id, (**c).clone());

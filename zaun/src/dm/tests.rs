@@ -1,10 +1,12 @@
-//! DM channel objects, snapshot pages holding DMs, DMs learnt from messages, DM commands.
+//! DM channel objects, snapshot items holding DMs, DMs learnt from messages, DM commands.
 
 use serde_json::{Value, json};
-use zaun_community_protocol::command::Body;
+use zaun_community_protocol::command::object::Channel;
+use zaun_community_protocol::command::sync::SnapshotItem;
+use zaun_community_protocol::command::{Body, Command, dm};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 
-use super::{DmChannel, DmOpen, SettingsUpdate, named, observe, split};
+use super::{DmChannel, observe};
 use crate::cache::CommunityData;
 
 const ME: MemberId = MemberId::from_bytes([1; 16]);
@@ -13,11 +15,15 @@ const DM: ChannelId = ChannelId::from_bytes([3; 16]);
 const GENERAL: ChannelId = ChannelId::from_bytes([4; 16]);
 const C: CommunityId = CommunityId::from_bytes([5; 32]);
 
+/// A DM channel object as zaun-community 2f77485 sends it (a channel of kind `dm`).
 fn dm_object() -> Value {
-    json!({
-        "channel_id": DM.to_b64(), "kind": { "t": "dm" }, "name": "",
-        "participants": [BOT.to_b64(), ME.to_b64()], "position": 0,
-    })
+    let mut v = text_channel();
+    v["channel_id"] = json!(DM.to_b64());
+    v["kind"] = json!({ "t": "dm" });
+    v["name"] = json!("");
+    let (a, b) = if BOT <= ME { (BOT, ME) } else { (ME, BOT) };
+    v["participants"] = json!([a.to_b64(), b.to_b64()]);
+    v
 }
 
 fn text_channel() -> Value {
@@ -32,24 +38,31 @@ fn text_channel() -> Value {
 
 #[test]
 fn a_dm_channel_object_decodes_with_its_participants_and_keeps_the_rest() {
-    let dm: DmChannel = serde_json::from_value(dm_object()).unwrap();
+    let channel: Channel = serde_json::from_value(dm_object()).unwrap();
+    let dm = DmChannel::from_channel(&channel).unwrap();
     assert_eq!(dm.channel_id, DM);
     assert_eq!(dm.other(ME), BOT);
     assert_eq!(dm.other(BOT), ME);
-    assert!(DmChannel::is_dm_object(&dm_object()));
-    assert!(!DmChannel::is_dm_object(&text_channel()));
+    let text: Channel = serde_json::from_value(text_channel()).unwrap();
+    assert!(DmChannel::from_channel(&text).is_none(), "not a DM");
     let back = serde_json::to_value(&dm).unwrap();
     assert_eq!(back["kind"]["t"], "dm");
 }
 
 #[test]
-fn a_snapshot_page_with_a_dm_decodes_and_hands_the_dm_back() {
-    let page = json!({ "as_of_member_seq": 3, "items": [text_channel(), dm_object()] });
-    let (page, dms) = split(&page.to_string()).unwrap();
-    assert_eq!(page.items.len(), 1, "the community channel stays");
-    assert_eq!(dms.len(), 1);
-    assert_eq!(dms[0].channel_id, DM);
-    assert!(split("[]").is_none(), "not a page");
+fn snapshot_dm_items_go_to_the_dms_not_the_channels() {
+    let mut c = CommunityData::new(C, ME, false);
+    let item = |v: Value| SnapshotItem::Channel(Box::new(serde_json::from_value(v).unwrap()));
+    assert!(c.absorb(item(text_channel())).is_none());
+    let found = c.absorb(item(dm_object()));
+    assert_eq!(
+        found.map(|d| d.channel_id),
+        Some(DM),
+        "a new DM is handed back"
+    );
+    assert!(c.absorb(item(dm_object())).is_none(), "a known DM is not");
+    assert!(c.channels.contains_key(&GENERAL) && !c.channels.contains_key(&DM));
+    assert!(c.dms.contains_key(&DM));
 }
 
 #[test]
@@ -81,20 +94,18 @@ fn messages_before_the_snapshot_or_from_oneself_are_not_taken_for_dms() {
 
 #[test]
 fn the_dm_commands_go_by_their_wire_names() {
-    assert_eq!(DmOpen::NAME, "dm.open");
-    assert_eq!(SettingsUpdate::NAME, "member.settings.update");
-    let body = json!({ "member_id": BOT.to_b64() });
-    let (_, kind) = named("dm.open", &body, C, None).unwrap().unwrap();
-    assert_eq!(kind, "dm.open");
+    assert_eq!(<dm::Open as Body>::NAME, "dm.open");
+    assert_eq!(<dm::SettingsUpdate as Body>::NAME, "member.settings.update");
+    let body = json!({ "member_id": BOT.to_b64() }).to_string();
+    assert!(matches!(
+        Command::parse("dm.open", &body),
+        Ok(Command::DmOpen(_))
+    ));
     assert!(
-        named("dm.open", &json!({}), C, None).unwrap().is_err(),
+        Command::parse("dm.open", "{}").is_err(),
         "member_id is required"
     );
-    assert!(
-        named("message.send", &json!({}), C, None).is_none(),
-        "not a DM command"
-    );
-    let off = serde_json::to_value(SettingsUpdate {
+    let off = serde_json::to_value(dm::SettingsUpdate {
         dms_from_bots: Some(false),
     })
     .unwrap();
