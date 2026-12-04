@@ -6,6 +6,7 @@ mod client;
 mod convert;
 mod shared;
 mod timer;
+mod typing;
 mod voice;
 
 pub use client::ZaunClient;

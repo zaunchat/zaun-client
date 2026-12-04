@@ -45,6 +45,9 @@ pub struct CommunityData {
     /// The capabilities this client and the host both support (`frag`, `embeds`, …), from the
     /// host's last welcome; empty before one. Replaced at each welcome, so it never grows.
     pub capabilities: Vec<String>,
+    /// Typing: who else is typing per channel ([`CommunityData::typing_in`]). One entry per
+    /// channel, replaced by each `signal.typing`, gone with the channel.
+    pub typing: BTreeMap<ChannelId, crate::typing::TypingSeen>,
 }
 
 impl CommunityData {
@@ -62,6 +65,7 @@ impl CommunityData {
             members: BTreeMap::new(),
             attachments: None,
             capabilities: Vec::new(),
+            typing: BTreeMap::new(),
         }
     }
 
@@ -143,6 +147,7 @@ impl CommunityData {
             }
             Event::ChannelDeleted(d) => {
                 self.channels.remove(&d.channel_id);
+                self.typing.remove(&d.channel_id); // typing
             }
             Event::ChannelReordered(r) => {
                 for p in &r.positions {

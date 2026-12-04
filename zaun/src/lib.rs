@@ -59,6 +59,7 @@ mod perms;
 mod pins;
 mod store;
 mod sx;
+mod typing;
 /// Voice: natively a str0m mesh over UDP; in WebAssembly the same rules (`voice/web.rs`)
 /// over the browser's WebRTC, driven from `wasm/voice.rs`.
 #[cfg_attr(target_arch = "wasm32", path = "voice/web.rs")]
@@ -72,6 +73,8 @@ mod cache_tests;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod perf_tests;
+#[cfg(test)]
+mod typing_tests;
 
 pub use api::HandOff;
 pub use budget::TEXT_BUDGET;
@@ -91,6 +94,7 @@ pub use objects::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
+pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};
 #[cfg(not(target_arch = "wasm32"))]
 pub use voice::{
     AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, FfmpegOptions, VoiceEvent,

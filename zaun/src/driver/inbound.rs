@@ -41,10 +41,15 @@ impl Driver {
         if let Catalogue::AttachmentUpdated(a) = &event {
             self.upload_settled(a);
         }
+        let now = self.now();
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
             c.apply(&event);
+            // typing: who is typing, per channel (named or anonymous, §10.5).
+            if let Catalogue::SignalTyping(t) = &event {
+                c.saw_typing(t, now);
+            }
         }
         if crate::voice::route(&self.voice, community, &event) {
             return;

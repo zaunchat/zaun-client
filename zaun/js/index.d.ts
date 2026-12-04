@@ -192,6 +192,12 @@ export class Channel {
   readonly members: Collection<string, Member>;
   readonly messages: { fetch(options?: { before?: number; limit?: number }): Promise<Collection<string, Message>> };
   readonly data: any;
+  /** Who sees typing here (specification §10.5). */
+  readonly typingMode: "named" | "anonymous" | "off";
+  /** Who else is typing now, or `null`; anonymous channels give only a count (3 = three or more). */
+  readonly typing: { kind: "named"; member_ids: string[] } | { kind: "anonymous"; count: 1 | 2 | 3 } | null;
+  /** Says this member is typing; `false` (nothing sent) where typing is `off`. */
+  startTyping(): boolean;
   isText(): boolean;
   isVoice(): boolean;
   isCategory(): boolean;
@@ -342,6 +348,9 @@ export interface ClientEvents {
   communityUpdate: [community: Community];
   communityDelete: [community: Community, reason: unknown];
   voiceStateUpdate: [state: VoiceState];
+  /** Someone else is typing: `members` in a named channel; in an anonymous one `members` is
+   * empty and `count` is 1, 2 or 3 (three or more). */
+  typingStart: [typing: { channel: Channel; anonymous: boolean; count: number; members: Member[] }];
   communityMoving: [community: Community, host: string];
   communityMoved: [community: Community, host: string];
   communityMoveRefused: [community: Community, code: string];

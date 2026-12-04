@@ -9,6 +9,7 @@ mod pins;
 mod restore;
 mod run;
 mod state;
+mod typing;
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use run::Driver;
