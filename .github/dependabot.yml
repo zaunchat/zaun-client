@@ -4,6 +4,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       # The RustCrypto crates still pin getrandom 0.3; the 0.4 copy only exists to turn on
       # its JS backend, so a major bump of our 0.3 line cannot build.
@@ -13,6 +15,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       # Pinned through its `toolchain` input; its tags are Rust versions, not action releases.
       - dependency-name: dtolnay/rust-toolchain
@@ -20,3 +24,5 @@ updates:
     directory: /worker
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
