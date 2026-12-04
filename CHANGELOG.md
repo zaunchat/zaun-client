@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### zaun-client (the `zaun` crate and its JS package; since zaun-v0.3.0)
+### zaun-client 0.4.0 (zaun-v0.4.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.3.0)
 
 Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
 
