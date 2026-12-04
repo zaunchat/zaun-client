@@ -1,6 +1,6 @@
 [package]
 name = "zaun-client"
-version = "0.2.7"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A Zaun community client over SimpleX: join, post, moderate and cache communities, in the spirit of discord.js"
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "a03db1a11d9b8c3465eb49c15d87150d558e8e20" }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "debb9d7ad73309088054d7d265cf89389e451414" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -41,8 +41,8 @@ js-sys = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = "3"
-zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "a03db1a11d9b8c3465eb49c15d87150d558e8e20" }
-zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "a03db1a11d9b8c3465eb49c15d87150d558e8e20" }
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "debb9d7ad73309088054d7d265cf89389e451414" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "debb9d7ad73309088054d7d265cf89389e451414" }
 
 [lints.rust]
 unsafe_code = "deny"
