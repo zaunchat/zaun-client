@@ -35,6 +35,9 @@ pub struct CommunityData {
     pub profile: Option<CommunityProfile>,
     /// Channels and categories this member can see.
     pub channels: BTreeMap<ChannelId, Channel>,
+    /// DM: this member's open direct messages with bots, by channel. Entries leave when the
+    /// DM is closed here or the community is.
+    pub dms: BTreeMap<ChannelId, crate::dm::DmChannel>,
     /// Roles, `@everyone` (`RoleId::EVERYONE`) included.
     pub roles: BTreeMap<RoleId, Role>,
     /// Members heard of, this client included once the snapshot arrived.
@@ -58,6 +61,7 @@ impl CommunityData {
             description: None,
             profile: None,
             channels: BTreeMap::new(),
+            dms: BTreeMap::new(),
             roles: BTreeMap::new(),
             members: BTreeMap::new(),
             attachments: None,

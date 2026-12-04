@@ -934,20 +934,37 @@ fn named(
     name: &str,
     body: Value,
 ) -> js_sys::Promise {
+    // DM: the request body is kept for the answer's cache update.
+    let request = body_for_dm(name, &body);
     let (send, kind) = match crate::named::named(name, body, community, channel) {
         Ok(s) => s,
         Err(e) => return rejected(&failure("protocol", e)),
     };
+    // DM: a DM command's answer updates the cache and says dmCreated / dmClosed.
+    let dm_shared = Rc::clone(shared);
     shared.ask(
         |reply| Request::Command {
             community,
             send,
             reply,
         },
-        move |r| crate::named::answer(kind, r).map(|v| to_js(&v)),
+        move |r| {
+            let v = crate::named::answer(kind, r)?;
+            if let Some(request) = &request {
+                for e in crate::dm::settle(&dm_shared.cache, community, kind, request, &v) {
+                    dm_shared.tell_driver(Request::Emit(e));
+                }
+            }
+            Ok(to_js(&v))
+        },
         shared.timeout_ms,
         kind,
     )
+}
+
+/// DM: the request body kept for [`crate::dm::settle`], for the DM commands only.
+fn body_for_dm(kind: &str, body: &Value) -> Option<Value> {
+    kind.starts_with("dm.").then(|| body.clone())
 }
 
 impl ZaunClient {

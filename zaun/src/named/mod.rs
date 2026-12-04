@@ -50,6 +50,10 @@ pub(crate) fn named(
     if name == "session.hello" || name.starts_with("signal.") {
         return Err(format!("{name} is not sent through command()"));
     }
+    // DM: the direct-message commands, until the protocol crate's table has them.
+    if let Some(found) = crate::dm::named(name, &body, community, channel) {
+        return found;
+    }
     table::send_fn(name, body, community, channel)
 }
 

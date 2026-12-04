@@ -61,3 +61,6 @@ disallowed_types = "deny"
 
 [[example]]
 name = "ping_bot"
+
+[[example]]
+name = "dm_bot"

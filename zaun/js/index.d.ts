@@ -80,6 +80,25 @@ export class Community {
   role(id: string): Role;
   createInvite(options?: { maxUses?: number; expiresIn?: number }): Promise<string>;
   leave(): Promise<void>;
+  /** DM: this member's open direct messages with bots, from the cache. */
+  readonly dms: Channel[];
+  /** DM: reloads the open DMs from the host. */
+  fetchDms(): Promise<Channel[]>;
+  /** DM: whether bots may open DMs with this member. */
+  dmSettings(): Promise<DmSettings>;
+  setDmsFromBots(allow: boolean): Promise<DmSettings>;
+}
+
+/** DM: `member.settings.get` / `.update`. */
+export interface DmSettings {
+  dms_from_bots: boolean;
+}
+
+/** DM: a DM channel object (a channel of kind `dm` and its two participants). */
+export interface DmChannelData {
+  channel_id: string;
+  participants: [string, string];
+  [field: string]: unknown;
 }
 
 export interface FileToSend {
@@ -200,6 +219,12 @@ export class Channel {
    * server unless `allowDirect`, and sealed end to end. */
   join(options?: { track?: MediaStreamTrack | null; selfMute?: boolean; selfDeaf?: boolean; allowDirect?: boolean }): Promise<VoiceConnection>;
   delete(): Promise<void>;
+  /** DM: a direct message, not a community channel. */
+  readonly isDM: boolean;
+  /** DM: the other participant of a direct message, or null. */
+  readonly recipient: Member | null;
+  /** DM: closes a direct message for this member. */
+  closeDm(): Promise<void>;
 }
 
 export class Attachment {
@@ -258,6 +283,11 @@ export class Member {
   /** For `ms` milliseconds; `null` lifts it. */
   timeout(ms: number | null, reason?: string): Promise<void>;
   fingerprint(): string | null;
+  /** DM: the direct message with this member, opened if needed. Rejects with
+   * `FORBIDDEN` (`dms_closed`) or `RATE_LIMITED` (`dms`). */
+  dm(): Promise<Channel>;
+  /** DM: sends this member a direct message. */
+  send(options: MessageOptions): Promise<Message>;
 }
 
 export class Role {
@@ -346,6 +376,10 @@ export interface ClientEvents {
   communityMoved: [community: Community, host: string];
   communityMoveRefused: [community: Community, code: string];
   disconnect: [community: Community];
+  /** DM: a direct message became known (opened by either side, or on load). */
+  dmCreate: [channel: Channel, recipient: Member];
+  /** DM: this member closed a direct message. */
+  dmDelete: [channel: Channel];
   offline: [];
   online: [];
   warning: [warning: { detail: string }];
