@@ -33,6 +33,8 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     /// When the host accepted it, ms since the epoch.
     pub timestamp: u64,
+    /// DM: it is in a direct message, not a community channel.
+    pub is_dm: bool,
 }
 
 /// One thing that happened.
@@ -95,6 +97,20 @@ pub enum Event {
     Offline(bool),
     /// Something was ignored safely; the text names no content or secret.
     Warning(String),
+    /// DM: a direct message became known (opened by either side, or found in a snapshot).
+    DmCreated {
+        /// The community.
+        community: CommunityId,
+        /// The DM.
+        dm: crate::dm::DmChannel,
+    },
+    /// DM: this member closed a direct message.
+    DmClosed {
+        /// The community.
+        community: CommunityId,
+        /// The DM's channel.
+        channel: ChannelId,
+    },
     /// A post made with `Channel::send_pending` that the host accepted.
     Sent {
         /// The pending post's number.

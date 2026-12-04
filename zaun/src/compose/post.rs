@@ -188,6 +188,10 @@ impl Client {
                             reply_to: post.reply_to,
                             attachments: Vec::new(),
                             timestamp: sent.timestamp,
+                            // DM: whether the post went to a direct message.
+                            is_dm: client
+                                .read(&community, |c| c.dms.contains_key(&channel))
+                                .unwrap_or(false),
                         },
                     },
                     Err(e) => crate::event::Event::SendFailed {

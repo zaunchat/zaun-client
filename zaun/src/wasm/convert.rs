@@ -79,6 +79,7 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
                 "reply_to": m.reply_to,
                 "attachments": m.attachments,
                 "timestamp": m.timestamp,
+                "is_dm": m.is_dm,
             }),
         ),
         Event::Update {
@@ -114,6 +115,14 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
         Event::Offline(true) => ("offline", Value::Null),
         Event::Offline(false) => ("online", Value::Null),
         Event::Warning(w) => ("warning", json!({ "detail": w })),
+        // DM: direct messages with bots.
+        Event::DmCreated { community, dm } => {
+            ("dmCreated", json!({ "community": community, "dm": dm }))
+        }
+        Event::DmClosed { community, channel } => (
+            "dmClosed",
+            json!({ "community": community, "channel": channel }),
+        ),
         // `send_pending` is native only: in JS `send` already returns a promise.
         Event::Sent {
             pending,

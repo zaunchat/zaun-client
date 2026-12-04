@@ -2,6 +2,11 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod attachments;
+// DM: direct messages with bots.
+#[cfg(not(target_arch = "wasm32"))]
+mod dm;
+#[cfg(not(target_arch = "wasm32"))]
+mod dm_objects;
 #[cfg(not(target_arch = "wasm32"))]
 mod fingerprint;
 #[cfg(not(target_arch = "wasm32"))]

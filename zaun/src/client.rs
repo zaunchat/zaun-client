@@ -205,6 +205,11 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// DM: the cache itself, for [`crate::dm::settle`].
+    pub(crate) fn shared_cache(&self) -> &Shared {
+        &self.inner.cache
+    }
+
     pub(crate) fn with_cache<T>(
         &self,
         f: impl FnOnce(&mut std::collections::BTreeMap<CommunityId, CommunityData>) -> T,

@@ -143,6 +143,16 @@ pub enum Event {
     Online,
     /// Something was ignored safely; the text names no content or secret.
     Warning(String),
+    /// DM: a direct message became known: opened by either side, or found when the
+    /// community loaded. `recipient` is the other participant.
+    DmCreate {
+        /// The DM's channel; post with [`Channel::send`](crate::Channel::send).
+        channel: Channel,
+        /// The other participant.
+        recipient: Member,
+    },
+    /// DM: this member closed a direct message.
+    DmDelete(Channel),
     /// A post made with [`Channel::send_pending`](crate::Channel::send_pending) is in: the
     /// host accepted it as `message`, which replaces the pending one shown (matched by
     /// `pending`). Its `message.created` may also arrive as a [`Event::MessageCreate`].
@@ -285,6 +295,18 @@ impl Client {
             Inner::Offline(true) => Event::Offline,
             Inner::Offline(false) => Event::Online,
             Inner::Warning(w) => Event::Warning(w),
+            Inner::DmCreated { community: c, dm } => {
+                let community = community(c);
+                let me = community.me().map_or(dm.participants[0], |m| m.id());
+                Event::DmCreate {
+                    channel: community.channel(dm.channel_id),
+                    recipient: community.member(dm.other(me)),
+                }
+            }
+            Inner::DmClosed {
+                community: c,
+                channel,
+            } => Event::DmDelete(community(c).channel(channel)),
             Inner::Sent {
                 pending,
                 message: m,

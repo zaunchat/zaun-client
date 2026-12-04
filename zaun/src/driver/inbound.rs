@@ -3,7 +3,7 @@
 use std::sync::PoisonError;
 
 use zaun_community_protocol::client::{ReceivedEvent, Response};
-use zaun_community_protocol::command::sync::{self, SnapshotPart};
+use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::event::Event as Catalogue;
 
 use super::answers::request_part;
@@ -49,6 +49,22 @@ impl Driver {
         if crate::voice::route(&self.voice, community, &event) {
             return;
         }
+        // DM: a message on a channel outside the visible ones is in a direct message.
+        let (is_dm, new_dm) = match (&event, envelope.channel_id) {
+            (Catalogue::MessageCreated(m), Some(channel)) => self
+                .cache
+                .lock()
+                .ok()
+                .and_then(|mut cache| {
+                    let c = cache.get_mut(&community)?;
+                    Some(crate::dm::observe(c, channel, m.author_id))
+                })
+                .unwrap_or((false, None)),
+            _ => (false, None),
+        };
+        if let Some(dm) = new_dm {
+            self.emit(Event::DmCreated { community, dm });
+        }
         let out = match (event, envelope.channel_id, envelope.sequence) {
             (Catalogue::MessageCreated(m), Some(channel), Some(sequence)) => {
                 Event::Message(Message {
@@ -65,6 +81,7 @@ impl Driver {
                     reply_to: m.reply_to,
                     attachments: m.attachments,
                     timestamp: envelope.timestamp,
+                    is_dm,
                 })
             }
             (event, channel, _) => Event::Update {
@@ -89,24 +106,42 @@ impl Driver {
             link.loading = 0;
             return;
         };
-        let Ok(page) = r.decode::<sync::Snapshot>() else {
+        // DM: DM channels leave the page before it is decoded (no `dm` kind in the protocol
+        // crate yet).
+        let split = r
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|raw| crate::dm::split(raw.get()));
+        let Some((page, dms)) = split else {
             link.loading = link.loading.saturating_sub(1);
             return self.emit(Event::Warning(format!("the {part:?} snapshot was refused")));
         };
+        let mut found = Vec::new();
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
             for item in page.items {
                 c.absorb(item);
             }
+            for dm in dms {
+                if c.dms.insert(dm.channel_id, dm.clone()).is_none() {
+                    found.push(dm);
+                }
+            }
         }
-        if let Some(next) = page.next
-            && request_part(link, community, part, Some(next), now)
-        {
-            return;
+        let more = match page.next {
+            Some(next) => request_part(link, community, part, Some(next), now),
+            None => false,
+        };
+        if !more {
+            link.loading = link.loading.saturating_sub(1);
         }
-        link.loading = link.loading.saturating_sub(1);
-        if link.loading == 0 {
+        let ready = !more && link.loading == 0;
+        for dm in found {
+            self.emit(Event::DmCreated { community, dm });
+        }
+        if ready {
             if let Ok(mut cache) = self.cache.lock()
                 && let Some(c) = cache.get_mut(&community)
             {
@@ -138,7 +173,9 @@ impl Driver {
         let (member, channels): (_, Vec<_>) = {
             let cache = self.cache.lock().ok()?;
             let community = cache.get(&c)?;
-            (community.me, community.channels.keys().copied().collect())
+            // DM: direct messages keep their cursors like channels.
+            let ids = community.channels.keys().chain(community.dms.keys());
+            (community.me, ids.copied().collect())
         };
         let pins = self
             .pins

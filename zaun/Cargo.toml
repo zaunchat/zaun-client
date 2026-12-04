@@ -64,3 +64,6 @@ name = "ping_bot"
 
 [[example]]
 name = "slash_bot"
+
+[[example]]
+name = "dm_bot"

@@ -43,10 +43,12 @@ mod budget;
 #[cfg(not(target_arch = "wasm32"))]
 mod builder;
 mod cache;
+// DM: direct messages with bots.
 #[cfg(not(target_arch = "wasm32"))]
 mod client;
 #[cfg(not(target_arch = "wasm32"))]
 mod compose;
+mod dm;
 mod driver;
 mod embed;
 mod error;
@@ -87,6 +89,7 @@ pub use cache::CommunityData;
 pub use client::Client;
 #[cfg(not(target_arch = "wasm32"))]
 pub use compose::{EditMessage, EmbedBuilder, MessageOptions, Picture};
+pub use dm::{DmChannel, DmSettings};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};

@@ -11,6 +11,8 @@
 //   const voice = await lounge.join({ track });
 
 import * as ui from "./components.mjs";
+// DM: direct messages with bots.
+import { dmEvents, withDms } from "./dm.mjs";
 
 /** Builds the API over `raw` (the module's exports); `ready` loads the module first, and
  * `prepareVoice` (when given) readies the runtime's voice transport before a first join. */
@@ -1212,6 +1214,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       on("moveRefused", ({ community, code }) => this.#emit("communityMoveRefused", this.community(community), code));
       on("disconnected", ({ community }) => this.#emit("disconnect", this.community(community)));
       for (const name of ["offline", "online", "warning"]) on(name, (v) => this.#emit(name, v));
+      // DM: dmCreate(channel, recipient), dmDelete(channel).
+      dmEvents(on, this, { Channel, Member });
+    }
+
+    /** DM: emits a DM event from dm.mjs. */
+    _emitDm(name, ...args) {
+      this.#emit(name, ...args);
     }
 
     /** The WebAssembly client underneath, which takes ids. */
@@ -1439,6 +1448,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       return this.#snapshots.get(id);
     }
   }
+
+  // DM: direct-message calls on Community, Member and Channel.
+  withDms({ Community, Channel, Member, call });
 
   return {
     Client,

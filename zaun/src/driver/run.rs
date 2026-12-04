@@ -251,6 +251,7 @@ impl Driver {
                         reply_to: post.reply_to,
                         attachments: Vec::new(),
                         timestamp: sent.timestamp,
+                        is_dm: false,
                     },
                 },
                 Err(e) => Event::SendFailed {
@@ -262,7 +263,11 @@ impl Driver {
             });
             false
         });
-        for e in done {
+        for mut e in done {
+            // DM: whether the post went to a direct message.
+            if let Event::Sent { message, .. } = &mut e {
+                message.is_dm = crate::dm::in_dm(&self.cache, message.community, message.channel);
+            }
             self.emit(e);
         }
     }
