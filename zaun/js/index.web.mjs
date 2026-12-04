@@ -10,5 +10,6 @@ export const {
   VoiceConnection, Collection, Permissions, ZaunError, RawClient, SimplexClient, Interaction,
   ComponentType, ButtonStyle, TextInputStyle, MessageFlags, InteractionType, ApplicationCommandType,
   OptionType, ButtonBuilder, SelectBuilder, ActionRowBuilder, TextInputBuilder, ModalBuilder,
-  ContainerBuilder, CommandBuilder,
+  ContainerBuilder, CommandBuilder, MessageMentions, userMention, memberMention, roleMention,
+  everyoneMention, parseMentions, MentionLimits,
 } = api;

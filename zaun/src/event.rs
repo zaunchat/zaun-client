@@ -1,6 +1,8 @@
 //! What a [`Client`](crate::Client) reports. The cache is already updated when an event arrives.
 
-use zaun_community_protocol::command::object::{Attachment, Component, Embed, InteractionMetadata};
+use zaun_community_protocol::command::object::{
+    Attachment, Component, Embed, InteractionMetadata, Mentions,
+};
 use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId, MessageId};
 
@@ -29,6 +31,8 @@ pub struct Message {
     pub interaction: Option<InteractionMetadata>,
     /// The message it answers, if any.
     pub reply_to: Option<MessageId>,
+    /// Who it mentions, as the host honoured them (for a post of this client's: as asked).
+    pub mentions: Mentions,
     /// Files on the message; an [`Attachment`](crate::Attachment) handle downloads one.
     pub attachments: Vec<Attachment>,
     /// When the host accepted it, ms since the epoch.

@@ -28,6 +28,7 @@ pub struct MessageOptions {
     pub(crate) embeds: Vec<EmbedBuilder>,
     pub(crate) files: Vec<Picture>,
     pub(crate) reply_to: Option<MessageId>,
+    pub(crate) mentions: Option<zaun_community_protocol::command::object::Mentions>,
 }
 
 impl MessageOptions {

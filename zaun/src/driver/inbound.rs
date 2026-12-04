@@ -107,6 +107,7 @@ impl Driver {
                     flags: m.flags,
                     interaction: m.interaction_metadata.map(|b| *b),
                     reply_to: m.reply_to,
+                    mentions: m.mentions,
                     attachments: m.attachments,
                     timestamp: envelope.timestamp,
                     is_dm,

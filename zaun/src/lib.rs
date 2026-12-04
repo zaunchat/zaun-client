@@ -56,6 +56,9 @@ mod event;
 #[cfg(not(target_arch = "wasm32"))]
 mod events;
 pub mod files;
+pub mod mention;
+#[cfg(not(target_arch = "wasm32"))]
+mod message_mentions;
 // presence: status, activities and their cache (§10.5).
 mod named;
 #[cfg(not(target_arch = "wasm32"))]

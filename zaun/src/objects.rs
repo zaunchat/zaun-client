@@ -10,7 +10,7 @@ use std::time::Duration;
 use zaun_community_protocol::bits::Permissions;
 use zaun_community_protocol::command::message;
 use zaun_community_protocol::command::object::{
-    Attachment as AttachmentData, Channel as ChannelData, Embed, Member as MemberData,
+    Attachment as AttachmentData, Channel as ChannelData, Embed, Member as MemberData, Mentions,
     Role as RoleData, VoiceParticipant,
 };
 use zaun_community_protocol::ids::{
@@ -385,7 +385,8 @@ impl Channel {
     pub fn send(&self, options: impl Into<MessageOptions>) -> Result<Message> {
         let o = options.into();
         let (sent, embeds) = self.community.client.post(self.community.id, self.id, &o)?;
-        Ok(self.sent(&sent, o.content, o.reply_to, embeds))
+        let mentions = o.mentions.clone().unwrap_or_default();
+        Ok(self.sent(&sent, o.content, o.reply_to, mentions, embeds))
     }
 
     /// Posts like [`send`](Self::send) but returns at once with the message as it will look,
@@ -419,6 +420,7 @@ impl Channel {
             content: o.content.clone(),
             embeds: Vec::new(),
             reply_to: o.reply_to,
+            mentions: o.mentions.clone().unwrap_or_default(),
         };
         self.community
             .client
@@ -439,7 +441,13 @@ impl Channel {
             ids.push(client.upload(self.community.id, self.id, p)?);
         }
         let sent = client.send_with_attachments(self.community.id, self.id, content, &ids)?;
-        Ok(self.sent(&sent, content.to_owned(), None, Vec::new()))
+        Ok(self.sent(
+            &sent,
+            content.to_owned(),
+            None,
+            Mentions::default(),
+            Vec::new(),
+        ))
     }
 
     /// Up to `limit` messages before sequence `before` (the newest without it), oldest first.
@@ -465,6 +473,7 @@ impl Channel {
                 flags: m.flags,
                 interaction: m.interaction_metadata.map(|b| *b),
                 reply_to: m.reply_to,
+                mentions: m.mentions,
                 attachments: m.attachments,
                 timestamp: m.created_at,
             })
@@ -522,6 +531,7 @@ impl Channel {
         sent: &message::Sent,
         content: String,
         reply_to: Option<MessageId>,
+        mentions: Mentions,
         embeds: Vec<Embed>,
     ) -> Message {
         Message {
@@ -538,6 +548,7 @@ impl Channel {
             flags: 0,
             interaction: None,
             reply_to,
+            mentions,
             attachments: Vec::new(),
             timestamp: sent.timestamp,
         }
@@ -824,6 +835,7 @@ pub struct Message {
     pub(crate) flags: u32,
     pub(crate) interaction: Option<zaun_community_protocol::command::object::InteractionMetadata>,
     pub(crate) reply_to: Option<MessageId>,
+    pub(crate) mentions: Mentions,
     pub(crate) attachments: Vec<AttachmentData>,
     pub(crate) timestamp: u64,
 }

@@ -277,6 +277,7 @@ impl Client {
                     flags: m.flags,
                     interaction: m.interaction,
                     reply_to: m.reply_to,
+                    mentions: m.mentions,
                     attachments: m.attachments,
                     timestamp: m.timestamp,
                 })
@@ -345,6 +346,7 @@ impl Client {
                         flags: m.flags,
                         interaction: m.interaction,
                         reply_to: m.reply_to,
+                        mentions: m.mentions,
                         attachments: m.attachments,
                         timestamp: m.timestamp,
                     },

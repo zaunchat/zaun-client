@@ -13,6 +13,9 @@
 import * as ui from "./components.mjs";
 // DM: direct messages with bots.
 import { dmEvents, withDms } from "./dm.mjs";
+import * as mention from "./mentions.mjs";
+
+const { mentionsBody } = mention;
 
 /** Builds the API over `raw` (the module's exports); `ready` loads the module first, and
  * `prepareVoice` (when given) readies the runtime's voice transport before a first join. */
@@ -390,6 +393,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     async delete() {
       await call(this.client.raw.deleteRole(this.community.id, this.id));
     }
+    /** The text that shows a mention of this role, `<@&id>`. */
+    mention() {
+      return mention.roleMention(this.id);
+    }
     toString() {
       return `@${this.name}`;
     }
@@ -498,6 +505,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     fingerprint() {
       return this.client.raw.memberKeyFingerprint(this.community.id, this.id);
     }
+    /** The text that shows a mention of this member, `<@id>` (it notifies only when the
+     * message also names the member in `mentions`). */
+    mention() {
+      return mention.userMention(this.id);
+    }
     toString() {
       return this.displayName || this.id;
     }
@@ -601,10 +613,23 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.flags = data.flags ?? 0;
       /** The interaction a bot's reply answers: `{ interaction_id, type, name?, member_id }`. */
       this.interaction = data.interaction_metadata ?? null;
+      /** Who it mentions, as the host honoured them (MessageMentions); on a partial message
+       * `null` when the event did not say. */
+      this.mentions =
+        data.mentions == null && this.partial ? null : new MessageMentions(this, data.mentions);
     }
     /** A deferred bot reply still "thinking…". */
     get loading() {
       return (this.flags & ui.MessageFlags.Loading) !== 0;
+    }
+    /** Sent with SuppressNotifications: its mentions notify nobody. */
+    get silent() {
+      return (this.flags & ui.MessageFlags.SuppressNotifications) !== 0;
+    }
+    /** Whether it mentions this client's member: by id, by one of its roles, or @everyone. */
+    get mentionsMe() {
+      const me = this.community.data?.me;
+      return Boolean(me && this.mentions?.has(me));
     }
     /** Clicks a button, or chooses `values` in a select, of this (bot) message; resolves
      * with the interaction id. The bot's answer arrives as events. */
@@ -783,14 +808,17 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       return out;
     }
     /**
-     * Posts a message: a string, an EmbedBuilder, or `{ content, embeds, files, reply }`
-     * where each file is `{ name, data, contentType? }` (`data` a Uint8Array, an ArrayBuffer
-     * or a Blob) or a Blob, and `reply` a Message. Embeds and files are checked first; then
-     * each file and embed picture is uploaded once, and one message names them all.
+     * Posts a message: a string, an EmbedBuilder, or `{ content, embeds, files, reply,
+     * mentions, allowedMentions }` where each file is `{ name, data, contentType? }` (`data` a
+     * Uint8Array, an ArrayBuffer or a Blob) or a Blob, and `reply` a Message. Embeds and files
+     * are checked first; then each file and embed picture is uploaded once, and one message
+     * names them all. Only `mentions` (`{ everyone, members, roles }`) and `allowedMentions`
+     * (`{ parse, users, roles }`, applied to the mentions the content shows) notify anyone.
      */
     async send(options) {
       const o = messageOptions(options);
       const content = o.content ?? "";
+      const mentions = mentionsBody(o, content, bad);
       const raw = this.client.raw;
       const c = this.community.id;
       const p = plan(o);
@@ -812,7 +840,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       if (embeds.length) body.embeds = embeds;
       if (attachments.length) body.attachments = attachments;
       if (reply) body.reply_to = reply;
+      if (mentions) body.mentions = mentions;
       const sent = await call(raw.sendMessageWith(c, this.id, body));
+      // Its mentions are the ones asked for; the host may have dropped some (`messageCreate`
+      // and history say which it kept).
       return new Message(this, {
         message_id: sent.message_id,
         sequence: sent.sequence,
@@ -821,6 +852,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         embeds,
         author: this.community.data?.me,
         reply_to: reply,
+        mentions,
       });
     }
     /** Joins this voice channel; see VoiceConnection. `options`: `{ track, selfMute,
@@ -1545,6 +1577,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
 
   // DM: direct-message calls on Community, Member and Channel.
   withDms({ Community, Channel, Member, call });
+  const { MessageMentions } = mention.mentionClasses({ Collection, Member, Role });
 
   return {
     Client,
@@ -1562,6 +1595,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     Collection,
     Permissions,
     ZaunError,
+    MessageMentions,
+    userMention: mention.userMention,
+    memberMention: mention.memberMention,
+    roleMention: mention.roleMention,
+    everyoneMention: mention.everyoneMention,
+    parseMentions: mention.parseMentions,
+    MentionLimits: mention.MentionLimits,
     RawClient: raw.RawClient,
     SimplexClient: raw.SimplexClient,
   };

@@ -253,6 +253,7 @@ impl Driver {
                         flags: 0,
                         interaction: None,
                         reply_to: post.reply_to,
+                        mentions: post.mentions,
                         attachments: Vec::new(),
                         timestamp: sent.timestamp,
                         is_dm: false,

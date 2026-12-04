@@ -78,6 +78,7 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
                 "flags": m.flags,
                 "interaction_metadata": m.interaction,
                 "reply_to": m.reply_to,
+                "mentions": m.mentions,
                 "attachments": m.attachments,
                 "timestamp": m.timestamp,
                 "is_dm": m.is_dm,

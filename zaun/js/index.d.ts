@@ -404,7 +404,66 @@ export type MessageOptions =
       embeds?: (EmbedBuilder | EmbedData)[];
       files?: (FileToSend | Blob)[];
       reply?: Message | string;
+      /** Who it notifies (each once; ≤ 50 members, ≤ 20 roles). The content only shows
+       * mentions (`userMention`, `roleMention`); nothing in it notifies on its own. */
+      mentions?: MentionsInput;
+      /** discord.js's: lets the mentions the content shows notify, all of a kind (`parse`) or
+       * these ids only (`users`, `roles`). */
+      allowedMentions?: AllowedMentions;
     };
+
+/** Who a post notifies: ids, or the Member and Role objects. The host drops `everyone`, and
+ * roles that are not mentionable, without `MENTION_EVERYONE`, and members not in the
+ * community. */
+export interface MentionsInput {
+  everyone?: boolean;
+  members?: (Member | string)[];
+  /** Same as `members`. */
+  users?: (Member | string)[];
+  roles?: (Role | string)[];
+}
+
+/** discord.js's `allowedMentions`, applied to the mentions the content shows. */
+export interface AllowedMentions {
+  parse?: ("users" | "roles" | "everyone")[];
+  users?: (Member | string)[];
+  roles?: (Role | string)[];
+}
+
+/** The protocol's mentions object. */
+export interface MentionsData {
+  everyone: boolean;
+  members: string[];
+  roles: string[];
+}
+
+/** Who a message mentions, as the host honoured them (discord.js's `MessageMentions`). */
+export class MessageMentions {
+  readonly everyone: boolean;
+  readonly memberIds: string[];
+  readonly roleIds: string[];
+  /** id → Member, from the community cache (partial until it has them). */
+  readonly members: Collection<string, Member>;
+  /** Same as `members`. */
+  readonly users: Collection<string, Member>;
+  readonly roles: Collection<string, Role>;
+  readonly empty: boolean;
+  /** Whether `target` is named, mentioned by `@everyone`, or (a member) by one of its roles. */
+  has(target: Member | Role | string, options?: { ignoreEveryone?: boolean; ignoreRoles?: boolean }): boolean;
+  toJSON(): MentionsData;
+}
+
+/** `<@id>`: the text that shows a member mention. */
+export function userMention(member: Member | string): string;
+/** Same as `userMention`. */
+export function memberMention(member: Member | string): string;
+/** `<@&id>`: the text that shows a role mention. */
+export function roleMention(role: Role | string): string;
+export const everyoneMention: "@everyone";
+/** The mentions the text shows: `<@id>`, `<@!id>`, `<@&id>`, `@everyone`; each id once,
+ * at most 50 members and 20 roles. */
+export function parseMentions(content: string): MentionsData;
+export const MentionLimits: { readonly members: 50; readonly roles: 20 };
 
 /** New text, an embed, or `{ content?, embeds? }`: text not given stays; `embeds` replaces
  * them all (`[]` removes them) and may show only attachments the message has. */
@@ -498,6 +557,13 @@ export class Message {
   readonly interaction: { interaction_id: string; type: number; name?: string; member_id: string } | null;
   /** A deferred bot reply still "thinking…". */
   readonly loading: boolean;
+  /** Who it mentions; `null` on a partial message whose event did not say. On a message
+   * `send` returns, the ones asked for (the host may have dropped some). */
+  readonly mentions: MessageMentions | null;
+  /** Whether it mentions this client's member: by id, by one of its roles, or `@everyone`. */
+  readonly mentionsMe: boolean;
+  /** Sent with SuppressNotifications: its mentions notify nobody. */
+  readonly silent: boolean;
   /** Clicks a button, or chooses `values` in a select; resolves with the interaction id. */
   click(customId: string, values?: string[]): Promise<string>;
   reply(options: MessageOptions): Promise<Message>;
@@ -536,6 +602,8 @@ export class Member {
   /** For `ms` milliseconds; `null` lifts it. */
   timeout(ms: number | null, reason?: string): Promise<void>;
   fingerprint(): string | null;
+  /** `<@id>`: the text that shows a mention of this member. */
+  mention(): string;
   /** DM: the direct message with this member, opened if needed. Rejects with
    * `FORBIDDEN` (`dms_closed`) or `RATE_LIMITED` (`dms`). */
   dm(): Promise<Channel>;
@@ -552,6 +620,8 @@ export class Role {
   readonly permissions: Permissions;
   /** The bot whose managed role this is. */
   readonly managedBy: string | null;
+  /** `<@&id>`: the text that shows a mention of this role. */
+  mention(): string;
   delete(): Promise<void>;
 }
 

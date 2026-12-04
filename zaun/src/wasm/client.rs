@@ -356,7 +356,7 @@ impl ZaunClient {
         self.embeds_for(c, &from_js(&embeds)).map(drop)
     }
 
-    /// Posts a message as `message.send` takes it: `{ content, embeds?, attachments?,
+    /// Posts a message as `message.send` takes it: `{ content, embeds?, attachments?, mentions?,
     /// reply_to? }`, with attachments uploaded before (`upload`) and every embed picture one
     /// of them. Embeds are refused (`unsupported`) for a host that does not keep them.
     #[wasm_bindgen(js_name = sendMessageWith, unchecked_return_type = "Promise<any>")]

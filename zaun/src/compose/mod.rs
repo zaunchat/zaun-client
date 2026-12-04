@@ -1,6 +1,7 @@
 //! Posts and edits with embeds and files, in the style of discord.js's message options.
 
 mod embed;
+mod mentions;
 mod options;
 mod post;
 
