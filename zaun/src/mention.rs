@@ -34,7 +34,13 @@ pub fn parse(content: &str) -> Mentions {
     let mut rest = content;
     while let Some(start) = rest.find("<@") {
         rest = &rest[start + 2..];
-        let Some(end) = rest.find('>') else { break };
+        // A tag ends at the first `>`; a `<` or a space first means this was not one.
+        let end = rest
+            .find(|c: char| c == '>' || c == '<' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        if !rest[end..].starts_with('>') {
+            continue;
+        }
         let inner = &rest[..end];
         rest = &rest[end + 1..];
         if let Some(id) = inner.strip_prefix('&') {
@@ -79,9 +85,11 @@ mod tests {
 
     #[test]
     fn parse_reads_each_well_formed_mention_once() {
+        // `<@ x` and `<@&` are not tags; the well-formed tags right after them still count.
+        let b = MemberId::from_bytes([3; 16]);
         let text = format!(
-            "{} {} <@!{}> {} @everyone <@nope> <@&{}x>",
-            member(A),
+            "<@ x {} {} <@!{}> <@&{} @everyone <@nope> <@&{}x>",
+            member(b),
             member(A),
             A.to_b64(),
             role(R),
@@ -89,7 +97,7 @@ mod tests {
         );
         let m = parse(&text);
         assert!(m.everyone);
-        assert_eq!((m.members, m.roles), (vec![A], vec![R]));
+        assert_eq!((m.members, m.roles), (vec![b, A], vec![R]));
         assert_eq!(parse("plain"), Mentions::default());
     }
 

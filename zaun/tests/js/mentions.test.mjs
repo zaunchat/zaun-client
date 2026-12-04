@@ -63,8 +63,9 @@ test("the text of a mention, for members, roles and everyone", () => {
 });
 
 test("parseMentions reads each well-formed id once, within the limits", () => {
-  const text = `hi <@${ADA}> <@!${ADA}> <@&${STAFF}> @everyone <@${ADA}x> <@&short>`;
-  assert.deepEqual(parseMentions(text), { everyone: true, members: [ADA], roles: [STAFF] });
+  // `<@ x` and `<@&` are not tags; the well-formed tags right after them still count.
+  const text = `hi <@ x <@${ME}> <@${ADA}> <@!${ADA}> <@&<@&${STAFF}> @everyone <@${ADA}x> <@&short>`;
+  assert.deepEqual(parseMentions(text), { everyone: true, members: [ME, ADA], roles: [STAFF] });
   const many = Array.from({ length: 60 }, (_, n) => `<@${String(n).padStart(21, "0")}A>`).join(" ");
   assert.equal(parseMentions(many).members.length, 50);
   assert.deepEqual(parseMentions("plain"), { everyone: false, members: [], roles: [] });
