@@ -170,3 +170,37 @@ test("a bot's replies and edits name their mentions as posts and edits do", asyn
   await assert.rejects(interaction.reply({ content: "x", mentions: { members: many } }), (e) => e.code === "bad_argument");
   assert.equal(raw.calls.length, 6);
 });
+
+test("installBot and updateBot send a registry source only when given", async () => {
+  const { raw, client } = setup();
+  const community = client.community(COMMUNITY);
+  const source = { catalog: "Ab9vQ1uN2mR8sT0pW4yZ6A", signature: "AcAST0Kd", history: "Hs9vQ1uN2mR8sT0pW4yZ6A" };
+  await community.installBot("K".repeat(22), { source });
+  await community.installBot("K".repeat(22), { grants: { permissions: "0" } });
+  await community.updateBot(BOT, "K".repeat(22), { source: { catalog: source.catalog, signature: "S" } });
+  await community.updateBot(BOT, "K".repeat(22));
+  const bodies = raw.calls.map(([n, , b]) => [n, JSON.parse(JSON.stringify(b)).source ?? null]);
+  assert.deepEqual(bodies, [
+    ["bot.install", source],
+    ["bot.install", null],
+    ["bot.update", { catalog: source.catalog, signature: "S" }],
+    ["bot.update", null],
+  ]);
+});
+
+test("registry checks answer with a report, never a rejection, even without the module", async () => {
+  const { verifyCatalog, verifyHistory, inspectPackage, registryKeyId } = api;
+  for (const report of [
+    await verifyCatalog(new Uint8Array(1), "sig", ["key"]),
+    await verifyCatalog("not bytes", "sig", 42),
+    await verifyCatalog(new Uint8Array(1), "sig", ["key"], null),
+    await verifyHistory(new Uint8Array(1), "sig", ["key"], "a.b", new Uint8Array(1), null),
+    await verifyHistory(new Uint8Array(1), "sig", ["key"], "a.b", new Uint8Array(1)),
+    await inspectPackage(new Uint8Array(1)),
+    await registryKeyId("key"),
+  ]) {
+    assert.equal(report.ok ?? report.valid, false);
+    assert.equal(report.errors[0].code, "E-PARSE");
+    assert.ok(report.errors[0].hint.length > 0);
+  }
+});

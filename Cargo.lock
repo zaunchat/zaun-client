@@ -819,6 +819,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
 name = "ecdsa"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2059,6 +2065,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "regalloc2"
 version = "0.15.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2252,6 +2278,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e1c4baf93f2fbecd194191bdb8b911b14f37ae35f0d1e1cbfb4cb6e067e8c52"
 
 [[package]]
+name = "schemars"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2320,6 +2371,17 @@ name = "serde_derive"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_derive_internals"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2529,6 +2591,15 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spdx"
+version = "0.13.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9704219ef7583d19c5f5ef7de4635606e5f6fc27528d41b6bae654cb5a3df1b3"
+dependencies = [
+ "smallvec",
 ]
 
 [[package]]
@@ -2795,6 +2866,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "tokio"
 version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2958,10 +3035,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-script"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa04c955db05429d464c74d495c1ee677e1866e783a4c3747f9c0cef7756cabf"
+
+[[package]]
+name = "unicode-security"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a23f3d0a5f302dbfdc8c5303c943c325e67cb478611bf1f44fb4c1520c64eb7"
+dependencies = [
+ "unicode-normalization",
+ "unicode-script",
+]
 
 [[package]]
 name = "universal-hash"
@@ -3771,8 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "zaun-bot-runtime"
-version = "0.4.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=f92f7fe1c019cdda0fd4e59eecd857b096211f51#f92f7fe1c019cdda0fd4e59eecd857b096211f51"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "rusqlite",
@@ -3803,13 +3904,14 @@ dependencies = [
  "zaun-community-engine",
  "zaun-community-protocol",
  "zaun-host",
+ "zaun-registry",
+ "zaun-registry-wasm",
  "zeroize",
 ]
 
 [[package]]
 name = "zaun-community-engine"
-version = "0.4.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=f92f7fe1c019cdda0fd4e59eecd857b096211f51#f92f7fe1c019cdda0fd4e59eecd857b096211f51"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3821,8 +3923,7 @@ dependencies = [
 
 [[package]]
 name = "zaun-community-protocol"
-version = "0.4.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=f92f7fe1c019cdda0fd4e59eecd857b096211f51#f92f7fe1c019cdda0fd4e59eecd857b096211f51"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -3842,8 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "zaun-host"
-version = "0.4.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=f92f7fe1c019cdda0fd4e59eecd857b096211f51#f92f7fe1c019cdda0fd4e59eecd857b096211f51"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3855,17 +3955,52 @@ dependencies = [
  "simplex-client",
  "thiserror",
  "toml 0.9.12+spec-1.1.0",
+ "url",
  "zaun-bot-runtime",
  "zaun-community-engine",
  "zaun-community-protocol",
+ "zaun-registry",
  "zaun-voice",
  "zeroize",
 ]
 
 [[package]]
+name = "zaun-registry"
+version = "0.1.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "spdx",
+ "thiserror",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-security",
+ "ureq",
+ "url",
+ "wasmparser",
+ "zaun-community-protocol",
+ "zeroize",
+]
+
+[[package]]
+name = "zaun-registry-wasm"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "zaun-community-protocol",
+ "zaun-registry",
+]
+
+[[package]]
 name = "zaun-voice"
-version = "0.4.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=f92f7fe1c019cdda0fd4e59eecd857b096211f51#f92f7fe1c019cdda0fd4e59eecd857b096211f51"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "rustls",

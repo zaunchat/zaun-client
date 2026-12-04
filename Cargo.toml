@@ -82,6 +82,30 @@ members = [".", "zaun"]
 [patch."https://github.com/zaunchat/zaun-client"]
 simplex-client = { path = "." }
 
+# zaun-client builds on the `registry` branch of zaun-community and the `main` branch of
+# zaun-registry. Until both are pushed, they build from the local worktrees next to this one,
+# and the git sources resolve only through a local redirect. To re-resolve `Cargo.lock` (for
+# example after `cargo update`), run:
+#
+#   CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_CONFIG_COUNT=2 \
+#     GIT_CONFIG_KEY_0=url.$HOME/projects/zaun-registry.insteadOf \
+#     GIT_CONFIG_VALUE_0=https://github.com/zaunchat/zaun-registry \
+#     GIT_CONFIG_KEY_1=url.$HOME/projects/zaun-community.insteadOf \
+#     GIT_CONFIG_VALUE_1=https://github.com/zaunchat/zaun-community \
+#     cargo build
+#
+# Once both are pushed: re-resolve the lock against GitHub, delete the `~/.cargo/git`
+# checkouts the redirect created, and remove these two tables. zaun-registry's own protocol
+# dependency is patched too, so the graph holds one protocol crate.
+[patch."https://github.com/zaunchat/zaun-community"]
+zaun-community-protocol = { path = "../zaun-community-registry/crates/zaun-community-protocol" }
+zaun-community-engine = { path = "../zaun-community-registry/crates/zaun-community-engine" }
+zaun-host = { path = "../zaun-community-registry/crates/zaun-host" }
+
+[patch."https://github.com/zaunchat/zaun-registry"]
+zaun-registry = { path = "../zaun-registry/crates/zaun-registry" }
+zaun-registry-wasm = { path = "../zaun-registry/crates/zaun-registry-wasm" }
+
 [lints.rust]
 unsafe_code = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }

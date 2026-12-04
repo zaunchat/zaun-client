@@ -5,9 +5,13 @@
 mod client;
 mod convert;
 mod presence;
+mod registry;
 mod shared;
 mod timer;
 mod typing;
 mod voice;
 
 pub use client::ZaunClient;
+pub use registry::{
+    registry_inspect_package, registry_key_id, registry_verify_catalog, registry_verify_history,
+};

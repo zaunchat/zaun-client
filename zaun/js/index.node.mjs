@@ -24,5 +24,6 @@ export const {
   ComponentType, ButtonStyle, TextInputStyle, MessageFlags, InteractionType, ApplicationCommandType,
   OptionType, ButtonBuilder, SelectBuilder, ActionRowBuilder, TextInputBuilder, ModalBuilder,
   ContainerBuilder, CommandBuilder, MessageMentions, userMention, memberMention, roleMention,
-  everyoneMention, parseMentions, MentionLimits,
+  everyoneMention, parseMentions, MentionLimits, verifyCatalog, verifyHistory, inspectPackage,
+  registryKeyId,
 } = api;
