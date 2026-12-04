@@ -27,12 +27,24 @@ impl Driver {
         self.drop_membership(community, Some(friend));
     }
 
-    /// Whether `community` is connected in this run: a link bound to it that the host has
-    /// welcomed. A join of it is refused then, so a live membership is never replaced.
-    pub(crate) fn connected(&self, community: CommunityId) -> bool {
-        self.links
+    /// Why a join of `community` must not go ahead: it is connected in this run (a link the
+    /// host has welcomed), so a live membership would be replaced, or this device holds its
+    /// root key, which a join must never put at risk.
+    pub(crate) fn join_refused(&self, community: CommunityId) -> Option<&'static str> {
+        let connected = self
+            .links
             .values()
-            .any(|l| l.community == Some(community) && l.session.welcome().is_some())
+            .any(|l| l.community == Some(community) && l.session.welcome().is_some());
+        if connected {
+            return Some("already a member of this community");
+        }
+        self.owns(community)
+            .then_some("this device holds the community's root key: it is its owner")
+    }
+
+    /// Whether this device holds `community`'s root key (readable or not).
+    fn owns(&self, community: CommunityId) -> bool {
+        self.store.has_key(&community, "root.key")
     }
 
     fn drop_membership(&mut self, community: CommunityId, keep: Option<i64>) {
@@ -53,7 +65,11 @@ impl Driver {
             cache.remove(&community);
         }
         // Nothing saved is fine: a join of a community never held here has nothing to drop.
-        let _ = self.store.remove(&community);
+        // A root key is never dropped: an owner cannot leave or be removed, and its join is
+        // refused before it is sent.
+        if !self.owns(community) {
+            let _ = self.store.remove(&community);
+        }
         self.pins
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

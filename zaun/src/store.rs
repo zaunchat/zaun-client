@@ -178,6 +178,11 @@ mod dir {
                 .map_err(|e| store_err(&path, e))
         }
 
+        /// Whether key file `name` is there, readable or not.
+        pub(crate) fn has_key(&self, community: &CommunityId, name: &str) -> bool {
+            self.dir(community).join(name).exists()
+        }
+
         /// Reads a key file, refusing one that group or others can read.
         pub(crate) fn load_key(&self, community: &CommunityId, name: &str) -> Result<SecretKey> {
             let path = self.dir(community).join(name);
@@ -288,6 +293,11 @@ mod kv {
                 .0
                 .kv_put(NS, &k, key.expose_secret())
                 .map_err(store_err)
+        }
+
+        /// Whether key row `name` is there.
+        pub(crate) fn has_key(&self, community: &CommunityId, name: &str) -> bool {
+            matches!(self.sx.0.kv_get(NS, &row(community, name)), Ok(Some(_)))
         }
 
         pub(crate) fn load_key(&self, community: &CommunityId, name: &str) -> Result<SecretKey> {

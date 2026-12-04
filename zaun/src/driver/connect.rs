@@ -33,9 +33,8 @@ impl Driver {
     pub(crate) fn on_request(&mut self, request: Request) {
         match request {
             Request::Join { link, name, reply } => {
-                if self.connected(link.community_id) {
-                    let e = Error::Protocol("already a member of this community".into());
-                    let _ = reply.send(Err(e));
+                if let Some(why) = self.join_refused(link.community_id) {
+                    let _ = reply.send(Err(Error::Protocol(why.into())));
                     return;
                 }
                 let address = link.host_address.clone();

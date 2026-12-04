@@ -139,7 +139,11 @@ fn a_join_after_an_earlier_membership_replaces_its_key_and_state() {
     // Left before leaving forgot anything, or removed while away: the old key, state and a
     // connection that never comes back are still here.
     member_here(&mut d, &store, STALE);
-    assert!(!d.connected(COMMUNITY), "never welcomed in this run");
+    assert_eq!(
+        d.join_refused(COMMUNITY),
+        None,
+        "never welcomed in this run"
+    );
 
     let joining = STALE + 1;
     d.links.insert(
@@ -157,5 +161,28 @@ fn a_join_after_an_earlier_membership_replaces_its_key_and_state() {
     assert!(saved.load_all().is_empty(), "the old state.json is gone");
     assert_eq!(d.links.keys().copied().collect::<Vec<_>>(), [joining]);
     assert_eq!(d.cache.lock().unwrap()[&COMMUNITY].me, me);
+    client.close();
+}
+
+#[test]
+fn an_owners_device_never_joins_its_community_nor_loses_the_root_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let client = offline_client(&dir.path().join("client"));
+    let (mut d, _events) = driver(&client, &store);
+    member_here(&mut d, &store, STALE);
+    let root = SecretKey::generate().unwrap();
+    Store::new(&store)
+        .create_key(&COMMUNITY, "root.key", &root)
+        .unwrap();
+    assert!(
+        d.join_refused(COMMUNITY)
+            .is_some_and(|why| why.contains("root key"))
+    );
+
+    // Even a binding that got this far keeps the root key.
+    d.supersede(COMMUNITY, STALE + 1);
+    let kept = Store::new(&store).load_key(&COMMUNITY, "root.key").unwrap();
+    assert_eq!(kept.public_key(), root.public_key());
     client.close();
 }

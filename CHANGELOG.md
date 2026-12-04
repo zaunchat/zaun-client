@@ -62,8 +62,9 @@ Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
   reason `left`, as a kick or ban seen while connected already did.
 - A join of a community this device held before (left before this fix, or removed while
   away) replaces what that membership left (its key, state and dead connection) once the
-  host accepts the join. A join of a community connected in this run is refused before
-  anything is sent (`already a member of this community`).
+  host accepts the join. A join of a community connected in this run, or whose root key this
+  device holds (its owner's), is refused before anything is sent; a root key is never
+  removed.
 
 ## [0.6.0] - 2026-11-26
 
