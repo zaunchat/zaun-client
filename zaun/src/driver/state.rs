@@ -100,6 +100,11 @@ pub(crate) enum Request {
     },
     /// Reports an event (the outcome of a post that uploaded files first).
     Emit(crate::event::Event),
+    /// typing: tell the host this member is typing in `channel` (a signal, no answer).
+    Typing {
+        community: CommunityId,
+        channel: ChannelId,
+    },
     /// Save and stop.
     Stop,
 }

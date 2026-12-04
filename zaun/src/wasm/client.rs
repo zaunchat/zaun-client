@@ -42,7 +42,7 @@ export type ZaunError = { code: string; detail: string; command?: string; body?:
 /// `ZaunError`.
 #[wasm_bindgen(js_name = RawClient)]
 pub struct ZaunClient {
-    shared: Rc<Shared>,
+    pub(super) shared: Rc<Shared>,
 }
 
 fn id<T: DeserializeOwned>(text: &str, what: &str) -> Result<T, JsValue> {

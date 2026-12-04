@@ -53,6 +53,9 @@ pub struct CommunityData {
     pub commands: BTreeMap<CommandId, ApplicationCommand>,
     /// Installed bots' public cards (§8.13); an entry leaves with `bot.removed`.
     pub bots: BTreeMap<BotId, BotCard>,
+    /// Typing: who else is typing per channel ([`CommunityData::typing_in`]). One entry per
+    /// channel, replaced by each `signal.typing`, gone with the channel.
+    pub typing: BTreeMap<ChannelId, crate::typing::TypingSeen>,
 }
 
 impl CommunityData {
@@ -73,6 +76,7 @@ impl CommunityData {
             capabilities: Vec::new(),
             commands: BTreeMap::new(),
             bots: BTreeMap::new(),
+            typing: BTreeMap::new(),
         }
     }
 
@@ -166,6 +170,7 @@ impl CommunityData {
             }
             Event::ChannelDeleted(d) => {
                 self.channels.remove(&d.channel_id);
+                self.typing.remove(&d.channel_id); // typing
             }
             Event::ChannelReordered(r) => {
                 for p in &r.positions {

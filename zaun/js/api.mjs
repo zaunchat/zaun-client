@@ -726,6 +726,20 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get messages() {
       return new MessageManager(this);
     }
+    /** typing: `"named"`, `"anonymous"` or `"off"` (who sees that someone is typing here). */
+    get typingMode() {
+      return this.client.raw.typingMode(this.community.id, this.id);
+    }
+    /** typing: who else is typing now: `{ kind: "named", member_ids }`, `{ kind:
+     * "anonymous", count }` (3 = three or more), or `null`. */
+    get typing() {
+      return this.client.raw.typing(this.community.id, this.id);
+    }
+    /** typing: says this member is typing; `false` (nothing sent) where typing is `off`.
+     * Calling it on every keystroke is fine: the host forwards one per 3 s. */
+    startTyping() {
+      return this.client.raw.startTyping(this.community.id, this.id);
+    }
     /** Who is in this voice channel now. */
     get members() {
       const out = new Collection();
@@ -1178,6 +1192,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     "interaction.modal": "modalOpen",
     "interaction.autocomplete": "autocomplete",
     "interaction.failed": "interactionFail",
+    "signal.typing": "typingStart",
   };
 
   class Client {
@@ -1392,6 +1407,17 @@ export function create(raw, ready, prepareVoice = async () => {}) {
           return this.#emit(name, new Member(community, e.member_id ?? u.actor), e.reason ?? null);
         case "communityUpdate":
           return this.#emit(name, community);
+        case "typingStart": {
+          // typing: names in a named channel, only a count (3 = three or more) in an anonymous one.
+          const ch = new Channel(community, e.channel_id ?? u.channel);
+          const ids = e.member_ids ?? [];
+          return this.#emit(name, {
+            channel: ch,
+            anonymous: e.count != null,
+            count: e.count ?? ids.length,
+            members: ids.map((id) => new Member(community, id)),
+          });
+        }
         case "voiceStateUpdate": {
           const p = e.participant ?? e;
           const left = u.type === "voice.left";

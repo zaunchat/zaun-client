@@ -16,5 +16,7 @@ mod messages;
 mod moves;
 #[cfg(not(target_arch = "wasm32"))]
 mod structure;
+#[cfg(not(target_arch = "wasm32"))]
+mod typing;
 
 pub use moves::HandOff;

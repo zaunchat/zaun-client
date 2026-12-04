@@ -172,6 +172,15 @@ pub enum Event {
         /// Why (the host refused, an upload failed, or the connection gave up).
         error: String,
     },
+    /// Someone else is typing in a channel (typing): members by id in a `named` channel, only
+    /// how many in an `anonymous` one. It shows for [`TYPING_SHOWN_MS`](crate::TYPING_SHOWN_MS)
+    /// unless repeated; [`Channel::typing`](crate::Channel::typing) gives the current state.
+    TypingStart {
+        /// The channel.
+        channel: Channel,
+        /// Who, or how many.
+        typing: crate::TypingNow,
+    },
     /// Any other community event, as the protocol has it.
     Raw {
         /// The community.
@@ -454,6 +463,13 @@ impl Client {
                 }),
                 mute: None,
             }),
+            (Catalogue::SignalTyping(t), _) => match crate::TypingNow::from_signal(&t) {
+                Some(typing) => Event::TypingStart {
+                    channel: community.channel(t.channel_id),
+                    typing,
+                },
+                None => Event::Warning("an empty typing signal".to_owned()),
+            },
             (other, channel) => Event::Raw {
                 community,
                 channel,
