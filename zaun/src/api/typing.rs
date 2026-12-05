@@ -1,13 +1,28 @@
 //! Typing on a channel handle: say this member is typing, and read who else is.
 
 use zaun_community_protocol::command::channel::Update;
+use zaun_community_protocol::ids::{ChannelId, CommunityId};
 use zaun_community_protocol::json::Patch;
 use zaun_community_protocol::model::TypingMode;
 
+use crate::client::Client;
 use crate::driver::Request;
 use crate::error::Result;
 use crate::objects::Channel;
 use crate::typing::TypingNow;
+
+impl Client {
+    /// Tells `community`'s host which channel this client views (`None`: none, say while the
+    /// window is hidden). The host forwards typing only to members viewing the channel, never
+    /// tells anyone else what they view, and forgets it with the connection; the latest call
+    /// per community is sent again after each reconnection.
+    ///
+    /// # Errors
+    /// [`Error::Closed`](crate::Error::Closed) once the client stopped.
+    pub fn set_viewing(&self, community: CommunityId, channel: Option<ChannelId>) -> Result<()> {
+        self.tell(Request::Viewing { community, channel })
+    }
+}
 
 impl Channel {
     /// Tells the host this member is typing here; call it while the user types (the host
@@ -25,6 +40,18 @@ impl Channel {
             channel: self.id,
         })?;
         Ok(true)
+    }
+
+    /// Says this client views this channel, so its typing reaches here
+    /// ([`Client::set_viewing`]).
+    ///
+    /// # Errors
+    /// [`Error::Closed`](crate::Error::Closed) when the client stopped.
+    pub fn view(&self) -> Result<()> {
+        self.community.client.tell(Request::Viewing {
+            community: self.community.id,
+            channel: Some(self.id),
+        })
     }
 
     /// Who else is typing here now: members by id in a `named` channel, only how many in an

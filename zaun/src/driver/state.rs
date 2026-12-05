@@ -117,6 +117,12 @@ pub(crate) enum Request {
         community: CommunityId,
         channel: ChannelId,
     },
+    /// typing: the channel this client views in `community` (`None`: none); the host
+    /// forwards typing only to viewers.
+    Viewing {
+        community: CommunityId,
+        channel: Option<ChannelId>,
+    },
     /// presence: set this member's status and activity in every community.
     Presence {
         status: zaun_community_protocol::command::signal::PresenceStatus,

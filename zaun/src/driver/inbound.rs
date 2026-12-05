@@ -156,6 +156,9 @@ impl Driver {
             self.emit(Event::Ready(community));
             self.request_apps(friend);
             self.request_presences(friend);
+            self.viewing_out.reconnected(community);
+            let now = self.now();
+            self.flush_viewing(now);
         }
     }
 

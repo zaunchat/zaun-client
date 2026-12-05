@@ -839,6 +839,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     startTyping() {
       return this.client.raw.startTyping(this.community.id, this.id);
     }
+    /** typing: says this client views this channel, so others' typing here reaches it (the
+     * host forwards typing only to viewers). One channel per community; `client.setViewing(
+     * community, null)` clears it. */
+    view() {
+      return this.client.raw.setViewing(this.community.id, this.id);
+    }
     /** typing: sets who sees typing here (`MANAGE_CHANNELS`): `"named"`, `"anonymous"` or
      * `"off"`. */
     async setTypingMode(mode) {
@@ -1406,6 +1412,17 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      */
     setPresence(status, activity = null) {
       return this.#raw.setPresence(status, activity);
+    }
+    /**
+     * typing: which channel this client views in `community` (a `Community` or its id), or
+     * `null` for none (say while the page is hidden). The host forwards typing only to
+     * members viewing the channel and tells no one else; the latest view is said again after
+     * each reconnection. `false` when an id is not valid.
+     */
+    setViewing(community, channel) {
+      const c = typeof community === "string" ? community : community?.id;
+      const ch = channel == null ? null : typeof channel === "string" ? channel : channel.id;
+      return this.#raw.setViewing(c, ch);
     }
     get raw() {
       return this.#raw;

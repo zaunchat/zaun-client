@@ -44,6 +44,29 @@ impl ZaunClient {
         true
     }
 
+    /// Tells `community`'s host which channel this client views (`null`: none, say while the
+    /// page is hidden); the host forwards typing only to members viewing the channel. `false`
+    /// when an id is not valid. The latest view per community is said again after each
+    /// reconnection.
+    #[wasm_bindgen(js_name = setViewing)]
+    pub fn set_viewing(&self, community: &str, channel: Option<String>) -> bool {
+        let Ok(c) = serde_json::from_value::<CommunityId>(community.into()) else {
+            return false;
+        };
+        let channel = match channel {
+            None => None,
+            Some(id) => match serde_json::from_value::<ChannelId>(id.into()) {
+                Ok(ch) => Some(ch),
+                Err(_) => return false,
+            },
+        };
+        self.shared.tell_driver(Request::Viewing {
+            community: c,
+            channel,
+        });
+        true
+    }
+
     /// Who else is typing in `channel` now: `{ kind: "named", member_ids }` or
     /// `{ kind: "anonymous", count }` (3 means "three or more"), or `null`.
     #[wasm_bindgen(unchecked_return_type = "TypingNow | null")]

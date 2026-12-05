@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### zaun-client (unreleased, since zaun-v0.6.0)
+
+Nothing new is asked of the host: `signal.presence { viewing }` is in zaun-host since 0.3.0.
+
+#### Added
+
+- Typing reaches this client: it can now say which channel it views, and the host forwards
+  `signal.typing` only to members viewing that channel (specification §10.5), so until now no
+  zaun-client received anyone's typing. JS `channel.view()` and
+  `client.setViewing(community, channel | null)` (raw: `client.raw.setViewing(community,
+  channel | null)`); Rust `Channel::view` and `Client::set_viewing(community, Option<channel>)`.
+  One channel per community; `null` clears it (say it while the page is hidden). The driver
+  keeps the latest view per community, sends it alone (`{"viewing": id}` or `{"viewing":
+  null}`, outside the 3 s presence window), says it again after every reconnection (the host
+  forgets it with the connection) and every 4 minutes while it holds (the host pushes only to
+  members active within 5 minutes), and drops it when the community goes. The host never
+  tells anyone else what a member views.
+
 ### zaun-client 0.6.0 (zaun-v0.6.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.5.0)
 
 Built on the same zaun-community `registry` branch as 0.5.0; nothing new is asked of the host.

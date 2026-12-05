@@ -662,6 +662,10 @@ export class Channel {
   readonly typing: { kind: "named"; member_ids: string[] } | { kind: "anonymous"; count: 1 | 2 | 3 } | null;
   /** Says this member is typing; `false` (nothing sent) where typing is `off`. */
   startTyping(): boolean;
+  /** typing: says this client views this channel, so others' typing here reaches it (one
+   * channel per community; `client.setViewing(community, null)` clears it). `false` when the
+   * ids are not valid. */
+  view(): boolean;
   /** typing: sets who sees typing here (`MANAGE_CHANNELS`). */
   setTypingMode(mode: "named" | "anonymous" | "off"): Promise<void>;
   isText(): boolean;
@@ -939,6 +943,11 @@ export class Client {
   static start(options: StartOptions): Promise<Client>;
   /** presence: status and activity in every community; `false` when either is not valid. */
   setPresence(status: "online" | "idle" | "dnd" | "invisible", activity?: Activity | null): boolean;
+  /** typing: the channel this client views in `community`, or `null` for none (say it while
+   * the page is hidden). The host forwards typing only to viewers and tells no one else what
+   * a member views; the latest view is said again after each reconnection. `false` when an id
+   * is not valid. */
+  setViewing(community: Community | string, channel: Channel | string | null): boolean;
   readonly raw: RawClient;
   readonly simplex: SimplexClient;
   readonly communities: Collection<string, Community>;

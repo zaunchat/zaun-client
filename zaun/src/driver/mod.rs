@@ -19,6 +19,9 @@ mod restore;
 mod run;
 mod state;
 mod typing;
+mod viewing;
+#[cfg(test)]
+mod viewing_tests;
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use run::Driver;

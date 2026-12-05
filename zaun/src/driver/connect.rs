@@ -138,6 +138,7 @@ impl Driver {
                 let _ = reply.send(self.pin(community, member, hash));
             }
             Request::Typing { community, channel } => self.typing(community, channel),
+            Request::Viewing { community, channel } => self.set_viewing(community, channel),
             Request::Presence { status, activity } => self.set_presence(status, activity),
             Request::Post {
                 community,

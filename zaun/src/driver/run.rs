@@ -57,6 +57,9 @@ pub(crate) struct Driver {
     last_save_ms: u64,
     /// presence: the wished presence and where it still has to go (driver/presence.rs).
     pub(crate) presence_out: super::presence::PresenceOut,
+    /// typing: the channel viewed per community and where it still has to go
+    /// (driver/viewing.rs).
+    pub(crate) viewing_out: super::viewing::ViewingOut,
 }
 
 /// What the driver shares with the [`Client`](crate::Client) handle.
@@ -92,6 +95,7 @@ impl Driver {
             clock: crate::sx::WallClock::default(),
             last_save_ms: 0,
             presence_out: super::presence::PresenceOut::default(),
+            viewing_out: super::viewing::ViewingOut::default(),
         }
     }
 
@@ -219,6 +223,7 @@ impl Driver {
         }
         self.expire(now);
         self.flush_presence(now);
+        self.flush_viewing(now);
         self.try_moves();
         self.settle_posts();
         self.save_all(false);
