@@ -113,6 +113,8 @@ impl<A: AgentPort> Engine<A> {
         let mark = self.read_mark(chat);
         let gone = old.len();
         for (id, it) in old {
+            // A file message the friend deleted is a `Deleted` item that may still hold its file.
+            self.drop_item_file(chat, id)?;
             self.remove_item(chat, id, &it)?;
             // As `unread_after` counts: their items past the mark, notices aside.
             if id > mark && !matches!(it.body, MessageBody::Notice(_)) {
