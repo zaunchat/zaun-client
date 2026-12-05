@@ -6,11 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### simplex-client (not yet released)
+### zaun-client 0.6.2 (zaun-v0.6.2, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.1)
+
+Nothing new is asked of the host. The fix is in simplex-client, which the `zaun` crate (and
+zaun-host 0.4.3) build on.
 
 #### Fixed
 
-- A receive queue no longer stays unsubscribed while its relay session stays up, where nothing
+- simplex-client: a receive queue no longer stays unsubscribed while its relay session stays up, where nothing
   reached the client on it until the session dropped. A SUB that failed with a temporary error
   (a slow relay's timeout) is sent again after 5 s, doubling to 60 s, instead of only on the
   next `Up`. An `END` on the current session is answered with a new SUB, up to 3 times in 10
