@@ -57,10 +57,9 @@ impl<A: AgentPort> Engine<A> {
             None => {
                 c.passed.insert(done.server);
             }
-            Some(why) => self.log.line(format_args!(
-                "relay {} did not answer its test: {why}",
-                host_of(&done.server)
-            )),
+            Some(why) => self
+                .log
+                .line(format_args!("a relay did not answer its test: {why}")),
         }
         if self
             .relays
@@ -107,8 +106,7 @@ impl<A: AgentPort> Engine<A> {
         for r in silent.symmetric_difference(&self.relays.disabled) {
             let on = !silent.contains(r);
             self.log.line(format_args!(
-                "relay {} is {} for new queues",
-                host_of(r),
+                "a relay is {} for new queues",
                 if on { "enabled" } else { "disabled" }
             ));
         }
@@ -120,9 +118,4 @@ impl<A: AgentPort> Engine<A> {
             self.restart_pending_queues();
         }
     }
-}
-
-/// A relay's host, for the log (no key fingerprint or password).
-fn host_of(server: &str) -> &str {
-    server.rsplit('@').next().unwrap_or(server)
 }

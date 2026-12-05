@@ -55,9 +55,6 @@ fn check_address(address: &str) -> Result<()> {
     if ok {
         Ok(())
     } else {
-        Err(fail(
-            Code::BadLink,
-            format!("not a chat relay address: {address}"),
-        ))
+        Err(fail(Code::BadLink, "not a chat relay address".to_owned()))
     }
 }

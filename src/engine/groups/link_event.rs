@@ -20,7 +20,7 @@ impl<A: AgentPort> Engine<A> {
             ChatEvent::GrpLinkReject(_) => Ok(()),
             other => Err(fail(
                 Code::RequestFailed,
-                format!("not a group link event: {other:?}"),
+                format!("not a group link event: {:?}", other.kind()),
             )),
         }
     }

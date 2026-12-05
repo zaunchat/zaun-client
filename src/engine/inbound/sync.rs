@@ -12,10 +12,7 @@ impl<A: AgentPort> Engine<A> {
     /// The agent reports `Allowed` and `Required` only with a decryption error, which chat shows
     /// as a decryption-error item, not a sync one; members are never verified here.
     pub(crate) fn on_ratchet_sync(&mut self, conn: &ConnId, state: SyncState) -> Result<()> {
-        self.log.line(format_args!(
-            "connection {}: ratchet sync {state:?}",
-            conn.0
-        ));
+        self.log.line(format_args!("a ratchet sync: {state:?}"));
         let status = match state {
             SyncState::Ok => SyncStatus::Ok,
             SyncState::Agreed => SyncStatus::Agreed,
@@ -38,11 +35,8 @@ impl<A: AgentPort> Engine<A> {
     /// cannot loop.
     fn repair(&mut self, conn: &ConnId) -> Result<()> {
         if let Err(e) = self.agent.synchronize_ratchet(&mut self.store, conn, false) {
-            self.log.line(format_args!(
-                "connection {}: could not start a re-sync: {}",
-                conn.0,
-                e.detail()
-            ));
+            self.log
+                .line(format_args!("a re-sync did not start: {}", e.detail()));
             return Ok(());
         }
         self.conn_event(conn, By::User, |member| ChatNotice::RatchetSync {

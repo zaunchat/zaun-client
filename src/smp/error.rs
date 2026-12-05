@@ -56,8 +56,8 @@ pub enum SmpError {
     #[error("bad server address: {0}")]
     Address(&'static str),
     /// A forwarded command the proxy itself failed (Agent/Protocol.hs `PROXY`); the agent, which
-    /// knows both servers, makes it.
-    #[error("proxy {proxy} for {relay}: {err}")]
+    /// knows both servers, makes it. Its text names neither, as it reaches logs.
+    #[error("through a proxy: {err}")]
     Proxy {
         proxy: String,
         relay: String,

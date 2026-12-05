@@ -25,6 +25,18 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
   uncounted when unread), and `start` trims every friend's chat the same way, without telling
   the caller. Files and the user's own messages are not counted. No cap by default.
 
+#### Security
+
+- The `ClientBuilder::log` sink no longer gets connection or message ids, contact ids or relay
+  hosts, so a host can pass its lines on to a shared log. The agent's "still sending", "queue
+  has room" and "took its queue" lines, the ratchet-sync lines, a failed file transfer and the
+  relay test lines say "a connection", "a relay" and so on, and the error kind stays. The
+  text of `net::NetError` and of `SmpError::Proxy` names no host or port (their fields still
+  hold them), so neither do the errors and log lines built from them: "cannot connect to the
+  server: …", "through a proxy: …". The tunnel's "tunnels are open" note names no relay, an
+  unexpected group event is logged by its kind, not its contents, and "not a chat relay
+  address" no longer repeats the address.
+
 ### zaun-client 0.6.2 (zaun-v0.6.2, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.1)
 
 Nothing new is asked of the host. The fix is in simplex-client, which the `zaun` crate (and

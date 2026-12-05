@@ -38,7 +38,7 @@ impl<A: AgentPort> Engine<A> {
             ChatEvent::GrpPrefs(p) => self.on_group_prefs(ctx, p),
             other => Err(fail(
                 Code::RequestFailed,
-                format!("not an admin event: {other:?}"),
+                format!("not an admin event: {:?}", other.kind()),
             )),
         }
     }

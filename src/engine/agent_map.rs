@@ -143,38 +143,31 @@ pub(super) fn event(e: Native, log: &Log) -> Option<AgentEvent> {
                 err: failure(&err),
             },
         },
-        Native::Mwarn { conn, msg_id, err } => {
-            log.line(format_args!(
-                "connection {} message {}: still sending: {err}",
-                conn.0, msg_id.0
-            ));
+        // The log names no connection or message: lines may reach a log others read.
+        Native::Mwarn { err, .. } => {
+            log.line(format_args!("a message is still being sent: {err}"));
             return None;
         }
-        Native::Qcont { conn } => {
-            log.line(format_args!(
-                "connection {}: the peer's queue has room",
-                conn.0
-            ));
+        Native::Qcont { .. } => {
+            log.line(format_args!("a peer's queue has room again"));
             return None;
         }
         Native::End {
-            conn,
             resubscribing: true,
+            ..
         } => {
             log.line(format_args!(
-                "connection {}: the relay ended its subscription (END); subscribing again",
-                conn.0
+                "a relay ended a connection's subscription (END); subscribing again"
             ));
             return None;
         }
         Native::End {
-            conn,
             resubscribing: false,
+            ..
         } => {
             log.line(format_args!(
-                "connection {}: another client took its queue (END, repeatedly); left to it \
-                 for 10 minutes",
-                conn.0
+                "another client took a connection's queue (END, repeatedly); left to it for 10 \
+                 minutes"
             ));
             return None;
         }

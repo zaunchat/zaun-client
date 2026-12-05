@@ -47,6 +47,7 @@ mod live_timed;
 mod live_voice;
 mod local;
 mod local_chat;
+mod log_privacy;
 mod marked;
 mod msg_delete;
 mod prefs;

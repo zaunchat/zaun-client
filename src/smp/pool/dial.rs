@@ -19,10 +19,8 @@ impl TunnelPool {
         if open >= MAX_PIPES {
             slot.retry_at = now.saturating_add(ms(self.cfg.reconnect_min));
             if self.notes.len() < MAX_NOTES {
-                self.notes.push(format!(
-                    "{MAX_PIPES} tunnels are open; {} waits",
-                    key.hosts[0]
-                ));
+                self.notes
+                    .push(format!("{MAX_PIPES} tunnels are open; a relay waits"));
             }
             return;
         }

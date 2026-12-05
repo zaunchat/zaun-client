@@ -11,31 +11,27 @@ use crate::engine::machine::Engine;
 
 impl<A: AgentPort> Engine<A> {
     pub(crate) fn on_file_done(&mut self, done: FileDone) {
-        let (key, outcome) = match done {
-            FileDone::Progress { key, job, percent } => (key, self.on_progress(key, job, percent)),
+        let outcome = match done {
+            FileDone::Progress { key, job, percent } => self.on_progress(key, job, percent),
             FileDone::Uploaded { key, job, result } => {
                 let result = result.map(|s| (vec![s.description], s.expires));
-                (key, self.on_finished(key, job, result))
+                self.on_finished(key, job, result)
             }
             FileDone::UploadedForMembers { key, job, result } => {
                 let result = result.map(|s| (s.descriptions, s.expires));
-                (key, self.on_finished(key, job, result))
+                self.on_finished(key, job, result)
             }
-            FileDone::Downloaded { key, job, result } => {
-                (key, self.on_downloaded(key, job, result))
-            }
+            FileDone::Downloaded { key, job, result } => self.on_downloaded(key, job, result),
             FileDone::SharedUploaded { key, job, result } => {
-                (key, self.on_shared_uploaded(key, job, result))
+                self.on_shared_uploaded(key, job, result)
             }
             FileDone::RecipientsAdded { key, job, result } => {
-                (key, self.on_recipients_added(key, job, result))
+                self.on_recipients_added(key, job, result)
             }
         };
         if let Err(e) = outcome {
-            self.log.line(format_args!(
-                "file {}/{}: {}",
-                key.friend, key.item, e.detail
-            ));
+            self.log
+                .line(format_args!("a file transfer failed: {}", e.detail));
         }
     }
 
