@@ -113,7 +113,12 @@ fn serve(srv: &Arc<FakeSmp>, sid: u64, from_client: &Receiver<Vec<u8>>, closed: 
             let mut i = srv.lock();
             for (t, p) in ts.iter().zip(proxied) {
                 let r = p.unwrap_or_else(|| i.handle(v, sid, t, &mut pushes));
-                out.push((sid, t.corr_id.clone(), t.entity_id.clone(), r));
+                let to = if std::mem::take(&mut i.lost) {
+                    super::server::GONE
+                } else {
+                    sid
+                };
+                out.push((to, t.corr_id.clone(), t.entity_id.clone(), r));
             }
             out.extend(pushes.into_iter().map(|(s, e, r)| (s, Vec::new(), e, r)));
             let txs: Vec<Option<Sender<Vec<u8>>>> = out

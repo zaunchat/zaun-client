@@ -35,6 +35,10 @@ pub struct Inner {
     pub forwarded: Vec<String>,
     /// As a destination: refuse proxies as a relay without forwarding support would.
     pub no_forwarding: bool,
+    /// SUBs to drop unanswered and without subscribing, as a relay too slow to answer in time.
+    pub lose_subs: usize,
+    /// The command being handled was dropped: its answer goes nowhere.
+    pub lost: bool,
 }
 
 pub struct FakeSmp {
@@ -73,6 +77,8 @@ impl FakeSmp {
                 proxy_sessions: HashSet::new(),
                 forwarded: Vec::new(),
                 no_forwarding: false,
+                lose_subs: 0,
+                lost: false,
             }),
         })
     }
@@ -103,6 +109,21 @@ impl FakeSmp {
         self.lock().log.iter().filter(|n| **n == name).count()
     }
 
+    /// A SUB for `rcv_id` from a connection the client no longer reads, run now: a relay that
+    /// read it late from a socket the client gave up on during an outage. The queue's
+    /// subscriber hears END, and the queue is subscribed to that dead connection.
+    pub fn take_over(&self, rcv_id: &[u8]) {
+        let mut i = self.lock();
+        let Some(q) = i.queues.by_rcv.get_mut(rcv_id) else {
+            return;
+        };
+        let old = q.subscriber.replace(GONE);
+        q.delivered = None;
+        if let Some(tx) = old.and_then(|s| i.sessions.get(&s)).map(|x| x.tx.clone()) {
+            write(&tx, self.version, &[], rcv_id, &crate::smp::Response::End);
+        }
+    }
+
     /// What a hostile relay can do: put `body` on queue `rcv_id` without any SEND.
     pub fn inject(&self, rcv_id: &[u8], body: Vec<u8>) {
         let mut i = self.lock();
@@ -118,6 +139,9 @@ impl FakeSmp {
         }
     }
 }
+
+/// A session id no client holds: what it is sent goes nowhere.
+pub const GONE: u64 = u64::MAX;
 
 impl Inner {
     pub fn end_session(&mut self, id: u64) {

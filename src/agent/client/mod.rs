@@ -28,6 +28,7 @@ pub(crate) use choice::{allowed, pick, pool};
 pub use clock::{SystemWallClock, WallClock};
 pub(crate) use config::ms;
 pub use config::{AgentConfig, DeliveryConfig, RetryInterval};
+pub(crate) use conn::{Conn, END_LIMIT, END_WINDOW_MS};
 pub use event::{AgentEvent, RcptStatus, Receipt, SwitchPhase};
 pub use ids::{AgentMsgId, ConnId};
 pub(crate) use ops::{Op, OpKind};

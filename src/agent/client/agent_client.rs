@@ -121,7 +121,9 @@ impl AgentClient {
                 let send = (!c.sends.is_empty() && !c.send.in_flight).then_some(c.send.next_at);
                 let waiting = c.step.retry_at > 0 && c.step.retry_at < i64::MAX;
                 let step = (!c.step.in_flight && waiting).then_some(c.step.retry_at);
-                [send, step]
+                let sub = (!c.sub.subscribed && !c.sub.in_flight && c.sub.retry_at > 0)
+                    .then_some(c.sub.retry_at);
+                [send, step, sub]
             })
             .flatten()
             .chain(self.held_requests.values().map(|(_, at)| *at))

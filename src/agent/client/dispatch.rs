@@ -72,10 +72,7 @@ impl AgentClient {
             }
             SmpEventKind::End { entity_id } => {
                 if let Some(&conn) = self.by_rcv.get(&entity_id) {
-                    if let Some(c) = self.conns.get_mut(&conn) {
-                        c.sub.subscribed = false;
-                    }
-                    self.emit(AgentEvent::End { conn });
+                    self.on_end(conn);
                 }
             }
             SmpEventKind::Deld { entity_id } => {
@@ -104,6 +101,7 @@ impl AgentClient {
         for id in due {
             self.drive(store, id);
         }
+        self.retry_subs(now);
         self.release_overdue_requests(now);
         self.finish_overdue(store);
         self.close_unused_servers();

@@ -33,7 +33,23 @@ pub(crate) struct SubState {
     /// Subscribed on the current session of the receive queue's server.
     pub subscribed: bool,
     pub in_flight: bool,
+    /// Wall-clock ms at which `on_tick` sends the SUB again (0: only on the next `Up`). Set when
+    /// a SUB failed while its session stayed up, or after an `END` this client answers with a
+    /// new SUB: without it the queue stays unsubscribed until the session drops, and nothing
+    /// reaches this client meanwhile.
+    pub retry_at: i64,
+    /// The SUBs that failed in a row since the last one answered, for the back-off.
+    pub failures: u32,
+    /// When the queue's recent `END`s came, wall-clock ms (at most [`END_LIMIT`]), for the cap
+    /// on subscribing again after one.
+    pub ends: Vec<i64>,
 }
+
+/// `END`s within [`END_WINDOW_MS`] that this client answers with a new SUB at once; the next one
+/// means another client really holds the queue, and it is left to it for [`END_WINDOW_MS`] (or
+/// until the next session).
+pub(crate) const END_LIMIT: usize = 3;
+pub(crate) const END_WINDOW_MS: i64 = 10 * 60 * 1000;
 
 pub(crate) struct Conn {
     pub rec: ConnRecord,

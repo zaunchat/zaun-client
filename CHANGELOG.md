@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### simplex-client (not yet released)
+
+#### Fixed
+
+- A receive queue no longer stays unsubscribed while its relay session stays up, where nothing
+  reached the client on it until the session dropped. A SUB that failed with a temporary error
+  (a slow relay's timeout) is sent again after 5 s, doubling to 60 s, instead of only on the
+  next `Up`. An `END` on the current session is answered with a new SUB, up to 3 times in 10
+  minutes, then again after 10 minutes: one way to get an `END` from a relay after an outage
+  (not confirmed) is that it runs this client's own late SUB from a connection the client had
+  already given up on. `AgentEvent::End` says whether the agent subscribes again
+  (`resubscribing`).
+
 ### zaun-client 0.6.1 (zaun-v0.6.1, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.6.0)
 
 Nothing new is asked of the host: `signal.presence { viewing }` is in zaun-host since 0.3.0.

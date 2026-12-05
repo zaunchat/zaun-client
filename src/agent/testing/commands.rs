@@ -217,9 +217,18 @@ impl Inner {
         match cmd {
             Cmd::Sub => {
                 self.log.push("SUB");
+                if self.lose_subs > 0 {
+                    self.lose_subs -= 1;
+                    self.lost = true;
+                    return Response::Ok;
+                }
                 let Some(q) = self.queues.by_rcv.get_mut(rcv_id) else {
                     return Response::Err(ErrorType::Auth);
                 };
+                // Another connection held the queue: it hears END (Server.hs `subscribeQueue`).
+                if let Some(old) = q.subscriber.filter(|s| *s != sid) {
+                    pushes.push((old, rcv_id.to_vec(), Response::End));
+                }
                 q.subscriber = Some(sid);
                 q.delivered = None;
                 deliver(q, pushes);

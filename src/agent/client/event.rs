@@ -94,9 +94,13 @@ pub enum AgentEvent {
     Down {
         server: Arc<SmpServer>,
     },
-    /// Another client subscribed to this connection's queue (`END`).
+    /// The relay ended this connection's subscription because a SUB on another connection
+    /// took the queue (`END`). With `resubscribing`, the agent subscribes again (the other
+    /// connection may have been this client's own, given up on during an outage); without it,
+    /// this happened too often and the queue is left to the other client until the next session.
     End {
         conn: ConnId,
+        resubscribing: bool,
     },
     Err {
         conn: ConnId,

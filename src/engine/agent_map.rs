@@ -157,9 +157,23 @@ pub(super) fn event(e: Native, log: &Log) -> Option<AgentEvent> {
             ));
             return None;
         }
-        Native::End { conn } => {
+        Native::End {
+            conn,
+            resubscribing: true,
+        } => {
             log.line(format_args!(
-                "connection {}: another client took its queue",
+                "connection {}: the relay ended its subscription (END); subscribing again",
+                conn.0
+            ));
+            return None;
+        }
+        Native::End {
+            conn,
+            resubscribing: false,
+        } => {
+            log.line(format_args!(
+                "connection {}: another client took its queue (END, repeatedly); left to it \
+                 for 10 minutes",
                 conn.0
             ));
             return None;

@@ -18,6 +18,7 @@ mod proxy_rig;
 mod relay_header_key;
 mod reply_queue;
 mod restart;
+mod resubscribe;
 pub(crate) mod resync;
 mod resync_rules;
 mod rotation;
