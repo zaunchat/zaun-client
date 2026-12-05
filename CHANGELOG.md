@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### zaun-client (unreleased, since zaun-v0.6.0)
+### zaun-client 0.6.1 (zaun-v0.6.1, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.6.0)
 
 Nothing new is asked of the host: `signal.presence { viewing }` is in zaun-host since 0.3.0.
 
