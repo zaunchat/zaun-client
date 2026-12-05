@@ -70,6 +70,13 @@ impl FileStream {
         self.inner().machine.failure().cloned()
     }
 
+    /// The content must be `size` bytes with SHA3-256 `sha3_256`: the stream checks it itself
+    /// (the length from the first chunk, the hash with the whole-file verdict) and fails as a
+    /// failed check when it is not, whether or not anyone waits for the verdict.
+    pub fn expect(&self, size: u64, sha3_256: [u8; 32]) {
+        self.inner().machine.expect(size, sha3_256);
+    }
+
     /// Stops the stream because its content is not what the application was promised
     /// (`what`): reads after fail as a failed check would.
     pub fn refuse(&self, what: &'static str) {

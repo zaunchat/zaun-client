@@ -905,7 +905,7 @@ impl ZaunClient {
             };
             let got = match checked {
                 Ok(()) => {
-                    let poll = super::reader::opened(&shared, rx, a);
+                    let poll = super::reader_open::opened(&shared, rx, a);
                     let wait = shared.transfer_timeout_ms;
                     JsFuture::from(shared.watch(poll, wait, "the attachment's first chunk")).await
                 }

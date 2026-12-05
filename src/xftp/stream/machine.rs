@@ -11,13 +11,11 @@
 //! description and file disagree. `verdict` gives them once the last chunk went through.
 use std::collections::BTreeSet;
 
-use crate::crypto::{Alg, CbNonce, KeyPair, PrivateKey, SbKey, sb_xor_at};
+use crate::crypto::{CbNonce, KeyPair, SbKey};
 
-use super::super::chunk_open::{fetched_len, open_fetched};
-use super::super::commands::Command;
 use super::super::description::FileDescription;
 use super::super::error::XftpError;
-use super::super::mem::{Answer, Call, Tries, check};
+use super::super::mem::{Tries, check};
 use super::cache::ChunkCache;
 use super::layout::{Front, Layout};
 use super::verdict::{Checked, Verdict};
@@ -71,6 +69,8 @@ pub struct MemStream {
     pub(super) last: Option<XftpError>,
     pub(super) failed: Option<Failure>,
     pub(super) fetched: u64,
+    /// What the application was promised: the content's length and SHA3-256 (`expect`).
+    pub(super) promised: Option<(u64, [u8; 32])>,
 }
 
 impl MemStream {
@@ -102,6 +102,7 @@ impl MemStream {
             last: None,
             failed: None,
             fetched: 0,
+            promised: None,
             fd: fd.clone(),
         })
     }
@@ -137,63 +138,6 @@ impl MemStream {
         self.failed.as_ref()
     }
 
-    /// Up to `len` content bytes from `offset`: fewer when a chunk after the first is not held,
-    /// none at the end. `None` while the first is not here; it is fetched before anything else.
-    ///
-    /// # Errors
-    /// The stream failed.
-    pub fn read(&mut self, offset: u64, len: u64) -> Result<Option<Vec<u8>>, Failure> {
-        if let Some(f) = &self.failed {
-            return Err(f.clone());
-        }
-        let Some(front) = &self.front else {
-            self.wants.insert(0);
-            return Ok(None);
-        };
-        let content = front.content.clone();
-        let size = content.end - content.start;
-        if offset >= size || len == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let (pos, end) = (
-            content.start + offset,
-            content.start + offset + len.min(size - offset),
-        );
-        let Some(first) = self.layout.chunk_at(pos) else {
-            return Ok(Some(Vec::new()));
-        };
-        self.playhead = first;
-        let mut out = Vec::new();
-        let mut at = pos;
-        while at < end
-            && let Some(i) = self.layout.chunk_at(at)
-            && let Some(bytes) = self.cache.get(i)
-        {
-            let span = self.layout.span(i);
-            let (from, to) = (at - span.start, end.min(span.end) - span.start);
-            out.extend_from_slice(&bytes[from as usize..to as usize]);
-            at = span.start + to;
-        }
-        if out.is_empty() {
-            self.wants.insert(first);
-            return Ok(None);
-        }
-        self.wants.remove(&first);
-        sb_xor_at(&self.key, &self.nonce, pos, &mut out).map_err(|e| Failure {
-            integrity: false,
-            detail: e.to_string(),
-        })?;
-        Ok(Some(out))
-    }
-
-    /// A read from `offset` is no longer waited for: its chunk is not fetched for it.
-    pub fn release(&mut self, offset: u64) {
-        let start = self.front.as_ref().map_or(0, |f| f.content.start);
-        if let Some(i) = self.layout.chunk_at(start + offset) {
-            self.wants.remove(&i);
-        }
-    }
-
     /// Stops the stream: every read after fails with `why`, and the chunks held are dropped.
     pub fn fail(&mut self, why: &XftpError) {
         if self.failed.is_none() {
@@ -201,70 +145,5 @@ impl MemStream {
         }
         self.cache.clear();
         self.wants.clear();
-    }
-
-    /// The next FGET, or `None` while nothing needs fetching.
-    ///
-    /// # Errors
-    /// Every replica of a needed chunk failed, or a replica's key is malformed.
-    pub fn next_call(&mut self) -> Result<Option<Box<Call>>, XftpError> {
-        if self.failed.is_some() {
-            return Ok(None);
-        }
-        let Some((chunk, pass)) = self.pick() else {
-            return Ok(None);
-        };
-        let c = &self.fd.chunks[chunk];
-        let Some(r) = c.replicas.get(self.replica[chunk]) else {
-            let why = XftpError::Description(format!("chunk {} has no replicas", c.chunk_no));
-            let e = self.last.take().unwrap_or(why);
-            self.fail(&e);
-            return Err(e);
-        };
-        let key = PrivateKey::from_der(&r.replica_key)
-            .map_err(|_| XftpError::Description("bad replica key".into()))?;
-        let dh = KeyPair::generate(Alg::X25519)?;
-        let call = Call {
-            server: r.server.clone(),
-            key: Some(key),
-            entity: r.replica_id.clone(),
-            cmd: Command::Get {
-                rcv_dh_key: dh.public.clone(),
-            },
-            file: Vec::new(),
-            max_file: fetched_len(c.chunk_size)?,
-        };
-        self.in_hand = Some(InHand { chunk, dh, pass });
-        Ok(Some(Box::new(call)))
-    }
-
-    /// A chunk that fails its checks, or a replica that keeps failing, is tried elsewhere.
-    ///
-    /// # Errors
-    /// No command was in hand, the transfer was cancelled, or chunk 0 or the whole file failed
-    /// its checks.
-    pub fn on_answer(&mut self, answer: Answer) -> Result<(), XftpError> {
-        let Some(h) = self.in_hand.take() else {
-            return Err(XftpError::Unexpected("an answer with no command in hand"));
-        };
-        let c = &self.fd.chunks[h.chunk];
-        let opened = answer.and_then(|(response, body)| {
-            open_fetched(&h.dh.private, response, body, c.chunk_size, &c.digest)
-        });
-        match opened {
-            Ok(bytes) => {
-                self.tries.reset();
-                self.fetched += bytes.len() as u64;
-                self.arrived(h.chunk, bytes, h.pass)?;
-            }
-            Err(XftpError::Cancelled) => return Err(XftpError::Cancelled),
-            Err(e) if self.tries.again(&e) => {}
-            Err(e) => {
-                self.replica[h.chunk] += 1;
-                self.tries.reset();
-                self.last = Some(e);
-            }
-        }
-        Ok(())
     }
 }

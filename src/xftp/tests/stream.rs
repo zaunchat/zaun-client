@@ -233,3 +233,58 @@ fn a_description_over_the_limit_is_refused_before_any_fetch() {
     ));
     assert_eq!(fgets(&fake), before);
 }
+
+#[test]
+fn a_broken_promise_fails_every_read_once_the_last_chunk_went_through() {
+    let fake = Fake::new();
+    let content = random_vec(700_000).unwrap();
+    let fd = upload(&fake, &content);
+    let mut m = MemStream::new(&fd, LIMIT, 8 << 20, 0).unwrap();
+    let mut wrong = sha3_256(&content);
+    wrong[0] ^= 1;
+    m.expect(700_000, wrong);
+    let mut rig = None;
+    assert_eq!(
+        read(&fake, &mut rig, &mut m, 0, 10),
+        content[..10],
+        "not known yet"
+    );
+    let ended = loop {
+        match step(&fake, &mut rig, &mut m) {
+            Ok(true) => {}
+            Ok(false) => panic!("the checks must end"),
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(ended, XftpError::Mismatch(_)), "{ended:?}");
+    let f = m.read(0, 10).unwrap_err();
+    assert!(
+        f.integrity,
+        "nobody asked for the verdict, and still no read"
+    );
+}
+
+#[test]
+fn a_promised_length_is_checked_as_soon_as_chunk_0_tells_it() {
+    let fake = Fake::new();
+    let content = random_vec(300_000).unwrap();
+    let fd = upload(&fake, &content);
+    let mut m = MemStream::new(&fd, LIMIT, 8 << 20, 0).unwrap();
+    m.expect(300_001, sha3_256(&content));
+    let mut rig = None;
+    assert!(m.read(0, 10).unwrap().is_none());
+    assert!(
+        step(&fake, &mut rig, &mut m).is_err(),
+        "chunk 0 breaks the promise"
+    );
+    assert!(m.read(0, 10).unwrap_err().integrity);
+    // Promised late, after the verdict passed: it is judged at once.
+    let mut late = MemStream::new(&fd, LIMIT, 8 << 20, 0).unwrap();
+    while step(&fake, &mut rig, &mut late).unwrap() {}
+    assert!(late.verdict().unwrap().is_ok());
+    let mut wrong = sha3_256(&content);
+    wrong[1] ^= 1;
+    late.expect(300_000, wrong);
+    assert!(late.verdict().unwrap().as_ref().unwrap_err().integrity);
+    assert!(late.read(0, 1).is_err());
+}

@@ -50,6 +50,7 @@ fn a_stream_reads_its_tail_first_and_tells_its_verdict_while_it_stays_open() {
     let content = crate::crypto::random_vec(1_500_000).unwrap();
     let mut rig = opened(&content);
     let s = rig.runner.stream(KEY).unwrap();
+    s.expect(1_500_000, sha3_256(&content));
     let mut told = None;
     let tail = loop {
         if let Some(b) = s.read(1_499_000, 1000).unwrap() {

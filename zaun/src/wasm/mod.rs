@@ -6,6 +6,7 @@ mod client;
 mod convert;
 mod presence;
 mod reader;
+mod reader_open;
 mod shared;
 mod timer;
 mod typing;

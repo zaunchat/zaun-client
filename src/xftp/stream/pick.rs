@@ -59,6 +59,10 @@ impl MemStream {
             let range = front.content.clone();
             self.verdict = Some(Verdict::new(&self.key, &self.nonce, total, range));
             self.front = Some(front);
+            if let Err(e) = self.length_kept() {
+                self.fail(&e);
+                return Err(e);
+            }
         }
         if chunk == self.cursor
             && let Some(v) = &mut self.verdict
@@ -80,7 +84,7 @@ impl MemStream {
                 let Some(v) = self.verdict.take() else {
                     return Ok(());
                 };
-                return match v.finish(&self.fd.digest) {
+                return match v.finish(&self.fd.digest).and_then(|c| self.kept(c)) {
                     Ok(checked) => {
                         self.outcome = Some(Ok(checked));
                         Ok(())

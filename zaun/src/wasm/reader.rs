@@ -10,7 +10,6 @@
 use std::rc::{Rc, Weak};
 
 use simplex_client::engine::FileStream;
-use simplex_client::types::model::ChatRef;
 use simplex_client::xftp::Failure;
 use wasm_bindgen::prelude::*;
 use zaun_community_protocol::command::object::Attachment;
@@ -22,7 +21,7 @@ use crate::driver::Request;
 use crate::error::Error;
 
 /// A failure as JS sees it: `mismatch` when a check failed, `closed` once closed, else `transfer`.
-fn rejection(f: &Failure) -> JsValue {
+pub(super) fn rejection(f: &Failure) -> JsValue {
     let code = if f.integrity {
         "mismatch"
     } else if f.detail == simplex_client::xftp::XftpError::Cancelled.to_string() {
@@ -178,42 +177,4 @@ impl Drop for RawAttachmentReader {
     fn drop(&mut self) {
         self.stream.close();
     }
-}
-
-/// Settles `openAttachment` once the file's stream is open and its first chunk told a length
-/// that is the attachment's: first the message the host's offer made (`at`), then its stream.
-pub(super) fn opened(
-    shared: &Rc<Shared>,
-    rx: crossbeam_channel::Receiver<crate::Result<(i64, i64)>>,
-    a: Attachment,
-) -> Box<dyn FnMut() -> Option<Result<JsValue, JsValue>>> {
-    let weak = Rc::downgrade(shared);
-    let mut at: Option<(i64, i64)> = None;
-    Box::new(move || {
-        match rx.try_recv() {
-            Ok(Ok(got)) => at = Some(got),
-            Ok(Err(e)) => return Some(Err(error(&e))),
-            Err(crossbeam_channel::TryRecvError::Empty) => {}
-            Err(crossbeam_channel::TryRecvError::Disconnected) if at.is_none() => {
-                return Some(Err(error(&Error::Closed)));
-            }
-            Err(crossbeam_channel::TryRecvError::Disconnected) => {}
-        }
-        let (friend, item) = at?;
-        let shared = weak.upgrade()?;
-        let stream = shared.sx.file_stream(ChatRef::Direct(friend), item)?;
-        if let Some(f) = stream.failure() {
-            return Some(Err(rejection(&f)));
-        }
-        match stream.size()? {
-            n if n == a.size => Some(Ok(RawAttachmentReader::new(&shared, stream, &a).into())),
-            _ => {
-                stream.refuse("the attachment's size");
-                Some(Err(failure(
-                    "mismatch",
-                    "the file's length is not the attachment's",
-                )))
-            }
-        }
-    })
 }
