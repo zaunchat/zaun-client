@@ -87,6 +87,8 @@ impl Core {
             proxy_fallback: o.proxy_fallback,
             data_tags: o.data_tags.clone(),
             roster_deltas: o.roster_deltas,
+            keep_received_texts: true,
+            received_texts_per_contact: None,
         };
         let files = Files::attach(&mut engine, &o.transport, o.token.clone(), files_shared);
         engine.start(&config)?;

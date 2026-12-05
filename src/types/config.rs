@@ -28,6 +28,13 @@ pub struct Config {
     /// Send what changed in the chat list (`Event::ChatsChanged`) instead of the whole list
     /// each time; the first list, and one `Request::Refresh` asks for, are whole.
     pub roster_deltas: bool,
+    /// Keep what friends send in direct chats that is not a file (texts, notices, call lines);
+    /// when false it is only told (`Event::Messages`), never stored, and what was stored goes
+    /// at the start.
+    pub keep_received_texts: bool,
+    /// While they are kept, at most this many of each friend's stay: the oldest go when a new
+    /// one is stored, and at the start. `None` keeps them all.
+    pub received_texts_per_contact: Option<u32>,
 }
 
 impl std::fmt::Debug for Config {
@@ -41,6 +48,11 @@ impl std::fmt::Debug for Config {
             .field("proxy_fallback", &self.proxy_fallback)
             .field("data_tags", &self.data_tags)
             .field("roster_deltas", &self.roster_deltas)
+            .field("keep_received_texts", &self.keep_received_texts)
+            .field(
+                "received_texts_per_contact",
+                &self.received_texts_per_contact,
+            )
             .finish()
     }
 }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use simplex_client::agent::testing::{Dir, FakeSmp};
-use simplex_client::{Client, Event};
+use simplex_client::{Client, ClientBuilder, Event};
 
 fn client(dir: &Dir, name: &str, server: &std::sync::Arc<FakeSmp>) -> Client {
     client_with(dir, name, server, false)
@@ -151,5 +151,75 @@ fn a_channel_is_made_only_on_the_callers_relays_and_a_relays_own_address_is_not_
         unreachable!()
     };
     assert_eq!(code, simplex_client::ErrorCode::BadLink);
+    alice.close();
+}
+
+fn host(
+    dir: &Dir,
+    server: &std::sync::Arc<FakeSmp>,
+    set: fn(ClientBuilder) -> ClientBuilder,
+) -> Client {
+    let b = Client::builder(dir.0.join("host"))
+        .name("host")
+        .key("test key")
+        .log(std::io::sink())
+        .timeout(Duration::from_secs(10));
+    set(b).start_in_memory(server).unwrap()
+}
+
+/// What the friend wrote that the host's store still has.
+fn kept_texts(host: &Client) -> Vec<String> {
+    let friend = host.friends().pop().unwrap();
+    let page = friend.history(100).unwrap();
+    page.iter()
+        .filter(|m| !m.mine() && !m.text().is_empty())
+        .map(|m| m.text().to_owned())
+        .collect()
+}
+
+/// `alice` connects to the host and sends `texts`; the host hears each.
+fn alice_writes(alice: &Client, host: &Client, texts: &[&str]) {
+    host.connect(&alice.create_invite().unwrap()).unwrap();
+    let Event::FriendAdd(at_alice) = wait(alice, "friend", |e| matches!(e, Event::FriendAdd(_)))
+    else {
+        unreachable!()
+    };
+    wait(host, "friend", |e| matches!(e, Event::FriendAdd(_)));
+    for text in texts {
+        at_alice.send(text).unwrap();
+        wait(
+            host,
+            "message",
+            |e| matches!(e, Event::Message(m) if m.text() == *text),
+        );
+    }
+}
+
+#[test]
+fn a_client_that_keeps_no_received_texts_hears_them_and_never_stores_them() {
+    let (dir, server) = (Dir::new(), FakeSmp::new());
+    let alice = client(&dir, "alice", &server);
+    let off = |b: ClientBuilder| b.keep_received_texts(false);
+    let h = host(&dir, &server, off);
+    alice_writes(&alice, &h, &["hello host", "anyone there?"]);
+    assert_eq!(kept_texts(&h), Vec::<String>::new());
+    h.close();
+    let h = host(&dir, &server, off);
+    assert_eq!(kept_texts(&h), Vec::<String>::new(), "nor after a restart");
+    h.close();
+    alice.close();
+}
+
+#[test]
+fn a_client_keeps_only_the_newest_received_texts_up_to_its_cap() {
+    let (dir, server) = (Dir::new(), FakeSmp::new());
+    let alice = client(&dir, "alice", &server);
+    let h = host(&dir, &server, |b| b.received_texts_per_contact(2));
+    alice_writes(&alice, &h, &["one", "two", "three"]);
+    assert_eq!(kept_texts(&h), ["two", "three"]);
+    h.close();
+    let h = host(&dir, &server, |b| b.received_texts_per_contact(1));
+    assert_eq!(kept_texts(&h), ["three"], "a lower cap trims at the start");
+    h.close();
     alice.close();
 }

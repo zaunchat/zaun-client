@@ -15,12 +15,16 @@ impl<A: AgentPort> Engine<A> {
         }
     }
 
-    /// Stores a new item (and its shared id), and returns it as the page sees it.
+    /// Stores a new item (and its shared id), and returns it as the page sees it; one the
+    /// settings do not keep is only given an id.
     pub(crate) fn add_item(
         &mut self,
         chat: ChatRef,
         item: &ItemRecord,
     ) -> Result<ChatMessage, StoreError> {
+        if !self.keeps(chat, item) {
+            return self.told_only(chat, item);
+        }
         let id = self.store.insert_item(&keys::chat(chat), &encode(item)?)?;
         if let Some(shared) = &item.shared_id {
             self.put_index(&keys::shared(chat, item.member, shared), id)?;
@@ -33,6 +37,7 @@ impl<A: AgentPort> Engine<A> {
         )?;
         let m = item.to_wire(id, chat, self.read_mark(chat));
         self.state.last.insert(chat, m.clone());
+        self.after_stored(chat, item);
         Ok(m)
     }
 

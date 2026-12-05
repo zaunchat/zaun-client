@@ -38,7 +38,23 @@ fn ids_are_never_reused_after_delete(d: Bed) {
     assert!(s.insert_item(b"c", b"y").unwrap() > i1);
 }
 
+fn a_reserved_item_id_keeps_no_row_and_is_never_given_again(mut d: Bed) {
+    let mut s = d.store("k");
+    let a = s.insert_item(b"c", b"a").unwrap();
+    let r = s.reserve_item_id(b"c").unwrap();
+    assert!(r > a);
+    assert_eq!(s.page(b"c", None, 10).unwrap(), vec![(a, b"a".to_vec())]);
+    d.close(s);
+    let mut s = d.store("k");
+    assert!(
+        s.insert_item(b"c", b"b").unwrap() > r,
+        "reopened past the reserved id"
+    );
+    assert_eq!(s.page(b"c", None, 10).unwrap().len(), 2);
+}
+
 both!(
+    a_reserved_item_id_keeps_no_row_and_is_never_given_again,
     page_returns_the_newest_items_oldest_first_and_honours_the_before_cursor,
     update_and_delete_item_change_only_that_row,
     ids_are_never_reused_after_delete,

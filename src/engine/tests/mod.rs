@@ -52,6 +52,7 @@ mod msg_delete;
 mod prefs;
 mod prefs_set;
 mod profile;
+mod received_texts;
 mod relays;
 mod relays_fake;
 mod relays_offline;
@@ -106,6 +107,8 @@ impl Dir {
             proxy_fallback: crate::types::ProxyFallback::default(),
             data_tags: std::collections::BTreeSet::new(),
             roster_deltas: false,
+            keep_received_texts: true,
+            received_texts_per_contact: None,
         }
     }
 }
@@ -143,20 +146,34 @@ impl T {
 
     /// Started, with what the start put out taken.
     pub fn started() -> T {
+        T::started_with(|_| {})
+    }
+
+    /// Started with `set` changing the settings first.
+    pub fn started_with(set: impl FnOnce(&mut Config)) -> T {
         let mut t = T::new();
-        t.e.start(&t.dir.hello("alice")).unwrap();
+        let mut hello = t.dir.hello("alice");
+        set(&mut hello);
+        t.e.start(&hello).unwrap();
         t.out();
         t
     }
 
     /// The same store with a new engine, started, a minute later; what the start put out taken.
     pub fn restarted(self) -> T {
+        self.restarted_with(|_| {})
+    }
+
+    /// [`restarted`](Self::restarted) with `set` changing the settings first.
+    pub fn restarted_with(self, set: impl FnOnce(&mut Config)) -> T {
         let T { e, clock, dir, .. } = self;
         drop(e);
         clock.advance(std::time::Duration::from_secs(60));
         let store = Store::open(&dir.0.join("chat.db"), KEY).unwrap();
         let (mut e, relays) = relays_pass::engine(store, &clock);
-        e.start(&dir.hello("alice")).unwrap();
+        let mut hello = dir.hello("alice");
+        set(&mut hello);
+        e.start(&hello).unwrap();
         let mut t = T {
             e,
             clock,

@@ -42,6 +42,16 @@ pub(super) fn insert(
     Ok(id)
 }
 
+/// An id from the items' counter with nothing kept under it: the row made for the id is gone
+/// before the transaction ends, and a later item never gets the same id.
+pub(super) fn reserve(rows: &mut dyn Rows, s: &Sealer, chat_ref: &[u8]) -> Result<i64, StoreError> {
+    let chat = chat_key(s, chat_ref);
+    let id = rows.item_new(&chat)?;
+    counters::bump_item(rows, s, id)?;
+    rows.item_delete(&chat, id)?;
+    Ok(id)
+}
+
 pub(super) fn update(
     rows: &mut dyn Rows,
     s: &Sealer,
@@ -64,6 +74,11 @@ pub(super) fn delete(
 impl Store {
     pub fn insert_item(&mut self, chat_ref: &[u8], v: &[u8]) -> Result<i64, StoreError> {
         self.atomic(|rows, s| insert(rows, s, chat_ref, v))
+    }
+
+    /// The id an item would get, for one that is shown but not stored.
+    pub fn reserve_item_id(&mut self, chat_ref: &[u8]) -> Result<i64, StoreError> {
+        self.atomic(|rows, s| reserve(rows, s, chat_ref))
     }
 
     pub fn update_item(&mut self, chat_ref: &[u8], id: i64, v: &[u8]) -> Result<(), StoreError> {

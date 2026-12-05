@@ -48,6 +48,8 @@ impl Native {
             proxy_fallback: crate::types::ProxyFallback::default(),
             data_tags: tags.iter().map(|t| (*t).to_owned()).collect(),
             roster_deltas: false,
+            keep_received_texts: true,
+            received_texts_per_contact: None,
         };
         let log = Log::new(std::io::stderr());
         let (agent, smp) = NativeAgent::new(&hello.relays, log.clone());

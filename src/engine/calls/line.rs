@@ -58,8 +58,9 @@ impl<A: AgentPort> Engine<A> {
         if call.outgoing {
             item.delivery = Delivery::Sent;
         }
+        let kept = self.keeps(ChatRef::Direct(friend), &item);
         let mut m = self.add_item(ChatRef::Direct(friend), &item)?;
-        if author == MessageAuthor::Friend {
+        if author == MessageAuthor::Friend && kept {
             self.count_call_line(friend, &mut m, rec.kind != CallKind::Missed)?;
         }
         self.state.chats_dirty = true;

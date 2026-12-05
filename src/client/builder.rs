@@ -42,6 +42,8 @@ impl ClientBuilder {
                 proxy_fallback: ProxyFallback::default(),
                 data_tags: std::collections::BTreeSet::new(),
                 roster_deltas: false,
+                keep_received_texts: true,
+                received_texts_per_contact: None,
             },
             log: None,
             timeout: Duration::from_secs(60),
@@ -108,6 +110,28 @@ impl ClientBuilder {
     /// than the changes. `friends()` and `groups()` stay current either way. Off by default.
     pub fn roster_deltas(mut self, on: bool) -> Self {
         self.config.roster_deltas = on;
+        self
+    }
+
+    /// Whether what friends send in direct chats, other than files, is stored (yes by
+    /// default). With `false` a received text, notice or call line still arrives as
+    /// [`Event::Message`](super::Event::Message), but is never written to the store, so it is
+    /// not in `history`, cannot be replied to, reacted to or forwarded by id, and its edits
+    /// and deletions are ignored; a message the relay delivers again (after a crash before its
+    /// acknowledgement) arrives again. Those stored before are deleted at [`start`](Self::start).
+    /// File offers are always stored, as their downloads need them.
+    pub fn keep_received_texts(mut self, keep: bool) -> Self {
+        self.config.keep_received_texts = keep;
+        self
+    }
+
+    /// While [`keep_received_texts`](Self::keep_received_texts) is on, at most `max` of each
+    /// friend's received non-file items stay stored (all by default). Eviction: when one more
+    /// is stored, the oldest past the newest `max` are deleted, and [`start`](Self::start)
+    /// trims every friend's chat the same way; the caller is not told. Files and the user's
+    /// own messages are never counted or deleted. `0` stores none.
+    pub fn received_texts_per_contact(mut self, max: u32) -> Self {
+        self.config.received_texts_per_contact = Some(max);
         self
     }
 

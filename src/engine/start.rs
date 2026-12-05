@@ -16,6 +16,9 @@ impl<A: AgentPort> Engine<A> {
         self.state = state;
         self.data_tags.clone_from(&hello.data_tags);
         self.deltas = hello.roster_deltas;
+        self.keep_received = hello.keep_received_texts;
+        self.received_cap = hello.received_texts_per_contact;
+        self.trim_all_received();
         self.load_address()?;
         match user {
             Some(u) => self.state.user = u,

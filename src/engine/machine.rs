@@ -46,6 +46,10 @@ pub struct Engine<A: AgentPort> {
     pub(crate) send_tags: BTreeMap<(ConnId, AgentMsgId), SendTag>,
     /// The client hears what changed in the chat list instead of whole lists; set at start.
     pub(crate) deltas: bool,
+    /// What friends send in direct chats, other than files, is stored; set at start.
+    pub(crate) keep_received: bool,
+    /// At most this many of those stay per friend; set at start.
+    pub(crate) received_cap: Option<u32>,
     out: VecDeque<Event>,
 }
 
@@ -64,6 +68,8 @@ impl<A: AgentPort> Engine<A> {
             tagging: None,
             send_tags: BTreeMap::new(),
             deltas: false,
+            keep_received: true,
+            received_cap: None,
             out: VecDeque::new(),
         }
     }

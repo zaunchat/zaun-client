@@ -20,7 +20,7 @@ impl<A: AgentPort> Engine<A> {
         shared: Option<Vec<u8>>,
         c: MsgContainer,
     ) -> Result<()> {
-        let mut f = self.friend(friend)?;
+        let f = self.friend(friend)?;
         if f.blocked {
             return Ok(());
         }
@@ -68,9 +68,15 @@ impl<A: AgentPort> Engine<A> {
             .quote
             .map(|q| self.incoming_quote(friend, &q))
             .transpose()?;
+        // Read again after the add, which may have uncounted one it evicted; one told but not
+        // kept leaves no count behind.
+        let kept = self.keeps(ChatRef::Direct(friend), &item);
         let m = self.add_item(ChatRef::Direct(friend), &item)?;
-        f.unread += 1;
-        self.save_friend(f)?;
+        if kept {
+            let mut f = self.friend(friend)?;
+            f.unread += 1;
+            self.save_friend(f)?;
+        }
         let id = m.id;
         self.emit(Event::Messages(vec![m]));
         if let Some((_, rec)) = offer {
