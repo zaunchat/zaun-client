@@ -14,6 +14,7 @@ import * as ui from "./components.mjs";
 // DM: direct messages with bots.
 import { dmEvents, withDms } from "./dm.mjs";
 import * as mention from "./mentions.mjs";
+import { registryApi } from "./registry.mjs";
 
 const { mentionsBody } = mention;
 
@@ -120,6 +121,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
   };
   const isBlob = (v) => typeof Blob !== "undefined" && v instanceof Blob;
+  /** `bot.install` / `bot.update`'s `source`: the uploaded catalog and history (attachment
+   * ids) and the catalog's signature text; absent when not given. */
+  const sourceOf = (s) =>
+    s == null ? undefined : { catalog: s.catalog, signature: s.signature, history: s.history ?? undefined };
 
   /** A file's bytes: a Uint8Array, an ArrayBuffer, another view, or a Blob. */
   async function bytesOf(data) {
@@ -1041,8 +1046,6 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     bot(botId) {
       return this._command("bot.get", { bot_id: botId });
     }
-    /** Owner only: installs the `.zbot` uploaded as attachment `pkg`; `grants`: `{ permissions?,
-     * capabilities? }`, absent for everything the manifest asks within the host's ceiling. */
     /** presence: every member not offline, with what they are doing. */
     get presences() {
       const all = this.data?.presences ?? {};
@@ -1060,12 +1063,19 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         expires_at: expiresAt instanceof Date ? expiresAt.getTime() : (expiresAt ?? undefined),
       });
     }
-    installBot(pkg, { grants, rolePosition } = {}) {
-      return this._command("bot.install", { package: pkg, grants, role_position: rolePosition });
+    /** Owner only: installs the `.zbot` uploaded as attachment `pkg`; `grants`: `{ permissions?,
+     * capabilities? }`, absent for everything the manifest asks within the host's ceiling.
+     * `source`: `{ catalog, signature, history? }`, the registry it was verified against
+     * (`catalog` and `history` are attachment ids of the uploaded files), so the host can
+     * confirm where the bot came from. */
+    installBot(pkg, { grants, rolePosition, source } = {}) {
+      return this._command("bot.install", {
+        package: pkg, grants, role_position: rolePosition, source: sourceOf(source),
+      });
     }
-    /** Owner only: a newer package of the same publisher. */
-    updateBot(botId, pkg) {
-      return this._command("bot.update", { bot_id: botId, package: pkg });
+    /** Owner only: a newer package of the same publisher, with its registry `source` if any. */
+    updateBot(botId, pkg, { source } = {}) {
+      return this._command("bot.update", { bot_id: botId, package: pkg, source: sourceOf(source) });
     }
     /** Owner only: replaces a bot's grants (approves a waiting update when it covers it). */
     grantBot(botId, { permissions, capabilities } = {}) {
@@ -1669,5 +1679,6 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     MentionLimits: mention.MentionLimits,
     RawClient: raw.RawClient,
     SimplexClient: raw.SimplexClient,
+    ...registryApi(raw, ready, bytesOf),
   };
 }

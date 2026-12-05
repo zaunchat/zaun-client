@@ -45,12 +45,16 @@ deny = [
     { crate = "chrono" },
     { crate = "ormlite", reason = "the store goes through rusqlite" },
     { crate = "sqlx", reason = "the store goes through rusqlite" },
-    { crate = "tokio", reason = "no async runtime: threads and crossbeam channels" },
+    # The one exception is the same as zaun-community's: wasmtime-wasi runs its synchronous
+    # WASI bindings on a private tokio runtime. It reaches this workspace only through
+    # zaun-host, a dev-dependency of zaun-client's live test.
+    { crate = "tokio", wrappers = ["wasmtime-wasi"], reason = "no async runtime: threads and crossbeam channels" },
 ]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# zaun-client builds on the Zaun protocol crate (and tests against zaun-host) from git.
-allow-git = ["https://github.com/zaunchat/zaun-community"]
+# zaun-client builds on the Zaun protocol crate (and tests against zaun-host) and the bot
+# registry library from git.
+allow-git = ["https://github.com/zaunchat/zaun-community", "https://github.com/zaunchat/zaun-registry"]

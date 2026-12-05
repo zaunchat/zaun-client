@@ -6,9 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### zaun-client 0.5.0 (zaun-v0.5.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.4.0)
+### zaun-client 0.6.0 (zaun-v0.6.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.5.0)
 
-Built on zaun-host 0.4.0's protocol; nothing new is asked of the host.
+Built on the same zaun-community `registry` branch as 0.5.0; nothing new is asked of the host.
 
 #### Added
 
@@ -46,6 +46,38 @@ application that must not act on such bytes waits for `verified()` (as `download
 #### Changed
 
 - **Breaking (Rust):** `types::Request` has a new variant, `StreamFile`.
+
+### zaun-client 0.5.0 (zaun-v0.5.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.4.0)
+
+Built on the `registry` branch of zaun-community (zaun-host 0.4.1 with bot registries) and on
+zaun-registry. Rust code that builds `BotCard`, `bot::Install` or `bot::Update` itself must
+add the new `source` field. JS code keeps working unchanged.
+
+#### Added
+
+- Bot registry checks, with the same rules as the registry's own verifier:
+  - JS: `verifyCatalog(bytes, signature, pinnedKeys, { now?, seen? })`,
+    `verifyHistory(catalogBytes, signature, pinnedKeys, appId, historyBytes, { now? })`,
+    `inspectPackage(bytes)` and `registryKeyId(key)`.
+  - Rust: the `registry` module.
+
+  A catalog is checked with the pinned key whose id it names. A report gives `ok`,
+  `installable`, the registry id, the `seen` state to store against rollbacks, and the
+  verified `catalog` (or `history`). Failures are `{ code, message, hint, severity }`
+  errors. The JS functions never reject.
+- Install and update from a registry: JS `installBot(pkg, { source })` and
+  `updateBot(botId, pkg, { source })`, Rust `Community::install_bot_from` and
+  `update_bot_from`. They send the registry source `{ catalog, signature, history? }`, which
+  the host checks offline with its own keys. Older hosts ignore it.
+- `BotCard.source` (`{ kind, registry_id?, registry_name? }`): where the host says a bot came
+  from. Show an Official or Community mark only when `registry_id` is a key id the app pins.
+
+#### Changed
+
+- **Breaking (Rust):** `BotCard`, `bot::Install` and `bot::Update` have a new `source` field,
+  and `bot::Update` is no longer `Copy`.
+- The zaun-community protocol, engine and host move from f92f7fe (host 0.4.0) to the
+  `registry` branch. zaun-registry is a new dependency.
 
 ### zaun-client 0.4.0 (zaun-v0.4.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.3.0)
 

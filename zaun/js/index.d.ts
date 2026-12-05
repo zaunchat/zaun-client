@@ -113,8 +113,10 @@ export class Community {
   readonly presences: Array<Presence & { member: Member }>;
   /** Sets this member's custom status here; no text and no emoji clears it. */
   setStatusText(text: string | null, options?: { emoji?: string; expiresAt?: Date | number }): Promise<any>;
-  installBot(pkg: string, options?: { grants?: { permissions?: string; capabilities?: BotCapabilities }; rolePosition?: number }): Promise<BotCard>;
-  updateBot(botId: string, pkg: string): Promise<BotCard>;
+  /** Owner only: installs the `.zbot` uploaded as attachment `pkg`, with the registry `source`
+   * it was verified against, if any. */
+  installBot(pkg: string, options?: { grants?: { permissions?: string; capabilities?: BotCapabilities }; rolePosition?: number; source?: InstallSource }): Promise<BotCard>;
+  updateBot(botId: string, pkg: string, options?: { source?: InstallSource }): Promise<BotCard>;
   grantBot(botId: string, grants: { permissions?: PermissionResolvable; capabilities?: BotCapabilities }): Promise<BotCard>;
   enableBot(botId: string): Promise<BotCard>;
   disableBot(botId: string): Promise<BotCard>;
@@ -186,7 +188,131 @@ export interface BotCard {
   installed_by: string | null;
   updated_at: number;
   granted_at: number;
+  /** Where the host confirmed the running version came from; absent from older hosts and for
+   * bots installed before they recorded it (read that as `direct`). `kind` is the host's
+   * claim: show Official or Community only when `registry_id` is also the key id you pin. */
+  source?: BotSource;
 }
+
+/** A bot card's `source`. An unknown `kind` reads as `direct`. */
+export interface BotSource {
+  kind: "official" | "community" | "third_party" | "direct";
+  /** The registry key's id (`registryKeyId` of the key), present unless `direct`. */
+  registry_id?: string;
+  /** The host operator's name for the registry: a label, never trust. */
+  registry_name?: string;
+}
+
+/** `installBot` / `updateBot`'s `source`: what the app verified the package against. */
+export interface InstallSource {
+  /** Attachment id of the uploaded `catalog.json`, its exact bytes (at most 16 MiB). */
+  catalog: string;
+  /** The text of `catalog.json.sig` (at most 4,608 bytes). */
+  signature: string;
+  /** Attachment id of the uploaded `history/<app_id>.json`, for a version not in `latest`. */
+  history?: string;
+}
+
+// ---- Bot registries: checks run in the WebAssembly module; they never reject -------------
+
+/** One finding, with the registry's stable code (`E-CATALOG-SIGNATURE`, …). */
+export interface RegistryError {
+  code: string;
+  message: string;
+  hint: string;
+  severity: "error" | "warning";
+}
+
+/** What to store for a registry after a success, and pass back as `seen` next time. */
+export interface CatalogSeen {
+  serial: number;
+  sha3: string;
+}
+
+/** `verifyCatalog`'s report. `ok` false: only `errors` holds. `ok` but not `installable`: the
+ * catalog expired; show it with its advisories, never install or update from it. */
+export interface CatalogVerification {
+  ok: boolean;
+  installable: boolean;
+  /** The id of the pinned key that verified it. */
+  registry_id: string | null;
+  /** The registry's own name and profile: claims, never a badge. */
+  name: string | null;
+  profile: "official" | "community" | "private" | null;
+  serial: number | null;
+  issued_at: number | null;
+  expires: number | null;
+  expired: boolean;
+  /** How many bots it lists. */
+  bots: number;
+  /** SHA3-256 of the catalog bytes, hex. */
+  sha3: string | null;
+  seen: CatalogSeen | null;
+  /** The verified catalog (registry-spec format); `null` unless `ok`. */
+  catalog: any | null;
+  errors: RegistryError[];
+}
+
+/** `verifyHistory`'s report. */
+export interface HistoryVerification {
+  ok: boolean;
+  /** The releases' versions, highest first. */
+  versions: string[];
+  /** The verified history file; `null` unless `ok`. */
+  history: any | null;
+  errors: RegistryError[];
+}
+
+/** What a package's header says about itself. */
+export interface PackageIdentity {
+  app_id: string | null;
+  version: string | null;
+  world: string | null;
+  publisher_id: string | null;
+  created_at: number | null;
+  manifest: any | null;
+}
+
+/** `inspectPackage`'s report. The identity fields are set only when `signed_ok`; an unsigned
+ * or badly signed file's claims are under `claimed`, never to be shown as fact. */
+export interface PackageInspection extends PackageIdentity {
+  claimed: PackageIdentity | null;
+  signed_ok: boolean;
+  /** Every registry package check passed: signature, hashes, world, manifest, component. */
+  valid: boolean;
+  /** SHA3-256 of the whole file, hex: compare it with the catalog's `sha3`. */
+  sha3: string | null;
+  header_hash: string | null;
+  manifest_sha3: string | null;
+  component_size: number | null;
+  size: number;
+  errors: RegistryError[];
+}
+
+type Bytes = Uint8Array | ArrayBuffer | ArrayBufferView | Blob;
+
+/** Verifies `catalog.json` (exact bytes) and `catalog.json.sig` against the pinned key (base64url)
+ * whose id the catalog names. `now`: Unix seconds or a Date (default: this device's clock).
+ * `seen`: what an earlier success returned for this registry, so a rollback is refused. */
+export function verifyCatalog(
+  bytes: Bytes,
+  signature: string | Uint8Array,
+  pinnedKeys: string | string[],
+  options?: { now?: number | Date; seen?: CatalogSeen | null },
+): Promise<CatalogVerification>;
+/** Verifies the catalog, then `history/<appId>.json` against the hash it lists. */
+export function verifyHistory(
+  catalogBytes: Bytes,
+  signature: string | Uint8Array,
+  pinnedKeys: string | string[],
+  appId: string,
+  historyBytes: Bytes,
+  options?: { now?: number | Date },
+): Promise<HistoryVerification>;
+/** What a `.zbot` file says, whether it is signed, and whether it passes the registry's checks. */
+export function inspectPackage(bytes: Bytes): Promise<PackageInspection>;
+/** The id of a base64url public key, as a bot card's `source.registry_id` names it. */
+export function registryKeyId(key: string): Promise<{ ok: boolean; id: string | null; errors: RegistryError[] }>;
 
 export interface CommandOptionData {
   type: number;

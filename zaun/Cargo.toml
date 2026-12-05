@@ -1,6 +1,6 @@
 [package]
 name = "zaun-client"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A Zaun community client over SimpleX: join, post, moderate and cache communities, in the spirit of discord.js"
@@ -14,7 +14,13 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "f92f7fe1c019cdda0fd4e59eecd857b096211f51" }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "73332ded678240c1c4e417501d25a883015e100d" }
+# Bot registries (AGPL-3.0-only): catalog, history and package checks for `verifyCatalog`,
+# `verifyHistory` and `inspectPackage`. `zaun-registry-wasm` holds the reports the registry's
+# own browser verifier gives, so the app and the marketplace say the same thing. No `net`:
+# the client brings its own bytes.
+zaun-registry = { git = "https://github.com/zaunchat/zaun-registry", rev = "c8818a67bba09206e8e28baf26d19f1c48c537e0", default-features = false }
+zaun-registry-wasm = { git = "https://github.com/zaunchat/zaun-registry", rev = "c8818a67bba09206e8e28baf26d19f1c48c537e0" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -41,8 +47,8 @@ js-sys = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = "3"
-zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "f92f7fe1c019cdda0fd4e59eecd857b096211f51" }
-zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "f92f7fe1c019cdda0fd4e59eecd857b096211f51" }
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "73332ded678240c1c4e417501d25a883015e100d" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "73332ded678240c1c4e417501d25a883015e100d" }
 
 [lints.rust]
 unsafe_code = "deny"

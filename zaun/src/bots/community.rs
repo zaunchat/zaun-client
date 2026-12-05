@@ -59,6 +59,7 @@ impl Community {
             package,
             grants,
             role_position,
+            source: None,
         };
         self.client.command(self.id, None, body)
     }
@@ -74,6 +75,7 @@ impl Community {
             bot::Update {
                 bot_id: bot,
                 package,
+                source: None,
             },
         )
     }

@@ -7,6 +7,7 @@ mod events;
 mod interaction;
 mod message;
 mod respond;
+mod source;
 
 pub use events::{EphemeralReply, InteractionFailure, ModalOpen, Suggestions};
 pub use interaction::Interaction;

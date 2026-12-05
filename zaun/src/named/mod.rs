@@ -53,4 +53,20 @@ mod tests {
         assert!(super::named("signal.typing", json!({}), c, None).is_err());
         assert!(super::named("no.such", json!({}), c, None).is_err());
     }
+
+    #[test]
+    fn bot_install_and_update_carry_a_registry_source() {
+        let c = CommunityId::from_bytes([1; 32]);
+        let (pkg, catalog) = ("Kc9vQ1uN2mR8sT0pW4yZ6A", "Ab9vQ1uN2mR8sT0pW4yZ6A");
+        let source = json!({ "catalog": catalog, "signature": "A".repeat(4_499) });
+        let install = json!({ "package": pkg, "source": source });
+        assert!(super::named("bot.install", install, c, None).is_ok());
+        let update = json!({ "bot_id": pkg, "package": pkg, "source": source });
+        assert!(super::named("bot.update", update, c, None).is_ok());
+        // The source is read, not dropped: the protocol's rules for it apply.
+        let same = json!({ "package": pkg, "source": { "catalog": pkg, "signature": "A" } });
+        assert!(super::named("bot.install", same, c, None).is_err());
+        let blank = json!({ "package": pkg, "source": { "catalog": catalog, "signature": " " } });
+        assert!(super::named("bot.install", blank, c, None).is_err());
+    }
 }

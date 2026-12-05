@@ -153,6 +153,26 @@ other participants.
 
 A member's key is pinned the first time the client sees it; if a host later lists another key for that member, the participant is skipped with `VoiceEvent::KeyChanged`, and `member_key_fingerprint` gives people something to compare out of band.
 
+**Bots from a registry.** A registry publishes a signed `catalog.json` that lists its bots.
+`verifyCatalog`, `verifyHistory` and `inspectPackage` (JS) and `zaun_client::registry` (Rust)
+check a catalog against the registry keys your app pins, and check a `.zbot` file, with the
+registry's own rules. They return a report with `{ code, message, hint }` errors and never
+throw. To install, upload the package and the exact catalog bytes as attachments, then call
+`installBot(pkg, { source: { catalog, signature } })`. The host checks the catalog again with
+its own keys and records where the bot came from on its card (`source`). A card's
+`source.kind` says what the host found. Show an Official or Community mark only when its
+`source.registry_id` is also the key id your app pins (`registryKeyId`).
+
+```js
+const check = await verifyCatalog(catalogBytes, sigText, [pinnedKey], { seen });
+if (check.installable) {
+  const bot = check.catalog.bots.find((b) => b.app_id === appId);
+  // download bot.latest.stable.url, compare (await inspectPackage(bytes)).sha3 with its sha3,
+  // upload the package and the catalog bytes, then:
+  await community.installBot(pkg, { source: { catalog: catalogId, signature: sigText } });
+}
+```
+
 **Permissions are a preview.** `can` uses the same resolver as the host, applied to the
 cache. Use it to hide buttons a member can't use. The host always has the final say: the cache
 doesn't see lockdowns or newcomer rules.

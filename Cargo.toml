@@ -82,6 +82,10 @@ members = [".", "zaun"]
 [patch."https://github.com/zaunchat/zaun-client"]
 simplex-client = { path = "." }
 
+# zaun-community and zaun-registry are pinned by commit in zaun/Cargo.toml. Every
+# zaun-community crate names the commit zaun-registry's own protocol dependency names, so the
+# graph holds one protocol crate.
+
 [lints.rust]
 unsafe_code = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }

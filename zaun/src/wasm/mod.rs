@@ -7,6 +7,7 @@ mod convert;
 mod presence;
 mod reader;
 mod reader_open;
+mod registry;
 mod shared;
 mod timer;
 mod typing;
@@ -14,3 +15,6 @@ mod voice;
 
 pub use client::ZaunClient;
 pub use reader::RawAttachmentReader;
+pub use registry::{
+    registry_inspect_package, registry_key_id, registry_verify_catalog, registry_verify_history,
+};

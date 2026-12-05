@@ -67,6 +67,8 @@ mod objects;
 mod perms;
 mod pins;
 pub mod presence;
+// Bot registries: catalog, history and package checks for apps.
+pub mod registry;
 mod store;
 mod sx;
 mod typing;
@@ -89,6 +91,9 @@ mod events_tests;
 mod perf_tests;
 #[cfg(test)]
 mod presence_tests;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod registry_tests;
 #[cfg(test)]
 mod typing_tests;
 
