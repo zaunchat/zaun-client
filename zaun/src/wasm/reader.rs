@@ -119,7 +119,7 @@ impl RawAttachmentReader {
         &self,
         offset: f64,
         length: f64,
-        #[wasm_bindgen(unchecked_param_type = "AbortSignal")] signal: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "AbortSignal")] signal: Option<JsValue>,
     ) -> js_sys::Promise {
         if !(offset.is_finite() && length.is_finite() && offset >= 0.0 && length >= 0.0) {
             return js_sys::Promise::reject(&failure("bad_argument", "not a byte range"));
