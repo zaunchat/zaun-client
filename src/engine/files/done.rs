@@ -98,6 +98,7 @@ impl<A: AgentPort> Engine<A> {
         job: u64,
         result: Result<PathBuf, String>,
     ) -> Result<()> {
+        self.files.streamed.remove(&key);
         if !self.files.finish(key, job) {
             // Cancelled, or an older run: the copy it made is not wanted.
             if let Ok(p) = result

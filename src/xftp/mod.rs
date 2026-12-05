@@ -42,6 +42,7 @@ mod safe_name;
 mod servers;
 mod session;
 mod signed_key;
+mod stream;
 #[cfg(test)]
 #[cfg(feature = "native")]
 pub(crate) mod tests;
@@ -99,6 +100,7 @@ pub use safe_name::claim_unique;
 pub use safe_name::safe_file_name;
 pub use servers::{FLUX, SIMPLEX, preset_servers};
 pub use session::{SessionEvent, XftpSession};
+pub use stream::{Checked, Failure, MemStream};
 pub use transmission::{decode_transmission, encode_transmission};
 #[cfg(feature = "native")]
 pub use upload::{UploadParams, upload};

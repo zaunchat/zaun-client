@@ -83,6 +83,14 @@ pub enum Request {
         chat: ChatRef,
         item: i64,
     },
+    /// `ReceiveFile`, read while it downloads instead of fetched whole: in a client that holds
+    /// files in memory (WebAssembly), the file's stream opens once its description is here.
+    /// Its result (`Received` or `Failed`) comes once every chunk went through the whole-file
+    /// checks. Elsewhere the download fails at once.
+    StreamFile {
+        chat: ChatRef,
+        item: i64,
+    },
     CancelFile {
         chat: ChatRef,
         item: i64,

@@ -44,6 +44,8 @@ pub(crate) mod tests;
 pub use agent_adapter::NativeAgent;
 pub use agent_port::{AgentEvent, AgentFailure, AgentMsgId, AgentPort, ConnId};
 pub use clock::{Clock, FakeClock, SystemClock};
+#[cfg(feature = "wasm")]
+pub use files::FileStream;
 pub use machine::Engine;
 #[cfg(feature = "native")]
 pub(crate) use requests::kind_of;

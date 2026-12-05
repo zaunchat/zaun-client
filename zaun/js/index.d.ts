@@ -1,8 +1,8 @@
 // zaun-client's JavaScript API (see api.mjs). Ids are base64url strings; data objects use the
 // protocol's snake_case names.
 
-import type { RawClient, SimplexClient } from "../pkg/web/zaun_client.js";
-export { RawClient, SimplexClient };
+import type { RawAttachmentReader, RawClient, SimplexClient } from "../pkg/web/zaun_client.js";
+export { RawAttachmentReader, RawClient, SimplexClient };
 
 /** presence: what a member is doing (specification §10.5). */
 export interface Activity {
@@ -572,6 +572,32 @@ export class Attachment {
   readonly contentType: string;
   /** The bytes, checked against the attachment's size and SHA3-256. */
   download(): Promise<Uint8Array>;
+  /** The file to read while it downloads, once its first chunk is here and the file's length
+   * is the attachment's. The host's download permission and limits apply as for `download`. */
+  open(): Promise<AttachmentReader>;
+}
+
+/** An attachment read while it downloads. Every byte a read gives is plaintext of a chunk
+ * whose SHA-256 the file's description (sent by the host over the post-quantum connection)
+ * named. The attachment's own SHA3-256, and XFTP's whole-file digest and tag, are checked
+ * once every chunk was read in order: `verified()`. */
+export class AttachmentReader {
+  readonly attachment: Attachment;
+  readonly raw: RawAttachmentReader;
+  /** The attachment's size in bytes. */
+  readonly size: number;
+  /** Up to `length` bytes from `offset`: fewer when the range runs past what is downloaded,
+   * none at the end. Waits for the first chunk the range needs. `signal` gives it up
+   * (`aborted`); a failed check rejects with `mismatch`, a closed reader with `closed`. */
+  read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
+  /** Resolves once every chunk went through the whole-file checks and the file's size and
+   * SHA3-256 are the attachment's; rejects with `mismatch` (and fails every read after) when
+   * not, or with why the download stopped. */
+  verified(): Promise<void>;
+  /** Encrypted bytes fetched so far (again after an eviction) and of the whole file. */
+  progress(): { fetched: number; total: number };
+  /** Stops the download; waiting and later reads reject with `closed`. */
+  close(): void;
 }
 
 export class Message {

@@ -8,5 +8,7 @@ mod upload_chunk;
 mod upload_stage;
 
 pub use download::{Fetched, MemDownload};
+pub(super) use download_finish::check;
+pub(super) use step::Tries;
 pub use step::{Answer, Call, Step};
 pub use upload::MemUpload;

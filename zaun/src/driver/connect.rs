@@ -7,7 +7,7 @@ use zaun_community_protocol::command::sync::SnapshotPart;
 
 use super::answers::snapshot_body;
 use super::run::Driver;
-use super::state::{Link, Pending, Purpose, Request, Waiter};
+use super::state::{Delivery, Link, Pending, Purpose, Request, Waiter};
 use crate::budget::TEXT_BUDGET;
 use crate::error::Error;
 
@@ -111,7 +111,12 @@ impl Driver {
                 attachment,
                 dest,
                 reply,
-            } => self.expect(community, *attachment, dest, reply),
+            } => self.expect(community, *attachment, Delivery::File { dest, reply }),
+            Request::ExpectStream {
+                community,
+                attachment,
+                reply,
+            } => self.expect(community, *attachment, Delivery::Stream(reply)),
             Request::Forget(id) => self.forget(id),
             Request::Follow {
                 community,

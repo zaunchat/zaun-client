@@ -7,3 +7,4 @@ mod mem;
 mod native_limits;
 mod rig;
 mod session;
+mod stream;

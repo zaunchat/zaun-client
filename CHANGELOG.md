@@ -6,6 +6,45 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Since zaun-v0.4.0 (unreleased)
+
+#### Added
+
+- Attachments read while they download (WebAssembly: browsers, Node.js, Bun). JS
+  `client.raw.openAttachment(community, channel, attachment)` and `attachment.open()` resolve,
+  once the first chunk is here and the file's length is the attachment's, with a reader:
+  `size`, `read(offset, length, signal?)` (up to `length` bytes, fewer past what is
+  downloaded, none at the end), `verified()`, `progress()` and `close()`. Only the chunks a
+  read needs are fetched first, then a few past the last read, then the rest in order for the
+  whole-file checks, so a video's index at the end of the file is read without the middle. At
+  most 16 MiB of chunks are held per reader, one connection each, four readers at once beside
+  the ordinary transfers; the host's `attachment.download` permission and limits apply as for
+  `download`. A reader also lifts the 64 MiB in-memory limit that whole downloads have.
+- simplex-client: `Request::StreamFile { chat, item }` (`ReceiveFile` read while it
+  downloads), `xftp::MemStream` (the sans-I/O reader: `read`, `release`, `next_call`,
+  `on_answer`, `verdict`), `xftp::{Checked, Failure}`, `crypto::sb_xor_at` (the secretbox
+  keystream at any offset), `engine::FileStream` and `wasm::Client::file_stream` (WebAssembly),
+  and `Transfers::stream`, which fails at once unless a transfer layer provides it (the
+  threads build has none: a streamed download fails with "not available in this build").
+
+#### Integrity
+
+What a read returns is the plaintext of XFTP chunks whose SHA-256 the file description names,
+checked before any byte is used. The description comes from the host over the post-quantum
+connection, as does the attachment's `sha3_256`; a file server or the network cannot change a
+chunk without a SHA-256 second preimage, and XSalsa20 decryption at an offset is a keystream
+XOR, so a checked chunk decrypts to exactly what the description's author encrypted. The
+whole-file checks (the SHA-512 of the encrypted file, its Poly1305 tag, the declared length,
+and the content's SHA3-256 against the attachment's) need every chunk in order; they run as
+the chunks arrive, and `verified()` settles with them. Until then, bytes read are bound to the
+host's description but not yet to the attachment's hash: a host whose description and
+attachment disagree is caught only at the end, when every read after fails with `mismatch`. An
+application that must not act on such bytes waits for `verified()` (as `download` does).
+
+#### Changed
+
+- **Breaking (Rust):** `types::Request` has a new variant, `StreamFile`.
+
 ### zaun-client 0.4.0 (zaun-v0.4.0, 2026-12-05: the `zaun` crate and its JS package, since zaun-v0.3.0)
 
 Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).

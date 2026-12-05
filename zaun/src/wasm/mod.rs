@@ -5,9 +5,11 @@
 mod client;
 mod convert;
 mod presence;
+mod reader;
 mod shared;
 mod timer;
 mod typing;
 mod voice;
 
 pub use client::ZaunClient;
+pub use reader::RawAttachmentReader;

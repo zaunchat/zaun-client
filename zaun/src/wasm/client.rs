@@ -859,6 +859,65 @@ impl ZaunClient {
         })
     }
 
+    /// Opens one of a message's `attachments` to read while it downloads, and resolves with a
+    /// `RawAttachmentReader` once its first chunk is here and the file's length is the
+    /// attachment's. Each read is plaintext of chunks checked against the file's description
+    /// (sent by the host over this connection); `verified()` settles once every chunk went
+    /// through the whole-file checks and the file's size and SHA3-256 are the attachment's.
+    /// The host's `attachment.download` permission and limits apply as for `download`.
+    #[wasm_bindgen(
+        js_name = openAttachment,
+        unchecked_return_type = "Promise<RawAttachmentReader>"
+    )]
+    pub fn open_attachment(
+        &self,
+        community: &str,
+        channel: &str,
+        attachment: JsValue,
+    ) -> js_sys::Promise {
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
+        let (c, ch) = match target {
+            Ok(t) => t,
+            Err(e) => return rejected(&e),
+        };
+        let a: command::object::Attachment = match serde_json::from_value(from_js(&attachment)) {
+            Ok(a) => a,
+            Err(_) => return rejected(&failure("bad_argument", "not an attachment")),
+        };
+        let shared = Rc::clone(&self.shared);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let id = a.attachment_id;
+            // Unbounded: the driver answers twice at most and never waits on it.
+            let (tx, rx) = crossbeam_channel::unbounded();
+            shared.tell_driver(Request::ExpectStream {
+                community: c,
+                attachment: Box::new(a.clone()),
+                reply: tx,
+            });
+            let body = command::attachment::Download { attachment_id: id };
+            let checked = match shared.command(c, Some(ch), body).await {
+                Ok(h) if h.size == a.size && h.sha3_256 == a.sha3_256 => Ok(()),
+                Ok(_) => Err(error(&Error::Transfer(
+                    "the host's attachment differs from the message's",
+                ))),
+                Err(e) => Err(e),
+            };
+            let got = match checked {
+                Ok(()) => {
+                    let poll = super::reader::opened(&shared, rx, a);
+                    let wait = shared.transfer_timeout_ms;
+                    JsFuture::from(shared.watch(poll, wait, "the attachment's first chunk")).await
+                }
+                Err(e) => Err(e),
+            };
+            if got.is_err() {
+                shared.tell_driver(Request::Forget(id));
+            }
+            got
+        })
+    }
+
     /// Joins the voice channel `channel` and resolves with its `Voice` once the stay began.
     /// `options`: `track` (a `MediaStreamTrack` of audio to send; `voice.setTrack` later),
     /// `selfMute`, `selfDeaf`, and `allowDirect` (a direct path, where the host allows one: it

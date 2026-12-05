@@ -40,6 +40,7 @@ pub use random::{fill_random, random_array, random_vec};
 pub use sb_chain::{sbc_hkdf, sbc_init};
 pub use sb_stream::{
     SbState, sb_open_tail_tag, sb_open_tail_tag_no_pad, sb_seal_tail_tag, sb_seal_tail_tag_no_pad,
+    sb_xor_at,
 };
 pub use secretbox::{
     CbNonce, SbKey, box_key, crypto_box, crypto_box_open, sb_decrypt, sb_decrypt_no_pad,

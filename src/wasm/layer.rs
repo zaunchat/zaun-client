@@ -171,6 +171,15 @@ impl Client {
         core.as_ref()?.files.mem.take(path)
     }
 
+    /// The stream of the file of message `item` in `chat`, read while it downloads, once
+    /// `Request::StreamFile` opened it and until it is closed or fails.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn file_stream(&self, chat: ChatRef, item: i64) -> Option<crate::engine::FileStream> {
+        let core = self.shared.core.try_borrow().ok()?;
+        core.as_ref()?.files.stream(chat, item)
+    }
+
     /// Runs `f` on the bytes of a file in memory, which stay there.
     #[doc(hidden)]
     pub fn files_with<R>(&self, path: &Path, f: impl FnOnce(&[u8]) -> R) -> Option<R> {

@@ -10,4 +10,7 @@ pub use pool::FileRunner;
 
 #[cfg(test)]
 #[cfg(feature = "native")]
+mod stream_tests;
+#[cfg(test)]
+#[cfg(feature = "native")]
 mod tests;

@@ -27,8 +27,8 @@ pub(super) enum Input {
 
 /// A promise waiting for the driver's answer.
 pub(super) struct Waiting {
-    /// The answer, once the driver sent it; `None` while it has not.
-    pub(super) poll: Box<dyn FnMut() -> Option<Result<JsValue, Error>>>,
+    /// The answer (or the JS error), once it is here; `None` while it is not.
+    pub(super) poll: Box<dyn FnMut() -> Option<Result<JsValue, JsValue>>>,
     pub(super) resolve: js_sys::Function,
     pub(super) reject: js_sys::Function,
     /// Wall ms after which it fails with `timeout`.
@@ -146,9 +146,9 @@ impl Shared {
             return promise;
         };
         let poll = Box::new(move || match rx.try_recv() {
-            Ok(r) => Some(r.and_then(&done)),
+            Ok(r) => Some(r.and_then(&done).map_err(|e| error(&e))),
             Err(crossbeam_channel::TryRecvError::Empty) => None,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => Some(Err(Error::Closed)),
+            Err(crossbeam_channel::TryRecvError::Disconnected) => Some(Err(error(&Error::Closed))),
         });
         self.waiting.borrow_mut().push(Waiting {
             poll,
@@ -158,6 +158,33 @@ impl Shared {
             what,
         });
         self.requests.borrow_mut().push_back(make(tx));
+        self.run();
+        promise
+    }
+
+    /// A promise settled by `poll` on a later run (each input, or the timer while it waits),
+    /// rejected with `timeout` after `wait_ms`.
+    pub(super) fn watch(
+        &self,
+        poll: Box<dyn FnMut() -> Option<Result<JsValue, JsValue>>>,
+        wait_ms: i64,
+        what: &'static str,
+    ) -> js_sys::Promise {
+        if self.closed.get() {
+            return js_sys::Promise::reject(&error(&Error::Closed));
+        }
+        let mut parts = None;
+        let promise = js_sys::Promise::new(&mut |resolve, reject| parts = Some((resolve, reject)));
+        let Some((resolve, reject)) = parts else {
+            return promise;
+        };
+        self.waiting.borrow_mut().push(Waiting {
+            poll,
+            resolve,
+            reject,
+            deadline: wall_ms().saturating_add(wait_ms),
+            what,
+        });
         self.run();
         promise
     }
@@ -366,7 +393,7 @@ impl Shared {
             while i < waiting.len() {
                 let w = &mut waiting[i];
                 let result = (w.poll)()
-                    .or_else(|| (w.deadline <= now).then_some(Err(Error::Timeout(w.what))));
+                    .or_else(|| (w.deadline <= now).then(|| Err(error(&Error::Timeout(w.what)))));
                 match result {
                     Some(r) => done.push((waiting.swap_remove(i), r)),
                     None => i += 1,
@@ -377,7 +404,7 @@ impl Shared {
             // A promise's own functions do not throw.
             let _ = match r {
                 Ok(v) => w.resolve.call1(&JsValue::NULL, &v),
-                Err(e) => w.reject.call1(&JsValue::NULL, &error(&e)),
+                Err(e) => w.reject.call1(&JsValue::NULL, &e),
             };
         }
     }

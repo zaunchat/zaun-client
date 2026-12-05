@@ -30,11 +30,11 @@ pub type Answer = Result<(Response, Vec<u8>), XftpError>;
 /// Tries of the command in hand. A driver drops its connection to the server after a
 /// temporary failure, so each try is on a fresh one, as `Pool::run` does.
 #[derive(Default)]
-pub(super) struct Tries(usize);
+pub(in crate::xftp) struct Tries(usize);
 
 impl Tries {
     /// Whether `e` leaves another try of the same command on the same server.
-    pub(super) fn again(&mut self, e: &XftpError) -> bool {
+    pub(in crate::xftp) fn again(&mut self, e: &XftpError) -> bool {
         if !e.is_temporary() {
             return false;
         }
@@ -42,7 +42,7 @@ impl Tries {
         self.0 < ATTEMPTS
     }
 
-    pub(super) fn reset(&mut self) {
+    pub(in crate::xftp) fn reset(&mut self) {
         self.0 = 0;
     }
 }

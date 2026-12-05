@@ -81,6 +81,7 @@ impl<A: AgentPort> Engine<A> {
             }
             Request::DeleteUpload { name } => self.delete_upload(&name),
             Request::ReceiveFile { chat, item } => self.receive_file(chat, item),
+            Request::StreamFile { chat, item } => self.stream_file(chat, item),
             Request::CancelFile { chat, item } => self.cancel_file(chat, item),
             Request::OpenFile { chat, item } => self.open_file(chat, item),
             Request::LocateFile { chat, item, tag } => self.locate_file(chat, item, tag),

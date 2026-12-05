@@ -41,6 +41,17 @@ impl<A: AgentPort> Engine<A> {
         self.begin_download(FileKey::of(chat, item), rec, size)
     }
 
+    /// [`receive_file`](Self::receive_file), read while it downloads.
+    pub(crate) fn stream_file(&mut self, chat: ChatRef, item: i64) -> Result<()> {
+        let key = FileKey::of(chat, item);
+        self.files.streamed.insert(key);
+        let started = self.receive_file(chat, item);
+        if started.is_err() {
+            self.files.streamed.remove(&key);
+        }
+        started
+    }
+
     /// Starts the fetch of a complete description. A server the user's list does not know
     /// leaves the file offered (`relaysNotApproved`) and says so.
     pub(super) fn begin_download(
@@ -83,7 +94,11 @@ impl<A: AgentPort> Engine<A> {
             max_size: cap(size),
             cancel,
         };
-        self.files.transfers.download(req, self.jobs.tx.clone());
+        if self.files.streamed.contains(&key) {
+            self.files.transfers.stream(req, self.jobs.tx.clone());
+        } else {
+            self.files.transfers.download(req, self.jobs.tx.clone());
+        }
         Ok(())
     }
 

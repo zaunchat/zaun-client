@@ -28,6 +28,8 @@ mod shared_send;
 mod shared_upload;
 mod state;
 mod store;
+#[cfg(any(feature = "wasm", test))]
+mod stream;
 mod tagged;
 pub(crate) mod transfers;
 mod uploaded;
@@ -50,6 +52,8 @@ pub use queued::queue;
 pub use runner::FileRunner;
 pub use send::FileMeta;
 pub use store::{DiskFiles, FileStore};
+#[cfg(feature = "wasm")]
+pub use stream::FileStream;
 pub use transfers::{FileDone, FileKey, Transfers};
 pub(crate) use uploaded::descr_parts;
 
@@ -84,6 +88,10 @@ pub struct Files {
     /// number. Eviction: an entry leaves when its job's result arrives or the upload is
     /// dropped; none survives a restart.
     pub(crate) shared: HashMap<i64, String>,
+    /// Received files to read while they download (`Request::StreamFile`) rather than fetch
+    /// whole. Eviction: an entry leaves when its download's result arrives or it is
+    /// cancelled; none survives a restart.
+    pub(crate) streamed: HashSet<FileKey>,
     next_job: u64,
     next_shared: i64,
 }
@@ -106,6 +114,7 @@ impl Default for Files {
             active: HashMap::new(),
             tags: HashMap::new(),
             shared: HashMap::new(),
+            streamed: HashSet::new(),
             next_job: 0,
             next_shared: 0,
         }

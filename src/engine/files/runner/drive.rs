@@ -21,7 +21,8 @@ impl Job {
     /// Moves the job as far as it goes without the network; its result once it is over.
     pub(super) fn drive(&mut self, cx: &mut Ctx<'_>) -> Option<FileDone> {
         loop {
-            if self.is_cancelled() {
+            self.tell_verdict();
+            if self.is_cancelled() || self.abandoned() {
                 return Some(self.finish(Err(XftpError::Cancelled), cx.mem));
             }
             if let Some(e) = self.failed.take() {
@@ -29,8 +30,18 @@ impl Job {
             }
             if self.call.is_none() {
                 match self.work.next_step() {
-                    Ok(Step::Call(call)) => self.call = Some((call, false)),
-                    Ok(Step::Done(out)) => return Some(self.finish(Ok(out), cx.mem)),
+                    Ok(Some(Step::Call(call))) => self.call = Some((call, false)),
+                    Ok(None) => {
+                        // A stream between reads: its connection goes once nothing is left
+                        // to check, and is dialled again for a read that needs it.
+                        if self.settled()
+                            && let Some(link) = self.link.take()
+                        {
+                            link.close();
+                        }
+                        return None;
+                    }
+                    Ok(Some(Step::Done(out))) => return Some(self.finish(Ok(out), cx.mem)),
                     Err(e) => return Some(self.finish(Err(e), cx.mem)),
                 }
             }

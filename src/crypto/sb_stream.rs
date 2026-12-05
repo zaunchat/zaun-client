@@ -1,5 +1,5 @@
 //! Streaming secretbox: any segmentation gives the one-shot result; tag-last helpers for files (Crypto/Lazy.hs `sbInit`, `sbEncryptChunk`, `sbEncryptTailTag`).
-use cipher::{KeyIvInit, StreamCipher};
+use cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
 use salsa20::XSalsa20;
 use subtle::ConstantTimeEq;
 
@@ -46,6 +46,33 @@ impl SbState {
     pub fn tag(self) -> [u8; TAG_LEN] {
         self.auth.finalize()
     }
+}
+
+/// [`SbState`]'s keystream from data byte `pos` on, applied to `buf`: XSalsa20 is seekable, so
+/// a file's bytes decrypt in any order. Nothing is authenticated here: the caller must have
+/// checked these ciphertext bytes another way (an XFTP chunk's SHA-256 from its description).
+///
+/// # Errors
+/// `pos` beyond the cipher's 2^70-byte stream.
+pub fn sb_xor_at(
+    key: &SbKey,
+    nonce: &CbNonce,
+    pos: u64,
+    buf: &mut [u8],
+) -> Result<(), CryptoError> {
+    let mut cipher = XSalsa20::new(
+        &(*box_key(key.as_bytes())).into(),
+        &(*nonce.as_bytes()).into(),
+    );
+    // The first 32 bytes keyed Poly1305, so data byte 0 is keystream byte 32.
+    let at = pos
+        .checked_add(32)
+        .ok_or(CryptoError::BadKey("stream position"))?;
+    cipher
+        .try_seek(at)
+        .map_err(|_| CryptoError::BadKey("stream position"))?;
+    cipher.apply_keystream(buf);
+    Ok(())
 }
 
 /// `sbEncryptTailTagNoPad`: `ciphertext || tag`.

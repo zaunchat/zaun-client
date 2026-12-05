@@ -8,6 +8,8 @@ use crate::xftp::description::FileDescription;
 pub enum FileJob {
     Upload(UploadReq),
     Download(DownloadReq),
+    /// A download read while it runs ([`FileStream`](super::FileStream)).
+    Stream(DownloadReq),
 }
 
 /// The engine's end; the runner holds the receiver.
@@ -34,6 +36,14 @@ impl Transfers for QueuedTransfers {
     fn download(&mut self, req: DownloadReq, tx: Sender<JobDone>) {
         let (key, job) = (req.key, req.job);
         if self.tx.send((FileJob::Download(req), tx.clone())).is_err() {
+            let result = Err("no file runner".to_owned());
+            let _ = tx.send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
+        }
+    }
+
+    fn stream(&mut self, req: DownloadReq, tx: Sender<JobDone>) {
+        let (key, job) = (req.key, req.job);
+        if self.tx.send((FileJob::Stream(req), tx.clone())).is_err() {
             let result = Err("no file runner".to_owned());
             let _ = tx.send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
         }

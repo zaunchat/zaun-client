@@ -10,7 +10,7 @@ use super::download::{Fetched, MemDownload};
 use super::step::Step;
 
 /// What a description must be before anything is fetched for it.
-pub(super) fn check(fd: &FileDescription, limit: u64) -> Result<(), XftpError> {
+pub(in crate::xftp) fn check(fd: &FileDescription, limit: u64) -> Result<(), XftpError> {
     if fd.party != Party::Recipient {
         return Err(XftpError::Description(
             "a recipient description is needed to download".into(),

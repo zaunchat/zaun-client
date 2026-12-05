@@ -5,6 +5,8 @@ use crossbeam_channel::{Receiver, Sender};
 
 use super::super::mem_files::MemFiles;
 use super::super::queued::FileJob;
+use super::super::stream::FileStream;
+use super::super::transfers::{FileDone, FileKey};
 use super::drive::Ctx;
 use super::job::Job;
 use crate::engine::jobs::JobDone;
@@ -12,6 +14,9 @@ use crate::smp::{Dialer, PipeId, PipeInput};
 
 /// Transfers running at once, like the native worker threads; each holds one connection.
 const WORKERS: usize = 2;
+/// Files read while they download, at once, besides the transfers; each holds one connection
+/// while it fetches.
+const STREAMS: usize = 4;
 /// Pipe ids above this are the runner's; the relay pool counts up from 1 and never gets here.
 pub(super) const FILE_PIPES: PipeId = 1 << 48;
 
@@ -19,7 +24,8 @@ pub struct FileRunner {
     jobs: Receiver<(FileJob, Sender<JobDone>)>,
     /// Waiting their turn; bounded by the engine, which starts at most `files::MAX_ACTIVE`.
     waiting: VecDeque<(FileJob, Sender<JobDone>)>,
-    /// At most `WORKERS`; a job leaves when it posts its result.
+    /// At most `WORKERS` transfers and `STREAMS` streams; a transfer leaves when it posts its
+    /// result, a stream when it is closed or fails.
     running: Vec<Job>,
     dialer: Box<dyn Dialer>,
     next_pipe: PipeId,
@@ -68,8 +74,11 @@ impl FileRunner {
 
     /// New transfers start, deadlines pass, due connections are dialled.
     pub fn tick(&mut self, now: u64) {
-        while let Ok(job) = self.jobs.try_recv() {
-            self.waiting.push_back(job);
+        while let Ok((job, tx)) = self.jobs.try_recv() {
+            match job {
+                FileJob::Stream(_) => self.start_stream(job, tx),
+                FileJob::Upload(_) | FileJob::Download(_) => self.waiting.push_back((job, tx)),
+            }
         }
         for job in &mut self.running {
             if let Some(link) = &mut job.link {
@@ -89,6 +98,31 @@ impl FileRunner {
             }
         }
         self.settle(now);
+    }
+
+    /// The stream of `key`'s file while it is open.
+    #[must_use]
+    pub fn stream(&self, key: FileKey) -> Option<FileStream> {
+        (self.running.iter().filter_map(Job::stream))
+            .find(|(k, _)| *k == key)
+            .map(|(_, s)| s.clone())
+    }
+
+    /// A stream starts at once, in a place of its own, so a long read never holds up transfers.
+    fn start_stream(&mut self, job: FileJob, tx: Sender<JobDone>) {
+        let open = self.running.iter().filter(|j| j.stream().is_some()).count();
+        if open >= STREAMS {
+            if let FileJob::Stream(req) = job {
+                let (key, job) = (req.key, req.job);
+                let result = Err("too many files are being read at once".to_owned());
+                let _ = tx.send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
+            }
+            return;
+        }
+        match Job::start(job, tx.clone(), &self.mem) {
+            Ok(job) => self.running.push(job),
+            Err(done) => drop(tx.send(JobDone::File(done))), // the engine is gone
+        }
     }
 
     /// When `tick` next has work, if ever.
@@ -112,6 +146,9 @@ impl FileRunner {
             if let Some(link) = job.link.take() {
                 link.close();
             }
+            if let Some((_, stream)) = job.stream() {
+                stream.close();
+            }
         }
         self.waiting.clear();
     }
@@ -120,7 +157,7 @@ impl FileRunner {
     /// post their results and make room.
     fn settle(&mut self, now: u64) {
         loop {
-            while self.running.len() < WORKERS
+            while self.running.iter().filter(|j| j.stream().is_none()).count() < WORKERS
                 && let Some((job, tx)) = self.waiting.pop_front()
             {
                 match Job::start(job, tx.clone(), &self.mem) {

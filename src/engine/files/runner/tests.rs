@@ -55,19 +55,19 @@ impl Dialer for Direct {
     }
 }
 
-struct Rig {
-    runner: FileRunner,
+pub(super) struct Rig {
+    pub(super) runner: FileRunner,
     wires: Wires,
-    tx: crossbeam_channel::Sender<JobDone>,
+    pub(super) tx: crossbeam_channel::Sender<JobDone>,
     rx: Receiver<JobDone>,
-    transfers: crate::engine::files::queued::QueuedTransfers,
+    pub(super) transfers: crate::engine::files::queued::QueuedTransfers,
     mem: MemFiles,
     now: u64,
     source: PathBuf,
 }
 
 impl Rig {
-    fn new(fake: &Arc<Fake>, limit: u64) -> Self {
+    pub(super) fn new(fake: &Arc<Fake>, limit: u64) -> Self {
         let wires = Wires::default();
         let dialer = Direct {
             fake: Arc::clone(fake),
@@ -93,6 +93,16 @@ impl Rig {
     fn until_done(&mut self) -> (FileDone, Vec<u8>) {
         let mut seen = Vec::new();
         for _ in 0..5_000 {
+            if let Some(done) = self.turn(&mut seen) {
+                return (done, seen);
+            }
+        }
+        panic!("the transfer never ended");
+    }
+
+    /// One round of moving bytes; a job's end, if one was reported.
+    pub(super) fn turn(&mut self, seen: &mut Vec<u8>) -> Option<FileDone> {
+        {
             self.now += 1;
             self.runner.tick(self.now);
             let ids: Vec<(PipeId, bool)> = self.wires.borrow().iter().map(|w| (w.0, w.2)).collect();
@@ -116,14 +126,14 @@ impl Rig {
             while let Ok(JobDone::File(done)) = self.rx.try_recv() {
                 match done {
                     FileDone::Progress { percent, .. } => seen.push(percent),
-                    other => return (other, seen),
+                    other => return Some(other),
                 }
             }
         }
-        panic!("the transfer never ended");
+        None
     }
 
-    fn upload(
+    pub(super) fn upload(
         &mut self,
         fake: &Fake,
         content: &[u8],

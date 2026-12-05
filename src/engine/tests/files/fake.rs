@@ -23,6 +23,8 @@ pub struct Script {
     pub save_as: String,
     pub uploads: Vec<FileKey>,
     pub downloads: Vec<FileKey>,
+    /// Downloads to read while they run; they stay running until the test posts a result.
+    pub streams: Vec<FileKey>,
     /// The most bytes each download was allowed to fetch.
     pub max_sizes: Vec<u64>,
     pub flags: Vec<(FileKey, Arc<std::sync::atomic::AtomicBool>)>,
@@ -107,6 +109,15 @@ impl Transfers for Fake {
 
     fn delete_remote(&mut self, _sender: FileDescription) {
         self.with(|s| s.deleted += 1);
+    }
+
+    fn stream(&mut self, req: DownloadReq, _tx: Sender<JobDone>) {
+        self.with(|s| {
+            s.streams.push(req.key);
+            s.max_sizes.push(req.max_size);
+            s.jobs.push(req.job);
+            s.flags.push((req.key, req.cancel));
+        });
     }
 
     fn download(&mut self, req: DownloadReq, tx: Sender<JobDone>) {

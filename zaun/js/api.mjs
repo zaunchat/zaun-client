@@ -532,6 +532,40 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       );
       return got.bytes;
     }
+    /** The file to read while it downloads (WebAssembly in a browser, Node.js or Bun), once
+     * its first chunk is here. Close it when done. */
+    async open() {
+      const raw = await call(
+        this.client.raw.openAttachment(this.message.community.id, this.message.channel.id, this.data),
+      );
+      return new AttachmentReader(this, raw);
+    }
+  }
+
+  /** An attachment read while it downloads (`Attachment.open()`). Every byte a read gives
+   * comes from a chunk checked against the file's description; `verified()` settles once the
+   * whole file's size and SHA3-256 were checked against the attachment's. */
+  class AttachmentReader {
+    constructor(attachment, raw) {
+      this.attachment = attachment;
+      this.raw = raw;
+      this.size = raw.size;
+    }
+    /** Up to `length` bytes from `offset` (fewer past what is downloaded, none at the end). */
+    read(offset, length, signal) {
+      return call(this.raw.read(offset, length, signal));
+    }
+    /** Resolves once the whole file was checked; rejects (`mismatch`) when it does not match. */
+    verified() {
+      return call(this.raw.verified());
+    }
+    /** Encrypted bytes fetched so far, and of the whole file. */
+    progress() {
+      return this.raw.progress();
+    }
+    close() {
+      this.raw.close();
+    }
   }
 
   /** An embed on a message, as received. A picture is one of the message's attachments

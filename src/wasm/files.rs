@@ -7,7 +7,7 @@ use super::options::Transport;
 use super::shared::Shared;
 use super::socket::WsDialer;
 use super::tcp::TcpDialer;
-use crate::engine::files::{DEFAULT_LIMIT, FileRunner, MemFiles, queue};
+use crate::engine::files::{DEFAULT_LIMIT, FileKey, FileRunner, FileStream, MemFiles, queue};
 use crate::engine::{Engine, NativeAgent};
 use crate::smp::{Dialer, PipeId, PipeInput};
 use crate::types::model::ChatRef;
@@ -82,6 +82,11 @@ impl Files {
     pub(super) fn pump(&mut self, now: u64) {
         self.runner.tick(now);
         self.runner.flush(now);
+    }
+
+    /// The stream of a file read while it downloads (`Request::StreamFile`), while it is open.
+    pub(super) fn stream(&self, chat: ChatRef, item: i64) -> Option<FileStream> {
+        self.runner.stream(FileKey::of(chat, item))
     }
 
     /// In the clock `pump` takes.

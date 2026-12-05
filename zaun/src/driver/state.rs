@@ -69,6 +69,18 @@ pub(crate) enum Request {
         dest: PathBuf,
         reply: Sender<Result<PathBuf>>,
     },
+    /// [`Expect`](Self::Expect), read while it downloads: `reply` hears the host's chat
+    /// (friend) and the file's message once the offer is accepted, and then any failure
+    /// before the file's stream opens (WebAssembly only).
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(dead_code, reason = "only WebAssembly holds files in memory to stream")
+    )]
+    ExpectStream {
+        community: CommunityId,
+        attachment: Box<Attachment>,
+        reply: Sender<Result<(i64, i64)>>,
+    },
     /// Stop waiting for attachment `id` (its command was refused or timed out).
     Forget(AttachmentId),
     /// Follow `community` to the host the owner named, when no descriptor update arrived.
@@ -152,10 +164,21 @@ pub(crate) struct UploadWait {
 pub(crate) struct DownloadWait {
     pub(crate) friend: i64,
     pub(crate) attachment: Attachment,
-    pub(crate) dest: PathBuf,
-    pub(crate) reply: Sender<Result<PathBuf>>,
+    pub(crate) to: Delivery,
     /// The chat item, once the offer arrived and this client accepted it.
     pub(crate) item: Option<i64>,
+}
+
+/// Where an expected attachment goes.
+pub(crate) enum Delivery {
+    /// The whole file, checked, into `dest` (natively) or file memory.
+    File {
+        dest: PathBuf,
+        reply: Sender<Result<PathBuf>>,
+    },
+    /// Read while it downloads: its message once accepted, then a failure, if any (unbounded,
+    /// so the driver never blocks on it).
+    Stream(Sender<Result<(i64, i64)>>),
 }
 
 /// Why a new connection is being made.

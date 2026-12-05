@@ -1,4 +1,5 @@
 //! One transfer in the runner: its machine, the command in hand and the one connection it holds.
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,11 +8,12 @@ use crossbeam_channel::Sender;
 use super::super::mem_files::MemFiles;
 use super::super::outcome::{Throttle, recipients_for, upload_done};
 use super::super::queued::FileJob;
-use super::super::transfers::{FileDone, FileKey};
+use super::super::stream::{FileStream, STREAM_AHEAD, STREAM_CACHE};
+use super::super::transfers::{DownloadReq, FileDone, FileKey};
 use super::link::FileLink;
 use super::work::{Out, Work};
 use crate::engine::jobs::JobDone;
-use crate::xftp::{Call, MemDownload, MemUpload, XftpError};
+use crate::xftp::{Call, MemDownload, MemStream, MemUpload, XftpError};
 
 pub(super) struct Job {
     key: FileKey,
@@ -44,6 +46,19 @@ fn upload(req: &super::super::transfers::UploadReq, mem: &MemFiles) -> Result<Wo
     })
 }
 
+fn stream(req: &DownloadReq) -> Result<Work, XftpError> {
+    let machine = MemStream::new(&req.description, req.max_size, STREAM_CACHE, STREAM_AHEAD)?;
+    Ok(Work::Stream {
+        stream: FileStream::new(machine, Arc::clone(&req.cancel)),
+        told: false,
+    })
+}
+
+/// What a stream's file is called in the engine's records: it is never held whole anywhere.
+fn stream_path(key: FileKey) -> PathBuf {
+    PathBuf::from(format!("/stream/{}/{}", key.friend, key.item))
+}
+
 impl Job {
     /// The job, or at once its result when the transfer cannot start.
     pub(super) fn start(
@@ -73,6 +88,13 @@ impl Job {
                     }
                 }
             }
+            FileJob::Stream(req) => match stream(&req) {
+                Ok(work) => (req.key, req.job, req.cancel, work),
+                Err(e) => {
+                    let (key, job, result) = (req.key, req.job, Err(e.to_string()));
+                    return Err(FileDone::Downloaded { key, job, result });
+                }
+            },
         };
         Ok(Self {
             key,
@@ -91,6 +113,44 @@ impl Job {
 
     pub(super) fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// The stream this job fetches for, when it is one.
+    pub(super) fn stream(&self) -> Option<(FileKey, &FileStream)> {
+        match &self.work {
+            Work::Stream { stream, .. } => Some((self.key, stream)),
+            Work::Upload { .. } | Work::Download(_) => None,
+        }
+    }
+
+    /// Tells the engine a stream's whole-file verdict, once, as a download's result: the
+    /// stream goes on serving reads after it.
+    pub(super) fn tell_verdict(&mut self) {
+        let Work::Stream { stream, told } = &mut self.work else {
+            return;
+        };
+        if *told {
+            return;
+        }
+        let Some(verdict) = stream.verdict() else {
+            return;
+        };
+        *told = true;
+        let result = verdict.map(|_| stream_path(self.key)).map_err(|f| f.detail);
+        let (key, job) = (self.key, self.job);
+        let _ = self
+            .tx
+            .send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
+    }
+
+    /// A stream whose checks are done and that no reader holds any more: nothing will read it.
+    pub(super) fn abandoned(&self) -> bool {
+        matches!(&self.work, Work::Stream { stream, told: true } if stream.unread())
+    }
+
+    /// Whether the job has nothing more to fetch for now: a stream whose checks are done.
+    pub(super) fn settled(&self) -> bool {
+        matches!(&self.work, Work::Stream { told: true, .. })
     }
 
     /// The job's result for the engine; its link closes, and its file leaves memory or arrives.
@@ -122,6 +182,15 @@ impl Job {
                     Ok(Out::Uploaded(_)) => Err("an upload's result".to_owned()),
                     Err(e) => Err(e.to_string()),
                 };
+                FileDone::Downloaded { key, job, result }
+            }
+            (Work::Stream { stream, .. }, out) => {
+                let why = match out {
+                    Ok(_) => XftpError::Unexpected("a stream's end"),
+                    Err(e) => e,
+                };
+                stream.with(|m| m.fail(&why));
+                let result = Err(why.to_string());
                 FileDone::Downloaded { key, job, result }
             }
         }

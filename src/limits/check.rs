@@ -138,6 +138,7 @@ pub fn check(request: &Request) -> Result<(), Refusal> {
         | Request::CreateAddress
         | Request::DeleteAddress
         | Request::ReceiveFile { .. }
+        | Request::StreamFile { .. }
         | Request::CancelFile { .. }
         | Request::OpenFile { .. }
         | Request::LocateFile { .. }

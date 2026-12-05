@@ -1,8 +1,11 @@
 //! The transfer a job runs: an in-memory upload or download, behind one face.
 use std::path::PathBuf;
 
+use super::super::stream::FileStream;
 use crate::h2::Progress;
-use crate::xftp::{Answer, BLOCK_SIZE, Fetched, MemDownload, MemUpload, Step, Uploaded, XftpError};
+use crate::xftp::{
+    Answer, BLOCK_SIZE, Fetched, MemDownload, MemStream, MemUpload, Step, Uploaded, XftpError,
+};
 
 pub(super) enum Work {
     Upload {
@@ -13,6 +16,12 @@ pub(super) enum Work {
         source: PathBuf,
     },
     Download(Box<MemDownload>),
+    /// Read while it downloads; it never finishes by itself, only when closed or failed.
+    Stream {
+        stream: FileStream,
+        /// The engine heard the whole-file verdict.
+        told: bool,
+    },
 }
 
 pub(super) enum Out {
@@ -21,8 +30,9 @@ pub(super) enum Out {
 }
 
 impl Work {
-    pub(super) fn next_step(&mut self) -> Result<Step<Out>, XftpError> {
-        Ok(match self {
+    /// The next command, the result, or `None` while a stream waits for reads.
+    pub(super) fn next_step(&mut self) -> Result<Option<Step<Out>>, XftpError> {
+        Ok(Some(match self {
             Self::Upload { machine, .. } => match machine.next_step()? {
                 Step::Call(c) => Step::Call(c),
                 Step::Done(u) => Step::Done(Out::Uploaded(u)),
@@ -31,13 +41,18 @@ impl Work {
                 Step::Call(c) => Step::Call(c),
                 Step::Done(f) => Step::Done(Out::Fetched(f)),
             },
-        })
+            Self::Stream { stream, .. } => match stream.with(MemStream::next_call)? {
+                Some(c) => Step::Call(c),
+                None => return Ok(None),
+            },
+        }))
     }
 
     pub(super) fn on_answer(&mut self, answer: Answer) -> Result<(), XftpError> {
         match self {
             Self::Upload { machine, .. } => machine.on_answer(answer),
             Self::Download(machine) => machine.on_answer(answer),
+            Self::Stream { stream, .. } => stream.with(|m| m.on_answer(answer)),
         }
     }
 
@@ -52,6 +67,13 @@ impl Work {
             }
             Self::Download(machine) => {
                 let (done, total) = machine.progress();
+                Some((
+                    done + in_flight.map_or(0, |p| past_block(p.received)),
+                    total,
+                ))
+            }
+            Self::Stream { stream, .. } => {
+                let (done, total) = stream.progress();
                 Some((
                     done + in_flight.map_or(0, |p| past_block(p.received)),
                     total,

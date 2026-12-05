@@ -11,7 +11,7 @@ use zaun_community_protocol::command::object::{Attachment, Availability};
 use zaun_community_protocol::ids::{AttachmentId, CommunityId};
 
 use super::run::Driver;
-use super::state::{DownloadWait, UploadWait};
+use super::state::{Delivery, DownloadWait, UploadWait};
 use crate::error::{Error, Result};
 use crate::files;
 
@@ -94,15 +94,9 @@ impl Driver {
         );
     }
 
-    pub(crate) fn expect(
-        &mut self,
-        community: CommunityId,
-        attachment: Attachment,
-        dest: PathBuf,
-        reply: Sender<Result<PathBuf>>,
-    ) {
+    pub(crate) fn expect(&mut self, community: CommunityId, attachment: Attachment, to: Delivery) {
         let Some(friend) = self.host_of(community) else {
-            let _ = reply.send(Err(Error::UnknownCommunity));
+            to.fail(Error::UnknownCommunity);
             return;
         };
         self.downloads.insert(
@@ -110,8 +104,7 @@ impl Driver {
             DownloadWait {
                 friend,
                 attachment,
-                dest,
-                reply,
+                to,
                 item: None,
             },
         );
@@ -149,15 +142,21 @@ impl Driver {
         if d.friend != friend || d.item.is_some() || d.attachment.size != size {
             return;
         }
-        let request = SxRequest::ReceiveFile {
-            chat: ChatRef::Direct(friend),
-            item,
+        let chat = ChatRef::Direct(friend);
+        let request = match &d.to {
+            Delivery::File { .. } => SxRequest::ReceiveFile { chat, item },
+            Delivery::Stream(_) => SxRequest::StreamFile { chat, item },
         };
         match self.sx.request(request) {
-            Ok(()) => d.item = Some(item),
+            Ok(()) => {
+                d.item = Some(item);
+                if let Delivery::Stream(reply) = &d.to {
+                    let _ = reply.send(Ok((friend, item))); // the caller gave up
+                }
+            }
             Err(e) => {
                 if let Some(d) = self.downloads.remove(&id) {
-                    let _ = d.reply.send(Err(Error::Simplex(e)));
+                    d.to.fail(Error::Simplex(e));
                 }
             }
         }
@@ -177,8 +176,10 @@ impl Driver {
         else {
             return;
         };
-        let result = self.deliver(path, &d.attachment, &d.dest);
-        let _ = d.reply.send(result);
+        // A stream's file is never whole here: its reader checks it.
+        if let Delivery::File { dest, reply } = d.to {
+            let _ = reply.send(self.deliver(path, &d.attachment, &dest));
+        }
     }
 
     pub(crate) fn file_failed(&mut self, friend: i64, item: i64) {
@@ -186,7 +187,7 @@ impl Driver {
             .download_of(friend, item)
             .and_then(|id| self.downloads.remove(&id))
         {
-            let _ = d.reply.send(Err(Error::Transfer("the download failed")));
+            d.to.fail(Error::Transfer("the download failed"));
         }
     }
 
@@ -205,6 +206,16 @@ impl Driver {
         if let Some(u) = self.uploads.remove(&id) {
             self.discard(&u.staged);
             let _ = u.reply.send(Err(Error::Transfer("the upload failed")));
+        }
+    }
+}
+
+impl Delivery {
+    fn fail(self, e: Error) {
+        // An error means the caller gave up.
+        match self {
+            Self::File { reply, .. } => drop(reply.send(Err(e))),
+            Self::Stream(reply) => drop(reply.send(Err(e))),
         }
     }
 }

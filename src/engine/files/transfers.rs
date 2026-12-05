@@ -187,6 +187,14 @@ pub enum FileDone {
 pub trait Transfers: Send {
     fn upload(&mut self, req: UploadReq, tx: Sender<JobDone>);
     fn download(&mut self, req: DownloadReq, tx: Sender<JobDone>);
+    /// A download read while it runs, for a client that holds files in memory; the result
+    /// comes once every chunk went through the whole-file checks. Elsewhere it fails at once.
+    fn stream(&mut self, req: DownloadReq, tx: Sender<JobDone>) {
+        let (key, job) = (req.key, req.job);
+        let result =
+            Err("reading a file while it downloads is not available in this build".to_owned());
+        let _ = tx.send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
+    }
     fn add_recipients(&mut self, req: AddReq, tx: Sender<JobDone>);
     /// Takes a file off the servers with its sender description; nothing comes back, and a
     /// file the servers dropped already is fine.
