@@ -20,7 +20,7 @@ mod tests {
     use super::*;
     use crate::agent::delivery::open;
     use crate::agent::records::RcvQueue;
-    use crate::crypto::{Alg, KeyPair};
+    use crate::crypto::{Alg, KeyPair, Memo};
     use crate::encoding::Version;
 
     /// The peer's receive queue and our send queue to it, with matching e2e keys.
@@ -50,6 +50,7 @@ mod tests {
             peer_dh: peer.public,
             client_version: Version(4),
             secured: true,
+            secret: Memo::default(),
         };
         (rq, sq)
     }

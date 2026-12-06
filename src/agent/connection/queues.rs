@@ -1,5 +1,5 @@
 //! New queue keys and the SMP requests a connection's queues need (Agent.hs `newRcvQueue`, `newSndQueue`; Client.hs `createSMPQueue`, `secureSndQueue`, `subscribeQueues`).
-use crate::crypto::{Alg, KeyPair, PrivateKey, sha3_384};
+use crate::crypto::{Alg, KeyPair, Memo, PrivateKey, sha3_384};
 use crate::encoding::Version;
 use crate::smp::{
     Command, ContactLink, MessagingLink, NewQueue, QueueLinkData, QueueReqData, Request, SmpServer,
@@ -51,6 +51,7 @@ pub(crate) fn new_snd_queue(
         e2e_priv: x25519()?,
         peer_dh: a.dh_public_key.clone(),
         client_version,
+        secret: Memo::default(),
     })
 }
 

@@ -8,7 +8,7 @@ use crate::agent::message::SndQAddr;
 use crate::agent::queue_uri::SmpQueueUri;
 use crate::agent::records::{ConnRecord, SndQueue};
 use crate::agent::version::{fast_rotation, supported_client_range};
-use crate::crypto::{Alg, KeyPair};
+use crate::crypto::{Alg, KeyPair, Memo};
 
 impl AgentClient {
     pub(super) fn qadd(
@@ -82,5 +82,6 @@ fn new_snd_queue(uri: &SmpQueueUri, client_version: crate::encoding::Version) ->
         peer_dh: a.dh_public_key.clone(),
         client_version,
         secured: false,
+        secret: Memo::default(),
     })
 }

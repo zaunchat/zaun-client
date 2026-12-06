@@ -4,6 +4,7 @@ use super::state::{Ratchet, RcvRatchet, SndRatchet};
 use super::version::RatchetVersions;
 use zeroize::Zeroizing;
 
+use crate::crypto::Memo;
 use crate::encoding::{Decode, DecodeError, Decoder, Encode, EncodeError};
 
 const FORMAT: u8 = 1;
@@ -96,6 +97,7 @@ impl Decode for Ratchet {
             ad,
             vc_pq,
             dhrs,
+            dhrs_pub: Memo::default(),
             kem,
             support_kem,
             enable_kem,

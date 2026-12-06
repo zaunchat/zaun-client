@@ -62,7 +62,7 @@ impl Ratchet {
         });
         let header = MsgHeader {
             max_version: max_supported,
-            dhrs: self.dhrs.public()?,
+            dhrs: self.dhrs_pub.get_or(|| self.dhrs.public())?,
             kem: self.kem.as_ref().map(RatchetKem::header_params),
             pn: self.pn,
             ns: self.ns,

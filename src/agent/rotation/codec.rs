@@ -90,7 +90,7 @@ impl Decode for Switch {
 mod tests {
     use super::*;
     use crate::agent::QueueMode;
-    use crate::crypto::{Alg, KeyPair};
+    use crate::crypto::{Alg, KeyPair, Memo};
     use crate::encoding::Version;
 
     fn queue() -> SndQueue {
@@ -105,6 +105,7 @@ mod tests {
             peer_dh: key().public,
             client_version: Version(4),
             secured: true,
+            secret: Memo::default(),
         }
     }
 

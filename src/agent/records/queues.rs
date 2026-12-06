@@ -1,5 +1,5 @@
 //! A connection's receive and send queue as stored (Agent/Store.hs `RcvQueue`, `SndQueue`, AGPL-3.0-only).
-use crate::crypto::{DhSecret, PrivateKey, PublicKey, dh};
+use crate::crypto::{DhSecret, Memo, PrivateKey, PublicKey, dh};
 use crate::encoding::{Decode, DecodeError, Decoder, Encode, EncodeError, Version};
 use crate::smp::SmpServer;
 
@@ -37,6 +37,9 @@ pub struct SndQueue {
     pub client_version: Version,
     /// SKEY or LKEY has succeeded.
     pub secured: bool,
+    /// The e2e secret of `peer_dh` and `e2e_priv`, which every message's box needs. Neither
+    /// key changes in place: a queue with other keys is a new `SndQueue`.
+    pub secret: Memo<DhSecret>,
 }
 
 impl RcvQueue {
@@ -52,7 +55,7 @@ impl RcvQueue {
 
 impl SndQueue {
     pub fn e2e_secret(&self) -> Result<DhSecret> {
-        Ok(dh(&self.peer_dh, &self.e2e_priv)?)
+        Ok(self.secret.get_or(|| dh(&self.peer_dh, &self.e2e_priv))?)
     }
 }
 
@@ -107,6 +110,7 @@ impl Decode for SndQueue {
             peer_dh,
             client_version,
             secured,
+            secret: Memo::default(),
         })
     }
 }

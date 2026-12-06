@@ -4,7 +4,7 @@ use super::key::Key32;
 use super::pq::{PqEncryption, PqSupport};
 use super::skipped::SkippedKeys;
 use super::version::RatchetVersions;
-use crate::crypto::{PrivateKey, PublicKey};
+use crate::crypto::{Memo, PrivateKey, PublicKey};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct SndRatchet {
@@ -29,6 +29,9 @@ pub struct Ratchet {
     /// Absent in states made before it was added.
     pub(crate) vc_pq: Option<Key32>,
     pub(crate) dhrs: PrivateKey,
+    /// `dhrs`'s public half, which every message header carries: an X448 multiplication per
+    /// message otherwise. A new `dhrs` comes with a new one.
+    pub(crate) dhrs_pub: Memo<PublicKey>,
     pub(crate) kem: Option<RatchetKem>,
     /// Sets the header size; can only be turned on.
     pub(crate) support_kem: PqSupport,

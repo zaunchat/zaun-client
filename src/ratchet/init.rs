@@ -12,7 +12,7 @@ use super::skipped::SkippedKeys;
 use super::state::{Ratchet, SndRatchet};
 use super::version::RatchetVersions;
 use super::x3dh::{InitParams, pq_x3dh_snd};
-use crate::crypto::{Alg, KeyPair, PrivateKey, PublicKey};
+use crate::crypto::{Alg, KeyPair, Memo, PrivateKey, PublicKey};
 
 impl Ratchet {
     /// The joining side, which sends first. `dhrs` is a fresh X448 key; `dhr` the inviter's second key.
@@ -30,6 +30,7 @@ impl Ratchet {
             ad: init.assoc_data,
             vc_pq: Some(Key32::new(init.verify_code_pq)),
             dhrs,
+            dhrs_pub: Memo::default(),
             snd_kem: PqEncryption(init.kem_accepted.is_some()),
             kem: kem_keys.map(|keys| RatchetKem {
                 keys,
@@ -67,6 +68,7 @@ impl Ratchet {
             ad: init.assoc_data,
             vc_pq: Some(Key32::new(init.verify_code_pq)),
             dhrs,
+            dhrs_pub: Memo::default(),
             kem: kem_keys.map(|keys| RatchetKem {
                 keys,
                 accepted: init.kem_accepted,
