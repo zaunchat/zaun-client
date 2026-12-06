@@ -1,15 +1,15 @@
-//! Queue a message: ratchet-encrypt it as the next in our chain, seal it, and store body and ratchet together before the first attempt (Agent.hs `sendMessage'`, `enqueueMessageB`).
-use crate::encoding::{Encode, Version};
-use crate::ratchet::{PqEncryption, Ratchet, e2e_enc_agent_msg_length};
+//! Queue a message: take its ratchet step as the next in our chain, and store the step, the message and the ratchet together before the first attempt (Agent.hs `sendMessage'`, `enqueueMessageB`).
+use crate::encoding::Version;
+use crate::ratchet::{PqEncryption, Ratchet};
 use crate::store::Store;
 
-use super::seal::seal;
+use super::body::{deferred_envelope, finish};
 use crate::agent::client::{AgentClient, AgentMsgId, ConnId};
-use crate::agent::envelope::AgentMsgEnvelope;
 use crate::agent::error::{AgentError, Result};
-use crate::agent::message::{AMessage, APrivHeader, AgentMessage};
-use crate::agent::msg_hash;
-use crate::agent::records::{Batch, ConnRecord, ConnStatus, PendingSend, SendKind, SentMsg};
+use crate::agent::message::AMessage;
+use crate::agent::records::{
+    Batch, ConnRecord, ConnStatus, PendingSend, SendBody, SendKind, SentMsg,
+};
 
 impl AgentClient {
     /// `body` is chat's message bytes; `pq` turns the KEM on or off from this message (chat
@@ -42,16 +42,11 @@ impl AgentClient {
         if pq == Some(PqEncryption::ON) {
             rec.pq = true;
         }
-        let sq = rec
-            .snd
-            .clone()
-            .ok_or(AgentError::Prohibited("no send queue"))?;
+        if rec.snd.is_none() {
+            return Err(AgentError::Prohibited("no send queue"));
+        }
         let v = self.envelope_agent_version();
-        let body = seal(
-            &sq,
-            &agent_envelope(&mut rec, &mut ratchet, msg, v, pq)?,
-            false,
-        )?;
+        let body = SendBody::Deferred(deferred_envelope(&mut rec, &mut ratchet, msg, v, pq)?);
         let snd_msg_id = rec.chain.snd_id;
         let mut b = Batch::default();
         if kind == SendKind::Msg {
@@ -64,14 +59,14 @@ impl AgentClient {
         self.enqueue_built(store, rec, ratchet, kind, body, b)
     }
 
-    /// Stores a built SEND body with the ratchet step that made it, then starts sending.
+    /// Stores a SEND body with the ratchet step that made it, then starts sending.
     pub(crate) fn enqueue_built(
         &mut self,
         store: &mut Store,
         mut rec: ConnRecord,
         ratchet: Ratchet,
         kind: SendKind,
-        body: Vec<u8>,
+        body: impl Into<SendBody>,
         mut b: Batch,
     ) -> Result<AgentMsgId> {
         rec.last_id += 1;
@@ -82,7 +77,7 @@ impl AgentClient {
             &PendingSend {
                 id,
                 kind,
-                body,
+                body: body.into(),
                 created_at,
             },
         )?;
@@ -102,24 +97,5 @@ pub(crate) fn agent_envelope(
     agent_version: Version,
     pq: Option<PqEncryption>,
 ) -> Result<Vec<u8>> {
-    let snd_msg_id = rec.chain.snd_id + 1;
-    let header = APrivHeader {
-        snd_msg_id,
-        prev_msg_hash: rec.chain.snd_hash.clone(),
-    };
-    let plain = AgentMessage::Message {
-        header,
-        message: msg,
-    }
-    .to_bytes()?;
-    // The body is padded for the support the header is about to have (`rcEncryptHeader`).
-    let enable = pq.unwrap_or(ratchet.pq_enabled());
-    let len = e2e_enc_agent_msg_length(ratchet.pq_support().enable_with(enable));
-    let env = AgentMsgEnvelope::Message {
-        agent_version,
-        enc_agent_message: ratchet.encrypt(&plain, len, pq)?,
-    };
-    rec.chain.snd_id = snd_msg_id;
-    rec.chain.snd_hash = msg_hash(&plain).to_vec();
-    Ok(env.to_bytes()?)
+    finish(&deferred_envelope(rec, ratchet, msg, agent_version, pq)?)
 }

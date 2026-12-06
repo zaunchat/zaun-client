@@ -8,11 +8,12 @@ use crate::agent::client::{AgentClient, AgentEvent, AgentMsgId, ConnId, SwitchPh
 use crate::agent::delivery::{agent_envelope, seal};
 use crate::agent::error::{AgentError, Result};
 use crate::agent::message::AMessage;
-use crate::agent::records::{self, Batch, PendingSend, SendKind};
+use crate::agent::records::{self, Batch, PendingSend, SendBody, SendKind};
 use crate::agent::version::fast_rotation;
 
 impl AgentClient {
-    /// Runs with no send in flight, so every waiting message is in the store, sealed for the old queue.
+    /// Runs with no send in flight, so every waiting message is in the store: a ratchet message
+    /// as it was queued, anything else sealed for the old queue.
     pub(super) fn move_to_new(&mut self, store: &mut Store, id: ConnId, m: Moving) -> Result<()> {
         let (mut rec, ratchet) = self.editable(id)?;
         let old = rec
@@ -26,8 +27,11 @@ impl AgentClient {
             let Some(mut p) = records::load::<PendingSend>(store, &key)? else {
                 continue;
             };
-            p.body = reseal(&old, &m.new, &p.body)?;
-            b.pending(id, &p)?;
+            // A ratchet message is sealed when it goes, for the queue it goes to then.
+            if let SendBody::Sealed(body) = &p.body {
+                p.body = SendBody::Sealed(reseal(&old, &m.new, body)?);
+                b.pending(id, &p)?;
+            }
         }
         let moved = ids.iter().any(|&msg| m.kept.is_none_or(|k| msg > k));
         let new = m.new;

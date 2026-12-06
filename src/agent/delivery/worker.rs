@@ -2,6 +2,7 @@
 use crate::smp::{Command, ErrorType, Request, Response, SmpError};
 use crate::store::Store;
 
+use super::body::send_body;
 use super::retry::RetryMode;
 use crate::agent::client::{
     AgentClient, AgentEvent, AgentMsgId, ConnId, OpKind, is_host_error, is_temporary,
@@ -38,10 +39,21 @@ impl AgentClient {
             }
             return self.kick(store, id);
         }
-        let cmd = Command::Send {
-            notification: p.kind.notifies(),
-            body: p.body,
+        let notification = p.kind.notifies();
+        // The connection's own queue, not the copy, so the e2e secret it works out stays with it.
+        let Some(own) = self.conns.get(&id).and_then(|c| c.rec.snd.as_ref()) else {
+            return;
         };
+        let body = match send_body(p.body.clone(), own) {
+            Ok(body) => body,
+            Err(err) => {
+                if let Err(err) = self.drop_send(store, id, &p, err) {
+                    self.emit(AgentEvent::Err { conn: id, err });
+                }
+                return self.kick(store, id);
+            }
+        };
+        let cmd = Command::Send { notification, body };
         let request = Request::new(cmd, sq.snd_id.clone(), Some(sq.auth.clone()));
         if self.request_to_peer(id, OpKind::Send(head), &sq.server, request) {
             if let Some(c) = self.conns.get_mut(&id) {

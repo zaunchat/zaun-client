@@ -6,6 +6,7 @@ mod pending;
 mod queues;
 mod received;
 mod request;
+mod send_body;
 mod status;
 
 pub use conn::{Chain, ConnRecord, LinkCreds, NewLink};
@@ -17,4 +18,5 @@ pub use pending::{PendingSend, SendKind};
 pub use queues::{RcvQueue, SndQueue};
 pub use received::{SentMsg, Unacked};
 pub use request::{ContactRequest, StoredInvitation};
+pub use send_body::{Deferred, SendBody};
 pub use status::ConnStatus;

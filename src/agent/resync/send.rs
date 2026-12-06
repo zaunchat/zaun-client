@@ -100,7 +100,7 @@ impl AgentClient {
         let p = PendingSend {
             id,
             kind: SendKind::Resync,
-            body,
+            body: body.into(),
             created_at: self.now(),
         };
         b.pending(rec.id, &p)?;

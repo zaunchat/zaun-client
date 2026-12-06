@@ -251,7 +251,7 @@ mod tests {
         let p = PendingSend {
             id: AgentMsgId(4),
             kind: SendKind::Confirmation,
-            body: vec![9; 16100],
+            body: vec![9; 16100].into(),
             created_at: 1_700_000_000_000,
         };
         assert_eq!(PendingSend::from_bytes(&p.to_bytes().unwrap()).unwrap(), p);

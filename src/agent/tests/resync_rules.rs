@@ -5,7 +5,7 @@ use crate::agent::client::{AgentEvent, ConnId};
 use crate::agent::delivery::{ClientMessage, ClientMsgEnvelope};
 use crate::agent::error::AgentError;
 use crate::agent::msg_hash;
-use crate::agent::records::{self, Batch, PendingSend, pending_ids};
+use crate::agent::records::{self, Batch, PendingSend, SendBody, pending_ids};
 use crate::agent::resync::{SyncState, ratchet_info};
 use crate::agent::testing::Node;
 use crate::agent::version::CURRENT_AGENT;
@@ -98,7 +98,10 @@ fn a_ratchet_key_seen_before_is_ignored_during_and_after_the_resync() {
 /// Opens what `b` queued for `a`'s receive queue.
 fn opened(a: &Node, ca: ConnId, p: &PendingSend) -> AgentMsgEnvelope {
     let rq = a.agent.conn(ca).unwrap().rec.rcv.clone().unwrap();
-    let env = ClientMsgEnvelope::from_bytes(&p.body).unwrap();
+    let SendBody::Sealed(body) = &p.body else {
+        panic!("a re-sync message is sealed when it is queued")
+    };
+    let env = ClientMsgEnvelope::from_bytes(body).unwrap();
     let secret = dh(rq.peer_e2e.as_ref().unwrap(), &rq.e2e_priv).unwrap();
     let plain = cb_decrypt(&secret, &env.nonce, &env.enc_body).unwrap();
     AgentMsgEnvelope::from_bytes(&ClientMessage::from_bytes(&plain).unwrap().body).unwrap()

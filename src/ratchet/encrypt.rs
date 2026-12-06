@@ -112,11 +112,22 @@ impl Ratchet {
         padded_len: usize,
         pq: Option<PqEncryption>,
     ) -> Result<Vec<u8>> {
-        if !can_pad(msg.len(), padded_len) {
+        self.encrypt_later(msg.len(), padded_len, pq)?
+            .encrypt_msg(padded_len, msg)
+    }
+
+    /// The header of a message of `msg_len` bytes, whose body `encrypt_msg` encrypts later;
+    /// nothing changes when the body would not fit `padded_len`.
+    pub fn encrypt_later(
+        &mut self,
+        msg_len: usize,
+        padded_len: usize,
+        pq: Option<PqEncryption>,
+    ) -> Result<MsgEncryptKey> {
+        if !can_pad(msg_len, padded_len) {
             return Err(RatchetError::LargeMsg);
         }
-        let key = self.encrypt_header(pq, CURRENT_E2E_VERSION)?;
-        key.encrypt_msg(padded_len, msg)
+        self.encrypt_header(pq, CURRENT_E2E_VERSION)
     }
 }
 

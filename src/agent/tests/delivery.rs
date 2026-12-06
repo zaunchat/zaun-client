@@ -3,7 +3,9 @@ use super::support::pq_of;
 use super::support::{WAIT, connect, next_msg, rig, wait_for};
 use crate::agent::client::{AgentEvent, RcptStatus};
 use crate::agent::error::AgentError;
+use crate::agent::records::{self, PendingSend, SendBody};
 use crate::agent::testing::pump;
+use crate::encoding::Decode;
 
 #[test]
 fn a_receipt_reaches_the_sender_once_the_recipient_acks_with_one() {
@@ -110,4 +112,24 @@ fn a_message_that_cannot_go_for_two_days_expires() {
         _ => None,
     });
     assert_eq!(err, AgentError::Expired);
+}
+
+#[test]
+fn a_queued_message_stores_its_ratchet_step_and_text_not_its_padded_body() {
+    let r = rig();
+    let (mut a, mut b) = (r.node("a"), r.node("b"));
+    let (ca, cb) = connect(&mut a, &mut b, true, false);
+    r.smp.refuse(true);
+    r.smp.drop_links();
+    let sent = a
+        .agent
+        .send(&mut a.store, ca, pq_of(&a.agent, ca), b"small".to_vec())
+        .unwrap();
+    let stored = a.store.get(records::NS, &records::send_key(ca, sent));
+    let stored = stored.unwrap().expect("the message waits in the store");
+    let p = PendingSend::from_bytes(&stored).unwrap();
+    assert!(matches!(p.body, SendBody::Deferred(_)), "{:?}", p.body);
+    assert!(stored.len() < 4096, "{} bytes stored", stored.len());
+    r.smp.refuse(false);
+    assert_eq!(next_msg(&mut [&mut a, &mut b], 1, cb).1, b"small");
 }
