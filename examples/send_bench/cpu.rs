@@ -24,8 +24,8 @@ pub struct Snapshot {
     user: u64,
     sys: u64,
     relay: u64,
-    /// (name, tid) to user+kernel µs; a thread that ended by the next snapshot drops out.
-    threads: BTreeMap<(String, u32), u64>,
+    /// (name, tid) to user and kernel µs; a thread that ended by the next snapshot drops out.
+    threads: BTreeMap<(String, u32), (u64, u64)>,
 }
 
 impl Snapshot {
@@ -43,7 +43,7 @@ impl Snapshot {
             let tid = e.file_name().to_string_lossy().parse().unwrap_or(0);
             let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
             if let Some((name, u, s)) = parse(&stat) {
-                threads.insert((name, tid), u + s);
+                threads.insert((name, tid), (u, s));
             }
         }
         Self {
@@ -67,14 +67,25 @@ pub fn report(what: &str, msgs: usize, wall: Duration, a: &Snapshot, b: &Snapsho
         cpu / n,
         (b.relay - a.relay) as f64 / 1e6
     );
-    let mut by_name: BTreeMap<&str, (u64, usize)> = BTreeMap::new();
-    for ((name, tid), us) in &b.threads {
-        let was = a.threads.get(&(name.clone(), *tid)).copied().unwrap_or(0);
+    let mut by_name: BTreeMap<&str, (u64, u64, usize)> = BTreeMap::new();
+    for ((name, tid), (u, s)) in &b.threads {
+        let (wu, ws) = a
+            .threads
+            .get(&(name.clone(), *tid))
+            .copied()
+            .unwrap_or((0, 0));
         let e = by_name.entry(name).or_default();
-        e.0 += us.saturating_sub(was);
-        e.1 += 1;
+        e.0 += u.saturating_sub(wu);
+        e.1 += s.saturating_sub(ws);
+        e.2 += 1;
     }
-    for (name, (us, count)) in by_name.into_iter().filter(|(_, (us, _))| *us > 0) {
-        println!("  {name:<18} x{count:<4} {:>8.3} s", us as f64 / 1e6);
+    for (name, (u, s, count)) in by_name.into_iter().filter(|(_, (u, s, _))| u + s > 0) {
+        let sec = |us: u64| us as f64 / 1e6;
+        println!(
+            "  {name:<18} x{count:<4} {:>8.3} s (user {:.3}, kernel {:.3})",
+            sec(u + s),
+            sec(u),
+            sec(s)
+        );
     }
 }
