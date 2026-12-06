@@ -133,6 +133,11 @@ opt-level = 3
 name = "echo_bot"
 required-features = ["native"]
 
+# A host's fan-out over a local relay; `scripts/send-bench.sh` runs it.
+[[example]]
+name = "send_bench"
+required-features = ["native"]
+
 # The JS packages (scripts/build-js.sh): whole-program optimisation for a smaller, faster
 # wasm module. Native release builds keep the default profile.
 [profile.wasm-release]
