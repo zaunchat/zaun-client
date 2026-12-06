@@ -7,7 +7,7 @@ use zaun_community_protocol::client::{ClientEvent, ProtocolError, ReceivedEvent,
 use zaun_community_protocol::crypto::SecretKey;
 use zaun_community_protocol::envelope::{ErrorBody, EventEnvelope, Stream};
 use zaun_community_protocol::event::{Event as Catalogue, Parsed, RemovalReason};
-use zaun_community_protocol::ids::Challenge;
+use zaun_community_protocol::ids::{Challenge, Incarnation};
 
 use super::removed_tests::{COMMUNITY, HOST, STALE, driver, member_here, offline_client};
 use crate::event::Event;
@@ -19,6 +19,7 @@ fn welcome_without_binding() -> ClientEvent {
         host_id: HOST,
         host_public_key: SecretKey::generate().unwrap().public_key(),
         host_challenge: Challenge::from_bytes([1; 32]),
+        incarnation: Incarnation::from_bytes([1; 16]),
         capabilities: Vec::new(),
         limits: Map::new(),
         binding: None,

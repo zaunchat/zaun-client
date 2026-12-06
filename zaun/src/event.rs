@@ -99,6 +99,10 @@ pub enum Event {
     },
     /// The connection to a community's host closed; the community stays saved.
     Disconnected(CommunityId),
+    /// The host that answered at the community's saved (or new) address is not delegated
+    /// that address (specification §4.2 field 5): it may be relaying or impersonating the
+    /// community's host. Nothing secret was sent and it is not tried again; tell the user.
+    HostNotDelegated(CommunityId),
     /// No SimpleX relay is reachable (`true`), or one is again (`false`).
     Offline(bool),
     /// Something was ignored safely; the text names no content or secret.

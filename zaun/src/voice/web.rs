@@ -3,6 +3,7 @@
 //! the browser's WebRTC (`wasm/voice.rs` and `js/voice.js`), or werift in Node.js and Bun
 //! (`js/voice-node.mjs`), which plays Ogg Opus read here.
 
+pub(crate) mod consent;
 pub(crate) mod keys;
 pub(crate) mod ogg;
 pub(crate) mod policy;
@@ -26,8 +27,8 @@ const QUEUE: usize = 1024;
 pub(crate) type Routes = Arc<Mutex<BTreeMap<CommunityId, VecDeque<HostInput>>>>;
 
 /// Queues a voice event for the community's session. Returns whether the event is the
-/// session's alone (`voice.signal`, `voice.keys`), so the application does not see it; with no
-/// session those are dropped all the same.
+/// session's alone (`voice.signal`, `voice.keys`, `voice.keys.request`), so the application
+/// does not see it; with no session those are dropped all the same.
 pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) -> bool {
     let input = match event {
         Catalogue::VoiceJoined(j) => HostInput::Joined(j.participant.clone()),
@@ -35,9 +36,13 @@ pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) 
         Catalogue::VoiceLeft(l) => HostInput::Left(*l),
         Catalogue::VoiceSignal(s) => HostInput::Signal(s.clone()),
         Catalogue::VoiceKeys(k) => HostInput::Keys(k.clone()),
+        Catalogue::VoiceKeysRequest(r) => HostInput::KeysRequest(*r),
         _ => return false,
     };
-    let private = matches!(input, HostInput::Signal(_) | HostInput::Keys(_));
+    let private = matches!(
+        input,
+        HostInput::Signal(_) | HostInput::Keys(_) | HostInput::KeysRequest(_)
+    );
     let mut map = routes.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(queue) = map.get_mut(&community)
         && queue.len() < QUEUE

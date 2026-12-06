@@ -22,8 +22,8 @@ use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input as RtcInput, Output, Rtc, RtcConfig};
 use zaun_community_protocol::command::object::{Opaque, VoiceParticipant};
-use zaun_community_protocol::command::voice::{Joined, Signal as SignalBody};
-use zaun_community_protocol::event::{VoiceKeys, VoiceLeft, VoiceSignal};
+use zaun_community_protocol::command::voice::{Joined, KeysRequest, Signal as SignalBody};
+use zaun_community_protocol::event::{VoiceKeys, VoiceKeysRequest, VoiceLeft, VoiceSignal};
 use zaun_community_protocol::ids::{MemberId, VoiceSessionId};
 
 use super::VoiceEvent;
@@ -64,6 +64,7 @@ pub(crate) enum Input {
     Left(VoiceLeft),
     Signal(VoiceSignal),
     Keys(VoiceKeys),
+    KeysRequest(VoiceKeysRequest),
     /// One Opus packet and the samples (48 kHz) it holds.
     Audio {
         frame: Vec<u8>,
@@ -463,6 +464,9 @@ impl Media {
                 Act::Keys(body) => {
                     let _ = self.cmds.send(Cmd::Keys(body));
                 }
+                Act::RequestKeys(to) => {
+                    let _ = self.cmds.send(Cmd::KeysRequest(KeysRequest { to }));
+                }
                 Act::Event(e) => self.emit(e),
                 Act::End(e) => {
                     self.emit(e);
@@ -604,6 +608,7 @@ impl Media {
             Input::Left(l) => HostInput::Left(l),
             Input::Signal(s) => HostInput::Signal(s),
             Input::Keys(k) => HostInput::Keys(k),
+            Input::KeysRequest(r) => HostInput::KeysRequest(r),
         };
         let acts = self.stay.on_host(host, self.wall());
         self.act(acts)
@@ -802,6 +807,7 @@ impl Media {
 
     /// Runs one connection until it wants a timeout: sends what it sends, acts on its events.
     fn drain(&mut self, session: VoiceSessionId) {
+        let wall = self.wall();
         let Media {
             links,
             stay,
@@ -837,7 +843,9 @@ impl Media {
                         _ => {}
                     }
                 }
-                Ok(Output::Event(e)) => on_event(link, &session, stay, refused, &out, e),
+                Ok(Output::Event(e)) => {
+                    on_event(link, &session, stay, refused, &out, e, wall);
+                }
                 Err(_) => {
                     link.connected = false;
                     link.timeout = now() + IDLE;
@@ -855,6 +863,7 @@ fn on_event(
     refused: &AtomicU64,
     out: &Out<'_>,
     e: Event,
+    wall: u64,
 ) {
     match e {
         Event::Connected => {
@@ -871,7 +880,7 @@ fn on_event(
         Event::MediaData(d)
             if Some(d.mid) == link.mid && stay.plays(session) && !d.data.is_empty() =>
         {
-            match stay.open(session, &d.data) {
+            match stay.open(session, &d.data, wall) {
                 Some((member, frame)) => out.emit(VoiceEvent::Audio { member, frame }),
                 None => {
                     refused.fetch_add(1, Ordering::Relaxed);

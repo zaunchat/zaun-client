@@ -21,6 +21,8 @@ pub(super) const COMMUNITY: CommunityId = CommunityId::from_bytes([5; 32]);
 pub(super) const HOST: HostId = HostId::from_bytes([7; 32]);
 const ME: MemberId = MemberId::from_bytes([9; 16]);
 pub(super) const STALE: i64 = 3;
+/// The host address the member's connection was dialled at.
+pub(super) const ADDRESS: &str = "simplex:/contact#/?v=2-7&smp=host";
 
 /// A client on a relay that is never reached, for its SimpleX handle.
 pub(super) fn offline_client(dir: &Path) -> crate::Client {
@@ -55,10 +57,12 @@ pub(super) fn member_here(d: &mut Driver, store: &Path, friend: i64) {
     let saved = Saved {
         community_id: COMMUNITY,
         host_id: HOST,
+        address: Some(ADDRESS.into()),
         friend,
         member_id: ME,
         member_seq: 41,
         channel_seqs: vec![(ChannelId::from_bytes([1; 16]), 12)],
+        incarnation: None,
         accepted: None,
         moving: None,
         pins: crate::pins::PinMap::new(),

@@ -4,7 +4,9 @@ use std::sync::PoisonError;
 
 use zaun_community_protocol::client::{ReceivedEvent, Response};
 use zaun_community_protocol::command::sync::{self, SnapshotPart};
+use zaun_community_protocol::envelope::Stream as WireStream;
 use zaun_community_protocol::event::{Event as Catalogue, PresenceSignals};
+use zaun_community_protocol::ids::ChannelId;
 
 use super::answers::request_part;
 use super::run::Driver;
@@ -57,8 +59,20 @@ impl Driver {
                 c.saw_presence(p);
             }
         }
+        // Unread: the event's channel, or the channels a digest names.
+        let touched: Vec<ChannelId> = match &event {
+            Catalogue::ChannelActivity(a) => a.channels.iter().map(|e| e.channel_id).collect(),
+            _ => envelope.channel_id.into_iter().collect(),
+        };
+        self.note_unread(friend, community, touched);
         if let Some(e) = dm_event {
             return self.emit(e);
+        }
+        if let (Some(channel), Some(seq), WireStream::Channel) =
+            (envelope.channel_id, envelope.sequence, envelope.stream)
+            && self.reported_early(friend, channel, seq)
+        {
+            return;
         }
         if crate::voice::route(&self.voice, community, &event) {
             return;
@@ -213,10 +227,12 @@ impl Driver {
         Some(Saved {
             community_id: c,
             host_id: l.session.welcome().map(|w| w.host_id)?,
+            address: l.address.clone(),
             friend,
             member_id: member,
             member_seq: l.session.cursors().member(),
             channel_seqs: l.channel_seqs(&channels),
+            incarnation: l.session.incarnation(),
             accepted: l.accepted.as_ref().map(SavedAccepted::from),
             moving: self.moves.get(&c).map(super::moves::Move::saved),
             pins,

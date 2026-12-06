@@ -19,6 +19,18 @@
 //! deafened itself it installs no peer's keys and says it has none. The audio of a peer that
 //! is server-muted or may not speak is dropped before it is opened (specification §8.12).
 //!
+//! Key changes are coalesced: an epoch is sent at most once per [`COALESCE_MS`]; joins, leaves
+//! and deafen changes that land within that time after one go into a single next epoch, made
+//! when it is over. Two changes rekey at once regardless: a leave while an epoch is pending
+//! (that epoch went to the leaver, so it is replaced before it can seal), and a change that
+//! leaves nobody to wrap to (it sends nothing).
+//!
+//! A `voice.keys` lost on the way is recovered (specification §8.12): a peer's frames that do
+//! not open for want of a key for [`KEY_MISSING_MS`] make this stay ask that peer for its keys
+//! again (`voice.keys.request`), at most once per [`REQUEST_EVERY_MS`] per peer. A peer that
+//! asks is sent the sealing epoch again, its own entry alone, at most [`ANSWERS_PER_EPOCH`]
+//! times per epoch: every answer spends this member's own `voice.keys` budget.
+//!
 //! It answers each input with [`Act`]s for the transport to carry out: str0m over UDP in the
 //! native build, the browser's WebRTC in WebAssembly. Time is wall milliseconds, given in.
 
@@ -27,7 +39,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use zaun_community_protocol::command::object::VoiceParticipant;
 use zaun_community_protocol::command::voice::{Joined, Keys as KeysBody};
 use zaun_community_protocol::crypto::voice::VoiceError;
-use zaun_community_protocol::event::{VoiceKeys, VoiceLeft, VoiceLeftReason, VoiceSignal};
+use zaun_community_protocol::event::{
+    VoiceKeys, VoiceKeysRequest, VoiceLeft, VoiceLeftReason, VoiceSignal,
+};
 use zaun_community_protocol::ids::{ChannelId, MemberId, VoiceSessionId};
 
 use super::keys::{AddError, StayKeys};
@@ -41,6 +55,14 @@ pub(crate) const ACTIVATE_WITHIN_MS: u64 = 3_000;
 const EARLY_SIGNALS: usize = 8;
 /// Voice sessions whose early signals are kept.
 const EARLY_SESSIONS: usize = 16;
+/// The shortest time between two epochs sent (`voice.keys`): changes within it are coalesced.
+pub(crate) const COALESCE_MS: u64 = 1_000;
+/// How long a peer's frames go without a key before its keys are asked for again.
+pub(crate) const KEY_MISSING_MS: u64 = 2_000;
+/// The shortest time between two `voice.keys.request`s to the same peer.
+pub(crate) const REQUEST_EVERY_MS: u64 = 5_000;
+/// Answers to one peer's requests per epoch: the original lost and one answer lost too.
+pub(crate) const ANSWERS_PER_EPOCH: u8 = 2;
 
 /// What happens in a voice session.
 #[cfg_attr(
@@ -104,6 +126,8 @@ pub(crate) enum HostInput {
     Left(VoiceLeft),
     Signal(VoiceSignal),
     Keys(VoiceKeys),
+    /// A peer has no key for this member's sealing epoch.
+    KeysRequest(VoiceKeysRequest),
     /// The host connection closed, or this member was removed.
     Gone,
 }
@@ -132,8 +156,10 @@ pub(crate) enum Act {
         member: MemberId,
         signal: Signal,
     },
-    /// Publish this member's new keys (`voice.keys`).
+    /// Publish this member's new keys (`voice.keys`), or one peer's entry again.
     Keys(KeysBody),
+    /// Ask a peer to send its keys again (`voice.keys.request`).
+    RequestKeys(MemberId),
     /// Tell the application.
     Event(VoiceEvent),
     /// The stay is over; tell the application and stop.
@@ -194,6 +220,17 @@ pub(crate) struct Stay {
     /// The sealing epoch's peers that have not said they installed it (newcomers when a forced
     /// epoch sealed early): each hears once it says so, all of them at its deadline.
     late: Option<Pending>,
+    /// When the last epoch was sent: the next one waits until [`COALESCE_MS`] after it.
+    last_sent: Option<u64>,
+    /// A coalesced rekey: when it is made, and whether it is forced (a leave).
+    due: Option<(u64, bool)>,
+    /// Peers whose frames did not open for want of a key, since when. Kept per peer stay;
+    /// a peer's entry goes when its frames open or it leaves.
+    missing: BTreeMap<VoiceSessionId, u64>,
+    /// When each peer was last asked for its keys; goes when the peer leaves.
+    asked: BTreeMap<VoiceSessionId, u64>,
+    /// Answers sent to each peer's requests: the epoch and how many; goes when it leaves.
+    answered: BTreeMap<VoiceSessionId, (u32, u8)>,
 }
 
 /// An epoch made and sent, not yet sealing.
@@ -242,6 +279,11 @@ impl Stay {
             deferred: false,
             hears: BTreeSet::new(),
             late: None,
+            last_sent: None,
+            due: None,
+            missing: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            answered: BTreeMap::new(),
         }
     }
 
@@ -316,6 +358,7 @@ impl Stay {
                     acts.push(Act::Close(l.voice_session));
                 }
                 self.early.remove(&l.voice_session);
+                self.forget(&l.voice_session);
                 let had = self.stop_hearing(&l.voice_session);
                 if self.keys.remove(&l.voice_session).is_some() {
                     // The leaver must not open what comes next: rekey now, even over a
@@ -353,6 +396,8 @@ impl Stay {
                     k.wrapped.as_bytes(),
                 ) {
                     Ok(epoch) => {
+                        // Its key is here: nothing to ask for, until a frame says otherwise.
+                        self.missing.remove(&k.voice_session);
                         if let Some(peer) = self.peers.get(&k.voice_session) {
                             acts.push(Act::Tell {
                                 session: k.voice_session,
@@ -361,13 +406,67 @@ impl Stay {
                             });
                         }
                     }
+                    // The same epoch again: an answer to a request that crossed the original.
+                    Err(VoiceError::StaleEpoch) => {}
                     Err(e) => acts.push(Act::Event(VoiceEvent::Warning(format!(
                         "a participant's keys were refused ({e})"
                     )))),
                 }
             }
+            HostInput::KeysRequest(r) => self.answer(&r, &mut acts),
         }
         acts
+    }
+
+    /// A peer asks for the sealing epoch again: its own entry is resent as it was, if that
+    /// epoch was wrapped to it, it still listens, and it has not had its answers.
+    fn answer(&mut self, r: &VoiceKeysRequest, acts: &mut Vec<Act>) {
+        let known = self
+            .peers
+            .get(&r.voice_session)
+            .is_some_and(|p| p.member == r.from && p.listens);
+        let Some(body) = known.then(|| self.keys.resend(&r.voice_session)).flatten() else {
+            return;
+        };
+        let count = match self.answered.get(&r.voice_session) {
+            Some(&(epoch, n)) if epoch == body.epoch => n,
+            _ => 0,
+        };
+        if count >= ANSWERS_PER_EPOCH {
+            return;
+        }
+        self.answered
+            .insert(r.voice_session, (body.epoch, count + 1));
+        acts.push(Act::Keys(body));
+    }
+
+    /// Forgets what this stay noted of `session`'s keys.
+    fn forget(&mut self, session: &VoiceSessionId) {
+        self.missing.remove(session);
+        self.asked.remove(session);
+        self.answered.remove(session);
+    }
+
+    /// The peers whose keys are to be asked for at `wall`, and when the next one is.
+    fn requests_due(&self, wall: u64) -> (Vec<VoiceSessionId>, Option<u64>) {
+        let mut due = Vec::new();
+        let mut next: Option<u64> = None;
+        for (session, since) in &self.missing {
+            if !self.plays(session) {
+                continue;
+            }
+            let after_ask = self
+                .asked
+                .get(session)
+                .map_or(0, |asked| asked + REQUEST_EVERY_MS);
+            let at = (since + KEY_MISSING_MS).max(after_ask);
+            if at <= wall {
+                due.push(*session);
+            } else {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
+        }
+        (due, next)
     }
 
     /// A peer's sealed signal: it must open under the peer's verified key package and member
@@ -474,6 +573,20 @@ impl Stay {
         if self.pending.as_ref().is_some_and(|p| p.deadline <= wall) {
             self.activate(wall, &mut acts);
         }
+        if let Some((at, forced)) = self.due
+            && at <= wall
+        {
+            self.due = None;
+            self.rekey(wall, forced, &mut acts);
+            self.activate_if_ready(wall, &mut acts);
+        }
+        let (requests, _) = self.requests_due(wall);
+        for session in requests {
+            if let Some(peer) = self.peers.get(&session) {
+                self.asked.insert(session, wall);
+                acts.push(Act::RequestKeys(peer.member));
+            }
+        }
         acts
     }
 
@@ -517,10 +630,14 @@ impl Stay {
         allow(dead_code, reason = "the browser stay runs on the client's tick")
     )]
     pub(crate) fn next_deadline(&self) -> Option<u64> {
+        // At wall 0 nothing counts as due yet, so this is the earliest request to make.
+        let (_, request) = self.requests_due(0);
         [self.pending.as_ref(), self.late.as_ref()]
             .into_iter()
             .flatten()
             .map(|p| p.deadline)
+            .chain(self.due.map(|(at, _)| at))
+            .chain(request)
             .min()
     }
 
@@ -544,17 +661,29 @@ impl Stay {
     }
 
     /// A frame from `session`, opened, and who sent it; `None` when it is not played
-    /// ([`Self::plays`]), or for a frame that does not open.
+    /// ([`Self::plays`]), or for a frame that does not open. A frame whose key this stay
+    /// lacks starts the wait before the peer is asked for its keys ([`KEY_MISSING_MS`]).
     pub(crate) fn open(
         &mut self,
         session: &VoiceSessionId,
         data: &[u8],
+        wall: u64,
     ) -> Option<(MemberId, Vec<u8>)> {
         if !self.plays(session) {
             return None;
         }
         let member = self.peers.get(session)?.member;
-        self.keys.open(session, data).ok().map(|f| (member, f))
+        match self.keys.open(session, data) {
+            Ok(frame) => {
+                self.missing.remove(session);
+                Some((member, frame))
+            }
+            Err(VoiceError::UnknownKid) => {
+                self.missing.entry(*session).or_insert(wall);
+                None
+            }
+            Err(_) => None,
+        }
     }
 
     /// Whom `session` belongs to, while it is a peer.
@@ -602,11 +731,28 @@ impl Stay {
             self.deferred = true;
             return;
         }
+        // An epoch for somebody waits until COALESCE_MS after the last one sent; whatever
+        // changes meanwhile goes into it. One for nobody sends nothing and is made at once,
+        // and so does a leave over a pending epoch: that epoch went to the leaver, and must be
+        // replaced before it seals.
+        let sends = self.peers.values().any(|p| p.listens);
+        let over_pending = urgent && self.pending.is_some();
+        if let Some(at) = self.last_sent.map(|t| t + COALESCE_MS)
+            && sends
+            && !over_pending
+            && wall < at
+        {
+            let forced = urgent || self.due.is_some_and(|(_, f)| f);
+            self.due = Some((at, forced));
+            return;
+        }
+        self.due = None;
         self.deferred = false;
         match self.keys.rekey(wall) {
             Ok((epoch, body)) => {
                 match body {
                     Some(body) => {
+                        self.last_sent = Some(wall);
                         acts.push(Act::Keys(body));
                         let recipients: BTreeSet<VoiceSessionId> = self
                             .peers
@@ -792,7 +938,7 @@ mod tests {
         assert!(sb.on_host(told(&mut sa, &a_got, &a, &b), 900).is_empty());
         assert!(sb.sends_to(&a.session));
         let frame = sb.seal(b"from b").unwrap();
-        assert_eq!(sa.open(&b.session, &frame).unwrap().1, b"from b");
+        assert_eq!(sa.open(&b.session, &frame, 950).unwrap().1, b"from b");
 
         // The other way round: a's epoch waits for b's word, its old one never reached b.
         let b_got = sb.on_host(deliver(body_a, &a, &b), 1_000);
@@ -800,7 +946,7 @@ mod tests {
         sa.on_host(told(&mut sb, &b_got, &b, &a), 1_500);
         assert!(sa.sends_to(&b.session));
         let frame = sa.seal(b"from a").unwrap();
-        assert_eq!(sb.open(&a.session, &frame).unwrap().1, b"from a");
+        assert_eq!(sb.open(&a.session, &frame, 1_600).unwrap().1, b"from a");
     }
 
     #[test]
@@ -828,9 +974,10 @@ mod tests {
         // c joins before b has a's keys: no second epoch yet.
         let later = sa.on_host(HostInput::Joined(participant(&c)), 20);
         assert!(keys_in(&later).is_none());
-        // b's word seals the first epoch (for b only) and makes the next one, for b and c.
+        // b's word seals the first epoch (for b only) and makes the next one, for b and c
+        // (a second after the first: changes within it would wait for it, see below).
         let b_got = sb.on_host(deliver(keys_in(&first).unwrap(), &a, &b), 30);
-        let next = sa.on_host(told(&mut sb, &b_got, &b, &a), 40);
+        let next = sa.on_host(told(&mut sb, &b_got, &b, &a), 1_040);
         assert!(sa.sends_to(&b.session) && !sa.sends_to(&c.session));
         let to: Vec<MemberId> = keys_in(&next).unwrap().keys.iter().map(|k| k.to).collect();
         assert_eq!(to.len(), 2);
@@ -843,7 +990,7 @@ mod tests {
                 reason: VoiceLeftReason::Left,
                 moved_to: None,
             }),
-            50,
+            2_050,
         );
         let to: Vec<MemberId> = keys_in(&left).unwrap().keys.iter().map(|k| k.to).collect();
         assert_eq!(to, vec![b.id]);
@@ -860,7 +1007,7 @@ mod tests {
     }
 
     fn opens(stay: &mut Stay, from: &Who, frame: &[u8]) -> Option<Vec<u8>> {
-        stay.open(&from.session, frame).map(|(_, f)| f)
+        stay.open(&from.session, frame, 0).map(|(_, f)| f)
     }
 
     /// a, b and d in the channel with a's first epoch sealing; c joins and a makes the next
@@ -879,10 +1026,10 @@ mod tests {
         let frame = sa.seal(b"first").unwrap();
         assert_eq!(opens(&mut sb, &a, &frame).unwrap(), b"first");
 
-        let (sc, _) = join(&c, kc, &[&a, &b, &d], 100);
-        let joined = sa.on_host(HostInput::Joined(participant(&c)), 100);
+        let (sc, _) = join(&c, kc, &[&a, &b, &d], 1_100);
+        let joined = sa.on_host(HostInput::Joined(participant(&c)), 1_100);
         let next = keys_in(&joined).unwrap().clone();
-        sd.on_host(deliver(&next, &a, &d), 200);
+        sd.on_host(deliver(&next, &a, &d), 1_200);
         (vec![a, b, c, d], sa, sb, sc, sd, next)
     }
 
@@ -890,16 +1037,16 @@ mod tests {
     fn a_leave_over_a_pending_epoch_its_hearers_have_does_not_cut_them_off() {
         let (w, mut sa, mut sb, mut sc, mut sd, next) = three_hear_and_c_joins();
         let (a, b, c, d) = (&w[0], &w[1], &w[2], &w[3]);
-        let got = sb.on_host(deliver(&next, a, b), 200);
-        sa.on_host(told(&mut sb, &got, b, a), 300);
+        let got = sb.on_host(deliver(&next, a, b), 1_200);
+        sa.on_host(told(&mut sb, &got, b, a), 1_300);
 
         // d leaves before c said it has the pending epoch: a rekeys for b and c at once.
-        let forced = sa.on_host(left(d), 400);
+        let forced = sa.on_host(left(d), 2_400);
         let forced = keys_in(&forced).unwrap();
         assert!(!sa.sends_to(&d.session));
         // b installs it, its word still on the way: b keeps two of a's epochs, and the one a
         // seals with must be one of them.
-        let got = sb.on_host(deliver(forced, a, b), 500);
+        let got = sb.on_host(deliver(forced, a, b), 2_500);
         let frame = sa.seal(b"while b's word travels").unwrap();
         assert_eq!(
             opens(&mut sb, a, &frame).unwrap(),
@@ -908,7 +1055,7 @@ mod tests {
 
         // b's word seals the new epoch: b hears it, the leaver opens nothing from then on,
         // and c, not yet keyed, gets nothing.
-        sa.on_host(told(&mut sb, &got, b, a), 600);
+        sa.on_host(told(&mut sb, &got, b, a), 2_600);
         assert!(sa.sends_to(&b.session) && !sa.sends_to(&c.session));
         let frame = sa.seal(b"after d left").unwrap();
         assert_eq!(opens(&mut sb, a, &frame).unwrap(), b"after d left");
@@ -918,8 +1065,8 @@ mod tests {
         );
 
         // c says it has the keys and hears from then on.
-        let got = sc.on_host(deliver(forced, a, c), 700);
-        sa.on_host(told(&mut sc, &got, c, a), 800);
+        let got = sc.on_host(deliver(forced, a, c), 2_700);
+        sa.on_host(told(&mut sc, &got, c, a), 2_800);
         assert!(sa.sends_to(&c.session));
         let frame = sa.seal(b"to b and c").unwrap();
         assert_eq!(opens(&mut sc, a, &frame).unwrap(), b"to b and c");
@@ -933,14 +1080,14 @@ mod tests {
         let (w, mut sa, mut sb, mut sc, mut sd, next) = three_hear_and_c_joins();
         let (a, b, c, d) = (&w[0], &w[1], &w[2], &w[3]);
         // b installs the pending epoch, but d leaves before b's word reaches a.
-        let late_word = sb.on_host(deliver(&next, a, b), 200);
-        let forced = sa.on_host(left(d), 400);
+        let late_word = sb.on_host(deliver(&next, a, b), 1_200);
+        let forced = sa.on_host(left(d), 2_400);
         let forced = keys_in(&forced).unwrap();
-        sa.on_host(told(&mut sb, &late_word, b, a), 450);
-        let got = sb.on_host(deliver(forced, a, b), 500);
+        sa.on_host(told(&mut sb, &late_word, b, a), 2_450);
+        let got = sb.on_host(deliver(forced, a, b), 2_500);
 
         // b's word on the forced epoch is enough: a does not wait for c, nor for the deadline.
-        sa.on_host(told(&mut sb, &got, b, a), 600);
+        sa.on_host(told(&mut sb, &got, b, a), 2_600);
         assert!(sa.sends_to(&b.session) && !sa.sends_to(&c.session));
         let frame = sa.seal(b"after d left").unwrap();
         assert_eq!(opens(&mut sb, a, &frame).unwrap(), b"after d left");
@@ -950,11 +1097,11 @@ mod tests {
         );
 
         // c never says it has the keys (an older client): it hears after the wait.
-        assert_eq!(sa.next_deadline(), Some(400 + ACTIVATE_WITHIN_MS));
-        sc.on_host(deliver(forced, a, c), 700);
-        assert!(sa.on_time(399 + ACTIVATE_WITHIN_MS).is_empty());
+        assert_eq!(sa.next_deadline(), Some(2_400 + ACTIVATE_WITHIN_MS));
+        sc.on_host(deliver(forced, a, c), 2_700);
+        assert!(sa.on_time(2_399 + ACTIVATE_WITHIN_MS).is_empty());
         assert!(!sa.sends_to(&c.session));
-        sa.on_time(400 + ACTIVATE_WITHIN_MS);
+        sa.on_time(2_400 + ACTIVATE_WITHIN_MS);
         assert!(sa.sends_to(&c.session));
         assert_eq!(sa.next_deadline(), None);
         let frame = sa.seal(b"to c").unwrap();
@@ -969,13 +1116,13 @@ mod tests {
         let got = sb.on_host(deliver(keys_in(&first).unwrap(), &a, &b), 10);
         sa.on_host(told(&mut sb, &got, &b, &a), 20);
         // c joins, installs a's next epoch, and leaves before it seals; b had it too.
-        let (mut sc, _) = join(&c, kc, &[&a, &b], 100);
-        let joined = sa.on_host(HostInput::Joined(participant(&c)), 100);
+        let (mut sc, _) = join(&c, kc, &[&a, &b], 1_100);
+        let joined = sa.on_host(HostInput::Joined(participant(&c)), 1_100);
         let next = keys_in(&joined).unwrap();
-        let got = sb.on_host(deliver(next, &a, &b), 200);
-        sa.on_host(told(&mut sb, &got, &b, &a), 300);
-        sc.on_host(deliver(next, &a, &c), 200);
-        let forced = sa.on_host(left(&c), 400);
+        let got = sb.on_host(deliver(next, &a, &b), 1_200);
+        sa.on_host(told(&mut sb, &got, &b, &a), 1_300);
+        sc.on_host(deliver(next, &a, &c), 1_200);
+        let forced = sa.on_host(left(&c), 2_400);
         let forced = keys_in(&forced).unwrap();
         // The epoch c had never seals: what a seals now and later is closed to c.
         let frame = sa.seal(b"after c left").unwrap();
@@ -983,8 +1130,8 @@ mod tests {
             opens(&mut sc, &a, &frame).is_none(),
             "the leaver opens nothing"
         );
-        let got = sb.on_host(deliver(forced, &a, &b), 500);
-        sa.on_host(told(&mut sb, &got, &b, &a), 600);
+        let got = sb.on_host(deliver(forced, &a, &b), 2_500);
+        sa.on_host(told(&mut sb, &got, &b, &a), 2_600);
         let frame = sa.seal(b"to b").unwrap();
         assert_eq!(opens(&mut sb, &a, &frame).unwrap(), b"to b");
         assert!(opens(&mut sc, &a, &frame).is_none());
@@ -1141,7 +1288,7 @@ mod tests {
         assert!(keys_in(&pending).is_none(), "waits for the pending epoch");
         // b deafens before it said it has the pending epoch: that epoch seals for nobody, and
         // the next one goes to c alone.
-        let acts = sa.on_host(updated(&b, |p| p.self_deaf = true), 30);
+        let acts = sa.on_host(updated(&b, |p| p.self_deaf = true), 1_030);
         assert!(!sa.sends_to(&b.session));
         let next = keys_in(&acts).expect("the next epoch, for c");
         assert_eq!(next.keys.iter().map(|k| k.to).collect::<Vec<_>>(), [c.id]);
@@ -1153,10 +1300,10 @@ mod tests {
                 voice_session: b.session,
                 data: Opaque(sb.seal_signal(&a.session, &keyed).unwrap()),
             }),
-            40,
+            1_040,
         );
         assert!(!sa.sends_to(&b.session));
-        sa.on_time(30 + ACTIVATE_WITHIN_MS);
+        sa.on_time(1_030 + ACTIVATE_WITHIN_MS);
         assert!(!sa.sends_to(&b.session) && sa.sends_to(&c.session));
     }
 
@@ -1224,4 +1371,6 @@ mod tests {
             assert!(matches!(refusal(member, e), VoiceEvent::Warning(_)));
         }
     }
+
+    mod recover;
 }

@@ -18,6 +18,8 @@ pub struct ClientBuilder {
     pub(crate) transfer_timeout: Duration,
     /// Every relay given, to know which XFTP servers uploads go to.
     pub(crate) relays: Vec<String>,
+    /// Never tell a host "no channel viewed" ([`ClientBuilder::all_channels`]).
+    pub(crate) all_channels: bool,
 }
 
 impl ClientBuilder {
@@ -29,6 +31,7 @@ impl ClientBuilder {
             join_timeout: Duration::from_secs(120),
             transfer_timeout: Duration::from_secs(600),
             relays: Vec::new(),
+            all_channels: false,
         }
     }
 
@@ -84,6 +87,19 @@ impl ClientBuilder {
     #[must_use]
     pub const fn transfer_timeout(mut self, timeout: Duration) -> Self {
         self.transfer_timeout = timeout;
+        self
+    }
+
+    /// Every channel's events in full, live, for a program that reads them all (a bot on a
+    /// member account, a logger). By default a client tells each host after every
+    /// connection which channel it views, `none` until [`Client::set_viewing`] names one, and
+    /// the host then sends the other channels' events only as unread counts and mentions
+    /// (specification §10.5, tiered push). With this, a community whose view was never set
+    /// (or was cleared) says nothing, and its host keeps pushing everything. Costs the host
+    /// and this client a message per event.
+    #[must_use]
+    pub const fn all_channels(mut self, all: bool) -> Self {
+        self.all_channels = all;
         self
     }
 

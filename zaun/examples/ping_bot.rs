@@ -13,7 +13,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let dir = args.next().ok_or("usage: ping_bot DIR [INVITE_LINK]")?;
     let key = std::env::var("ZAUN_BOT_KEY").map_err(|_| "set ZAUN_BOT_KEY")?;
-    let client = Client::builder(&dir).name("Ping bot").key(key).start()?;
+    // It reads every channel, so the host pushes them all in full, not only the viewed one.
+    let client = Client::builder(&dir)
+        .name("Ping bot")
+        .key(key)
+        .all_channels(true)
+        .start()?;
     if let Some(link) = args.next() {
         let community = client.join(&link, "Ping bot")?;
         println!("joined {community}");

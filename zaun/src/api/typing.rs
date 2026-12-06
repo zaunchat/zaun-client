@@ -13,9 +13,12 @@ use crate::typing::TypingNow;
 
 impl Client {
     /// Tells `community`'s host which channel this client views (`None`: none, say while the
-    /// window is hidden). The host forwards typing only to members viewing the channel, never
+    /// window is hidden). The host pushes a channel's messages and other events in full only
+    /// while it is viewed (and mentions of this member anywhere); every other channel's come
+    /// as unread counts ([`Channel::unread`](crate::Channel::unread)) and are read from the
+    /// cursor when it is viewed. It forwards typing only to members viewing the channel, never
     /// tells anyone else what they view, and forgets it with the connection; the latest call
-    /// per community is sent again after each reconnection.
+    /// per community is sent again after each reconnection, `None` (no channel) included.
     ///
     /// # Errors
     /// [`Error::Closed`](crate::Error::Closed) once the client stopped.

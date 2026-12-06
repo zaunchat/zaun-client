@@ -2,7 +2,7 @@
 //! waiters; a join's answer saves the community.
 
 use zaun_community_protocol::client::owner::{self, DescriptorContent};
-use zaun_community_protocol::client::{ClientEvent, ProtocolError, Response, member};
+use zaun_community_protocol::client::{ClientEvent, ProtocolError, Response, WelcomeError, member};
 use zaun_community_protocol::command::sync::SnapshotPart;
 use zaun_community_protocol::command::{Body, community, invite};
 use zaun_community_protocol::error_code::ErrorCode;
@@ -23,6 +23,9 @@ impl Driver {
     pub(crate) fn on_session(&mut self, friend: i64, event: ClientEvent) {
         match event {
             ClientEvent::Welcome(w) => self.welcomed(friend, w.host_challenge),
+            ClientEvent::WelcomeRejected(WelcomeError::HostAddressNotDelegated) => {
+                self.not_delegated(friend);
+            }
             ClientEvent::WelcomeRejected(e) => {
                 if let Some(c) = self.move_on(friend) {
                     return self.move_rejected(friend, c, &e);
@@ -104,6 +107,8 @@ impl Driver {
             link.accepted = Some(pair.state().clone());
             link.pair = Some(Box::new(pair.clone()));
         }
+        // The welcome's incarnation is saved with the cursors (§6.3); a new one dropped them.
+        link.dirty = true;
         self.keep_pair(friend);
         self.describe(friend);
         self.presence_out.welcomed(friend);
@@ -155,11 +160,13 @@ impl Driver {
                 name,
                 display_name,
                 root,
+                recovery,
                 key,
                 reply,
             }) => {
                 let made = owner::genesis(
                     &root,
+                    &recovery.public_key(),
                     &key.public_key(),
                     DescriptorContent::new(name),
                     &host,
@@ -191,6 +198,7 @@ impl Driver {
                                     id,
                                     Waiter::Created {
                                         root,
+                                        recovery,
                                         key,
                                         pair,
                                         reply,
@@ -272,6 +280,7 @@ impl Driver {
             }
             Waiter::Created {
                 root,
+                recovery,
                 key,
                 pair,
                 reply,
@@ -287,7 +296,11 @@ impl Driver {
                     .decode::<community::Create>()
                     .map_err(|e| refused("community.create", e))
                     .and_then(|c| {
-                        let keys = [("root.key", &root), ("member.key", &key)];
+                        let keys = [
+                            (crate::owner::ROOT, &root),
+                            (crate::owner::RECOVERY, &*recovery),
+                            ("member.key", &key),
+                        ];
                         self.bound(friend, c.community_id, c.member_id, true, &keys)
                     });
                 let _ = reply.send(result);
@@ -302,6 +315,7 @@ impl Driver {
                 made,
                 reply,
             } => self.handed_off(community, host, *made, &reply, &r),
+            Waiter::Recover(r0) => self.recovered(friend, *r0, &r),
         }
     }
 
@@ -346,6 +360,7 @@ impl Driver {
             }
             Waiter::Created {
                 root,
+                recovery,
                 key,
                 pair,
                 reply,
@@ -364,6 +379,7 @@ impl Driver {
                     });
                 let waiter = Waiter::Created {
                     root,
+                    recovery,
                     key,
                     pair,
                     reply,

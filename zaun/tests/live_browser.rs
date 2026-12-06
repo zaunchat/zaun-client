@@ -287,7 +287,11 @@ fn talks_through_the_relay(engine: Engine, transform: Option<&str>) {
     });
 
     // The owner is in the channel first: the browser offers.
-    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+    let owner_voice = owner
+        .community(id)
+        .channel(lounge)
+        .join_with(agreed())
+        .unwrap();
     let (mut page, mut pace) = browser_in(engine, "voice", &config);
     // The browser's lines arrive on a thread, so native frames keep going while it counts.
     let (lines, said) = std::sync::mpsc::channel();
@@ -339,7 +343,11 @@ fn talks_through_the_relay(engine: Engine, transform: Option<&str>) {
     );
 
     // A second member joins after the browser: it offers, the browser answers.
-    let second_voice = second.community(id).channel(lounge).join().unwrap();
+    let second_voice = second
+        .community(id)
+        .channel(lounge)
+        .join_with(agreed())
+        .unwrap();
     writeln!(pace, "second").unwrap();
     let heard = pump(
         &[&owner_voice, &second_voice],
@@ -522,7 +530,11 @@ fn a_browser_a_node_member_and_a_native_member_hear_each_other_through_the_relay
         .create_channel("lounge", ChannelKind::Voice)
         .unwrap()
         .id();
-    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+    let owner_voice = owner
+        .community(id)
+        .channel(lounge)
+        .join_with(agreed())
+        .unwrap();
     let wait_line = |said: &std::sync::mpsc::Receiver<String>, who: &str| {
         said.recv_timeout(Duration::from_secs(90))
             .unwrap_or_else(|_| panic!("{who} ended early"))
@@ -659,4 +671,12 @@ fn a_browser_a_node_member_and_a_native_member_hear_each_other_through_the_relay
     drop(owner_voice);
     owner.close();
     host.stop();
+}
+
+/// The user agreed to join voice on these test hosts, whatever their `ice_policy`.
+fn agreed() -> zaun_client::VoiceOptions {
+    zaun_client::VoiceOptions {
+        consent: Some(IcePolicy::Direct),
+        ..Default::default()
+    }
 }

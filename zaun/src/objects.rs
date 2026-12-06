@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zaun_community_protocol::bits::Permissions;
+use zaun_community_protocol::command::member::Banned;
 use zaun_community_protocol::command::message;
 use zaun_community_protocol::command::object::{
     Attachment as AttachmentData, Channel as ChannelData, Embed, Member as MemberData, Mentions,
@@ -18,12 +19,14 @@ use zaun_community_protocol::ids::{
 };
 use zaun_community_protocol::keys::PublicKey;
 use zaun_community_protocol::model::ChannelKind;
+use zeroize::Zeroizing;
 
 use crate::api::HandOff;
 use crate::cache::CommunityData;
 use crate::client::Client;
 use crate::compose::{EditMessage, MessageOptions};
 use crate::error::{Error, Result};
+use crate::owner::RecoveryStatus;
 use crate::voice::{VoiceOptions, VoiceSession};
 
 /// A community this client belongs to (or did: a handle outlives a leave).
@@ -252,12 +255,90 @@ impl Community {
         self.client.hand_off(self.id, host_address, host_key)
     }
 
+    /// Bans up to 100 members at once, as after a raid ([`Community::members_joined_after`]
+    /// finds them): each is checked separately, and the answer lists who was banned and who
+    /// was refused, and why. Their messages of the last `delete_messages` go too.
+    ///
+    /// # Errors
+    /// The host refused the command (no `BAN_MEMBERS`, more than 100) or did not answer.
+    pub fn ban_members(
+        &self,
+        members: &[MemberId],
+        reason: Option<&str>,
+        delete_messages: Duration,
+    ) -> Result<Banned> {
+        self.client
+            .ban_many(self.id, members, reason, delete_messages.as_secs(), true)
+    }
+
+    /// The members who joined after `since_ms` (ms since the epoch), oldest first, loaded into
+    /// the cache: who came in a raid. A lockdown's `restrict_expensive` spares holders of
+    /// `BAN_MEMBERS` and `MANAGE_SAFETY`.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn members_joined_after(&self, since_ms: u64) -> Result<Vec<Member>> {
+        let list = self.client.joined_after(self.id, since_ms)?;
+        Ok(list.into_iter().map(|m| self.member(m.member_id)).collect())
+    }
+
     /// Follows the community to the host the owner named, when no descriptor update arrived.
     ///
     /// # Errors
     /// The new host refused this member, or a timeout.
     pub fn follow(&self, host_address: &str, host_key: PublicKey) -> Result<HostId> {
         self.client.follow(self.id, host_address, host_key)
+    }
+
+    /// As the owner: whether this device holds the community's recovery key, and when it was
+    /// last exported. While `exported_at` is `None`, ask the user to export it.
+    #[must_use]
+    pub fn recovery_status(&self) -> RecoveryStatus {
+        self.client.recovery_status(self.id)
+    }
+
+    /// As the owner, the recovery key as text, to keep offline and apart from this device
+    /// (`zaun-recovery-v1.<community>.<next_root_hash>.<secret>`). It is the only way to
+    /// replace a lost or stolen root key ([`recover_root`](Self::recover_root)); losing both
+    /// keys is final. Records that it was exported.
+    ///
+    /// # Errors
+    /// This device does not hold it (never, or forgotten), or the store failed.
+    pub fn export_recovery_key(&self) -> Result<Zeroizing<String>> {
+        self.client.export_recovery_key(self.id)
+    }
+
+    /// As the owner, deletes the recovery key from this device, so a thief of this device
+    /// cannot rotate the root. Refused unless it was exported, or `force`. Rotating then needs
+    /// its exported text.
+    ///
+    /// # Errors
+    /// Never exported (without `force`), or the store failed.
+    pub fn forget_recovery_key(&self, force: bool) -> Result<()> {
+        self.client.forget_recovery_key(self.id, force)
+    }
+
+    /// As the owner, rotates the root key to the recovery key (specification §4.6): with the
+    /// exported `recovery` text, or the key this device holds when `None`. The recovery key
+    /// becomes the root key and signs the next descriptor revision and the current
+    /// delegation again; a fresh recovery key is made and kept here, not yet exported. This
+    /// recovers a lost or stolen root key (every descriptor the old one signs is superseded)
+    /// and replaces one for any other reason. Answers the revision published.
+    ///
+    /// # Errors
+    /// Not this community's recovery key, the community is not ready, or the host refused.
+    pub fn recover_root(&self, recovery: Option<&str>) -> Result<u64> {
+        self.client.recover_root(self.id, recovery)
+    }
+
+    /// As the owner, approves the export bundle whose manifest hash `zaun-host export`
+    /// printed (base64url): the JSON `{"bytes": …, "sig": …}` signed by the root key, for the
+    /// new host's `zaun-host import --approval FILE`. Nothing is stored or sent.
+    ///
+    /// # Errors
+    /// Not a manifest hash, or this device does not hold the root key.
+    pub fn approve_export(&self, manifest_hash: &str) -> Result<String> {
+        self.client.approve_export(self.id, manifest_hash)
     }
 
     /// The host's answer to a creation, kept until its event brings the same.
@@ -374,6 +455,24 @@ impl Channel {
     #[must_use]
     pub fn is_category(&self) -> bool {
         self.kind() == ChannelKind::Category
+    }
+
+    /// Unread: events the host reported above this client's cursor (specification §10.5).
+    /// While another channel is viewed ([`Client::set_viewing`]), the host sends this
+    /// channel's events only as `channel.activity` digests (and its mentions at once);
+    /// viewing it reads them and brings this back to 0.
+    #[must_use]
+    pub fn unread(&self) -> u64 {
+        self.community.read(|c| c.unread_in(&self.id)).unwrap_or(0)
+    }
+
+    /// A voice channel's capacity: its `user_limit` capped by the host's `mesh_max`
+    /// (specification §8.12; see [`CommunityData::voice_capacity`]). `None` for another kind.
+    #[must_use]
+    pub fn voice_capacity(&self) -> Option<u32> {
+        self.community
+            .read(|c| c.voice_capacity(&self.id))
+            .flatten()
     }
 
     /// Posts a message: text (`channel.send("hi")`), or [`MessageOptions`] with embeds,
@@ -502,16 +601,21 @@ impl Channel {
     }
 
     /// Joins this voice channel: relayed through the host's TURN server, every frame sealed
-    /// end to end. See [`VoiceSession`].
+    /// end to end. See [`VoiceSession`]. The default options carry no consent, so this is
+    /// refused with [`Error::VoiceConsent`] naming the host's `ice_policy`: ask the user
+    /// ([`consent_text`](crate::consent_text)) and join with
+    /// [`join_with`](Self::join_with) and [`VoiceOptions::consent`].
     ///
     /// # Errors
-    /// Not a voice channel, already in voice in this community, a host media policy this
-    /// client does not accept, no relay to be had, or the host refused.
+    /// Not a voice channel, already in voice in this community, no consent for the host's
+    /// media policy, a policy this client does not accept, no relay to be had, or the host
+    /// refused.
     pub fn join(&self) -> Result<VoiceSession> {
         self.join_with(VoiceOptions::default())
     }
 
-    /// [`join`](Self::join) with `options` (a direct path, joining muted or deafened).
+    /// [`join`](Self::join) with `options` (the user's consent, a direct path, joining muted or
+    /// deafened).
     ///
     /// # Errors
     /// As [`join`](Self::join).

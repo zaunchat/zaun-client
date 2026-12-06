@@ -120,6 +120,7 @@ pub(crate) fn spawn(
     out: Sender<Event>,
     requests: Receiver<Request>,
     join_timeout_ms: u64,
+    all_channels: bool,
 ) -> std::io::Result<JoinHandle<()>> {
     let (wire_tx, wire_rx) = unbounded();
     let events = sx.events();
@@ -133,6 +134,7 @@ pub(crate) fn spawn(
             }
         })?;
     let mut driver = Driver::new(sx, store, shares, out, join_timeout_ms);
+    driver.viewing_out.all_channels = all_channels;
     std::thread::Builder::new()
         .name("zaun-client".into())
         .spawn(move || {

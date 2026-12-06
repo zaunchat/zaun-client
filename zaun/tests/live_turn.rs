@@ -69,6 +69,7 @@ fn on(ip: u8, allow_direct: bool) -> VoiceOptions {
     VoiceOptions {
         allow_direct,
         host_ip: Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, ip))),
+        consent: Some(IcePolicy::Direct),
         ..VoiceOptions::default()
     }
 }
@@ -565,8 +566,8 @@ fn a_bot_plays_files_into_a_relayed_voice_channel() {
     assert_eq!(community.voice_channels().len(), 1);
     let channel = community.channel_by_name("lounge").unwrap();
     assert!(channel.is_voice());
-    let vbot = channel.join().unwrap();
-    let vc = c.community(id).channel(lounge).join().unwrap();
+    let vbot = channel.join_with(agreed()).unwrap();
+    let vc = c.community(id).channel(lounge).join_with(agreed()).unwrap();
     let deadline = c.now_ms() + 30_000;
     while c.now_ms() < deadline {
         if let Some(VoiceEvent::Connected(m)) = vc.next_event(Duration::from_millis(50))
@@ -638,4 +639,12 @@ fn a_bot_plays_files_into_a_relayed_voice_channel() {
     bot.close();
     c.close();
     host.stop();
+}
+
+/// The user agreed to join voice on these test hosts, whatever their `ice_policy`.
+fn agreed() -> VoiceOptions {
+    VoiceOptions {
+        consent: Some(IcePolicy::Direct),
+        ..Default::default()
+    }
 }

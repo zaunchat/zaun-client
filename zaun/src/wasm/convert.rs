@@ -46,10 +46,19 @@ pub(super) fn error(e: &Error) -> JsValue {
         Error::UnknownCommunity => "unknown_community",
         Error::NotPostQuantum => "not_post_quantum",
         Error::HostRejected(_) => "host_rejected",
+        Error::HostAddressNotDelegated => "host_not_delegated",
         Error::Protocol(_) => "protocol",
         Error::Unsupported(_) => "unsupported",
         Error::Timeout(_) => "timeout",
         Error::Transfer(_) => "transfer",
+        Error::VoiceConsent(policy) => {
+            return to_js(&json!({
+                "code": "voice_consent",
+                "detail": e.to_string(),
+                "policy": policy,
+                "question": crate::voice::consent::consent_text(*policy),
+            }));
+        }
         Error::Voice(_) => "voice",
         Error::Audio(_) => "audio",
         Error::Store(_) => "store",
@@ -114,6 +123,7 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
             json!({ "community": community, "code": code }),
         ),
         Event::Disconnected(c) => ("disconnected", json!({ "community": c })),
+        Event::HostNotDelegated(c) => ("hostNotDelegated", json!({ "community": c })),
         Event::Offline(true) => ("offline", Value::Null),
         Event::Offline(false) => ("online", Value::Null),
         Event::Warning(w) => ("warning", json!({ "detail": w })),

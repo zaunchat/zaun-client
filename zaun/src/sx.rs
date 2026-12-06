@@ -71,8 +71,8 @@ pub(crate) mod imp {
             Ok(())
         }
 
-        pub(crate) fn connect_new(&self, link: &str) -> Result<(), SxError> {
-            self.request(Request::ConnectNew(link.to_owned()))
+        pub(crate) fn connect_new_incognito(&self, link: &str) -> Result<(), SxError> {
+            self.request(Request::ConnectNewIncognito(link.to_owned()))
         }
 
         pub(crate) fn remove_friend(&self, friend: i64) -> Result<(), SxError> {

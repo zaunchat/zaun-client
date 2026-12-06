@@ -20,7 +20,7 @@ use zaun_community_protocol::signed::{
     AcceptedState, SignedRootRotation, ValidPair, validate_pair,
 };
 
-use super::connect::{fail_waiters, session};
+use super::connect::{dialled, fail_waiters, session};
 use super::run::Driver;
 use super::state::{Link, Purpose, Waiter};
 use crate::api::HandOff;
@@ -53,6 +53,8 @@ pub(crate) struct Move {
     pub(crate) old_friend: Option<i64>,
     /// The new host's connection, once it accepted this client.
     pub(crate) friend: Option<i64>,
+    /// The address of `addresses` last dialled: the new host's welcome must name it.
+    pub(crate) dialled: Option<String>,
     pub(crate) next_try_ms: u64,
     pub(crate) attempts: u32,
     pub(crate) reply: Option<Sender<Result<HostId>>>,
@@ -202,6 +204,7 @@ impl Driver {
             channel_seqs,
             old_friend,
             friend: None,
+            dialled: None,
             next_try_ms: 0,
             attempts: 0,
             reply,
@@ -237,6 +240,7 @@ impl Driver {
             channel_seqs: saved.channel_seqs.clone(),
             old_friend: Some(saved.friend),
             friend: None,
+            dialled: None,
             next_try_ms: 0,
             attempts: 0,
             reply: None,
@@ -276,6 +280,7 @@ impl Driver {
                 None if self.pending.is_none() => {
                     let index = usize::try_from(mv.attempts).unwrap_or(0) % mv.addresses.len();
                     let address = mv.addresses[index].clone();
+                    mv.dialled = Some(address.clone());
                     self.dial(&address, Purpose::Move(community));
                     if self.pending.is_none() {
                         self.move_retry(community);
@@ -303,6 +308,7 @@ impl Driver {
         mv.friend = Some(friend);
         let s = move_session(community, mv, rotations(&self.store, community));
         let mut link = Link::new(friend, s, Some(Purpose::Move(community)));
+        link.address.clone_from(&mv.dialled);
         link.deadline_ms = Some(deadline_ms);
         self.hello(&mut link);
         self.links.insert(friend, link);
@@ -448,7 +454,7 @@ impl Driver {
     }
 
     /// Ends a move and answers whoever asked for it.
-    fn move_done(&mut self, community: CommunityId, result: Result<HostId>) {
+    pub(super) fn move_done(&mut self, community: CommunityId, result: Result<HostId>) {
         if let Some(mv) = self.moves.remove(&community)
             && let Some(reply) = mv.reply
         {
@@ -500,7 +506,7 @@ impl Driver {
         self.move_retry(community);
     }
 
-    fn drop_move_link(&mut self, friend: Option<i64>) {
+    pub(super) fn drop_move_link(&mut self, friend: Option<i64>) {
         if let Some(f) = friend {
             self.links.remove(&f);
             let _ = self.sx.remove_friend(f);
@@ -619,6 +625,7 @@ fn move_session(
         c.community_id = Some(community);
         c.accepted = accepted;
         c.rotations = rotations;
+        c.dialled = dialled(mv.dialled.as_deref());
     })
 }
 
@@ -647,6 +654,7 @@ mod tests {
             channel_seqs: Vec::new(),
             old_friend: None,
             friend: None,
+            dialled: None,
             next_try_ms: 0,
             attempts: 0,
             reply: None,

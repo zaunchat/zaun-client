@@ -8,6 +8,10 @@ mod away_tests;
 mod connect;
 #[cfg(test)]
 mod connect_tests;
+mod delegated;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod delegated_tests;
 mod files;
 mod inbound;
 mod moves;
@@ -15,6 +19,10 @@ mod pins;
 mod presence;
 #[cfg(test)]
 mod presence_tests;
+mod recover;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod recover_tests;
 mod removed;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,6 +34,7 @@ mod resync_tests;
 mod run;
 mod state;
 mod typing;
+mod unread;
 mod viewing;
 #[cfg(test)]
 mod viewing_tests;

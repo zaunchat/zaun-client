@@ -46,6 +46,8 @@ pub(crate) enum Request {
         name: String,
         display_name: String,
         root: SecretKey,
+        /// The recovery (next root) key the genesis commits to.
+        recovery: SecretKey,
         reply: Sender<Result<CommunityId>>,
     },
     /// Send a command in a community.
@@ -95,6 +97,13 @@ pub(crate) enum Request {
         host: HostInfo,
         root: SecretKey,
         reply: Sender<Result<HandOff>>,
+    },
+    /// As the owner, rotate `community`'s root to `recovery` (the committed next key) and
+    /// publish the rotated descriptor; answers the new revision.
+    Recover {
+        community: CommunityId,
+        recovery: SecretKey,
+        reply: Sender<Result<u64>>,
     },
     /// Pin `hash` as `member`'s key on first sight, saved before the answer, or compare it
     /// with the pin.
@@ -200,6 +209,7 @@ pub(crate) enum Purpose {
         name: String,
         display_name: String,
         root: SecretKey,
+        recovery: Box<SecretKey>,
         key: SecretKey,
         reply: Sender<Result<CommunityId>>,
     },
@@ -213,6 +223,8 @@ pub(crate) enum Purpose {
 pub(crate) struct Pending {
     pub(crate) purpose: Purpose,
     pub(crate) deadline_ms: u64,
+    /// The address dialled, as passed to SimpleX: the welcome's delegation must list it.
+    pub(crate) address: String,
 }
 
 /// Who is waiting for a response.
@@ -225,6 +237,7 @@ pub(crate) enum Waiter {
     },
     Created {
         root: SecretKey,
+        recovery: Box<SecretKey>,
         key: SecretKey,
         /// The genesis pair, verified, for the link once the host answers.
         pair: Option<Box<ValidPair>>,
@@ -245,6 +258,8 @@ pub(crate) enum Waiter {
         made: Box<HandOff>,
         reply: Sender<Result<HandOff>>,
     },
+    /// `community.descriptor.publish` of a root rotation (recovery).
+    Recover(Box<super::recover::Recovering>),
 }
 
 /// What a join or a creation needs to sign its registration again, once, over a newer
@@ -268,6 +283,9 @@ pub(crate) struct Link {
     pub(crate) friend: i64,
     pub(crate) community: Option<CommunityId>,
     pub(crate) session: Session,
+    /// The host address this connection was dialled at, saved with the binding so a restart
+    /// checks every welcome against it (`None`: not known, so a welcome is refused).
+    pub(crate) address: Option<String>,
     /// Set until the first welcome on this connection.
     pub(crate) purpose: Option<Purpose>,
     /// Requests awaiting a response; each leaves on its response or when the session gives up.
@@ -293,6 +311,8 @@ pub(crate) struct Link {
     pub(crate) unbound: bool,
     /// Streams the host no longer keeps far enough back, restarted behind a snapshot.
     pub(crate) resync: super::resync::Resync,
+    /// Channel events reported ahead of their cursor (tiered push), reported once.
+    pub(crate) early: super::unread::Early,
 }
 
 impl Link {
@@ -301,6 +321,7 @@ impl Link {
             friend,
             community: None,
             session,
+            address: None,
             purpose,
             waiters: HashMap::new(),
             loading: 0,
@@ -312,6 +333,7 @@ impl Link {
             early_snapshot: false,
             unbound: false,
             resync: super::resync::Resync::default(),
+            early: super::unread::Early::default(),
         }
     }
 

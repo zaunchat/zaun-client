@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use zaun_community_protocol::client::member::InvitePayload;
-use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
+use zaun_community_protocol::client::owner::{HostInfo, generate_recovery_key, generate_root_key};
 use zaun_community_protocol::command::{self, Body};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
@@ -247,8 +247,10 @@ impl ZaunClient {
     }
 
     /// Creates a community named `name` on the host at `hostAddress` whose public key is
-    /// `hostKey` (what `zaun-host id` prints), as its owner `displayName`. The root key is
-    /// made here and kept in the store: it is the community's identity, so save the store.
+    /// `hostKey` (what `zaun-host id` prints), as its owner `displayName`. The root key and
+    /// the recovery key (the next root key the community id commits to) are made here and
+    /// kept in the store: the root key is the community's identity, so save the store, and
+    /// have the user export the recovery key (`exportRecoveryKey`) and keep it elsewhere.
     #[wasm_bindgen(js_name = createCommunity, unchecked_return_type = "Promise<string>")]
     pub fn create_community(
         &self,
@@ -261,7 +263,7 @@ impl ZaunClient {
             Ok(k) => k,
             Err(_) => return rejected(&failure("bad_argument", "hostKey is not a host key")),
         };
-        let Ok(root) = generate_root_key() else {
+        let (Ok(root), Ok(recovery)) = (generate_root_key(), generate_recovery_key()) else {
             return rejected(&failure("protocol", "no randomness"));
         };
         let host = HostInfo::new(key, vec![host_address.to_owned()]);
@@ -272,6 +274,7 @@ impl ZaunClient {
                 name,
                 display_name,
                 root,
+                recovery,
                 reply,
             },
             |c: CommunityId| Ok(c.to_b64().into()),
@@ -481,35 +484,28 @@ impl ZaunClient {
         };
         let shared = Rc::clone(&self.shared);
         wasm_bindgen_futures::future_to_promise(async move {
-            let mut after: Option<String> = None;
-            let mut total = 0u32;
-            loop {
-                let body = json!({ "after": after, "limit": 100 });
-                let page = JsFuture::from(named(
-                    &shared,
-                    c,
-                    None,
-                    <command::member::List as Body>::NAME,
-                    body,
-                ))
-                .await?;
-                let page = from_js(&page);
-                let members = page["members"].as_array().cloned().unwrap_or_default();
-                total += u32::try_from(members.len()).unwrap_or(0);
-                if let Ok(mut cache) = shared.cache.lock()
-                    && let Some(community) = cache.get_mut(&c)
-                {
-                    for m in members {
-                        if let Ok(m) = serde_json::from_value::<command::object::Member>(m) {
-                            community.members.insert(m.member_id, m);
-                        }
-                    }
-                }
-                match page["next"].as_str() {
-                    Some(next) => after = Some(next.to_owned()),
-                    None => return Ok(total.into()),
-                }
-            }
+            let ids = member_pages(&shared, c, json!({})).await?;
+            Ok(u32::try_from(ids.len()).unwrap_or(u32::MAX).into())
+        })
+    }
+
+    /// Loads the members who joined after `sinceMs` (raid triage: `member.list` by join
+    /// time) into the cache; resolves with their ids, oldest first.
+    #[wasm_bindgen(
+        js_name = fetchMembersJoinedAfter,
+        unchecked_return_type = "Promise<string[]>"
+    )]
+    pub fn fetch_members_joined_after(&self, community: &str, since_ms: f64) -> js_sys::Promise {
+        let c: CommunityId = match id(community, "community") {
+            Ok(c) => c,
+            Err(e) => return rejected(&e),
+        };
+        let shared = Rc::clone(&self.shared);
+        let filter = json!({ "order": "joined", "joined_after": whole(since_ms) });
+        wasm_bindgen_futures::future_to_promise(async move {
+            let ids = member_pages(&shared, c, filter).await?;
+            let ids: Vec<String> = ids.iter().map(MemberId::to_b64).collect();
+            Ok(plain(&ids))
         })
     }
 
@@ -985,6 +981,46 @@ fn whole(n: f64) -> u64 {
     n.max(0.0) as u64
 }
 
+/// Every page of `member.list` with `filter`'s fields, into the cache; the members' ids.
+async fn member_pages(
+    shared: &Rc<Shared>,
+    c: CommunityId,
+    filter: Value,
+) -> Result<Vec<MemberId>, JsValue> {
+    let mut after: Option<String> = None;
+    let mut ids = Vec::new();
+    loop {
+        let mut body = json!({ "after": after, "limit": 100 });
+        if let (Some(b), Some(f)) = (body.as_object_mut(), filter.as_object()) {
+            b.extend(f.clone());
+        }
+        let page = JsFuture::from(named(
+            shared,
+            c,
+            None,
+            <command::member::List as Body>::NAME,
+            body,
+        ))
+        .await?;
+        let page = from_js(&page);
+        let members = page["members"].as_array().cloned().unwrap_or_default();
+        if let Ok(mut cache) = shared.cache.lock()
+            && let Some(community) = cache.get_mut(&c)
+        {
+            for m in members {
+                if let Ok(m) = serde_json::from_value::<command::object::Member>(m) {
+                    ids.push(m.member_id);
+                    community.members.insert(m.member_id, m);
+                }
+            }
+        }
+        match page["next"].as_str() {
+            Some(next) => after = Some(next.to_owned()),
+            None => return Ok(ids),
+        }
+    }
+}
+
 fn named(
     shared: &Rc<Shared>,
     community: CommunityId,
@@ -1049,7 +1085,11 @@ impl ZaunClient {
         let port = Sx(sx.handle(), Rc::default());
         let store = Store::new(port.clone());
         let join_ms = u64::try_from(timeouts.1).unwrap_or(120_000);
-        let driver = Driver::new(port.clone(), store, shares, out, join_ms);
+        let mut driver = Driver::new(port.clone(), store, shares, out, join_ms);
+        driver.viewing_out.all_channels = js_sys::Reflect::get(options, &"allChannels".into())
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let relays: Vec<String> = js_sys::Reflect::get(options, &"relays".into())
             .ok()
             .filter(js_sys::Array::is_array)

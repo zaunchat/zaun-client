@@ -11,6 +11,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::time::Duration;
 
+use zaun_client::protocol::command::object::IcePolicy;
 use zaun_client::protocol::crypto::SecretKey;
 use zaun_client::protocol::ids::{CommunityId, MemberId};
 use zaun_client::protocol::model::ChannelKind;
@@ -55,6 +56,7 @@ fn direct() -> VoiceOptions {
     VoiceOptions {
         allow_direct: true,
         host_ip: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        consent: Some(IcePolicy::Direct),
         ..VoiceOptions::default()
     }
 }
@@ -143,11 +145,10 @@ fn three_members_talk_in_a_voice_channel_end_to_end_encrypted() {
 
     // The host has no TURN relay: without the application's consent the join is refused,
     // and the member is not left in the channel.
-    match a
-        .community(id)
-        .channel(lounge)
-        .join_with(VoiceOptions::default())
-    {
+    match a.community(id).channel(lounge).join_with(VoiceOptions {
+        consent: Some(IcePolicy::Direct),
+        ..VoiceOptions::default()
+    }) {
         Err(Error::Voice(text)) => assert!(text.contains("IP address"), "{text}"),
         Err(e) => panic!("expected a local refusal, got {e}"),
         Ok(_) => panic!("a direct join without consent was accepted"),

@@ -8,7 +8,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use simplex_client::engine::{Clock, SystemClock};
 use zaun_community_protocol::client::member::InvitePayload;
-use zaun_community_protocol::client::owner::{HostInfo, generate_root_key};
+use zaun_community_protocol::client::owner::{HostInfo, generate_recovery_key, generate_root_key};
 use zaun_community_protocol::client::{Response, Session};
 use zaun_community_protocol::command::Body;
 use zaun_community_protocol::crypto::SecretKey;
@@ -94,6 +94,7 @@ impl Client {
             out,
             rx,
             millis(b.join_timeout),
+            b.all_channels,
         )
         .map_err(|e| Error::Store(format!("thread: {e}")))?;
         Ok(Self {
@@ -304,9 +305,15 @@ impl Client {
     }
 
     /// Creates a community named `name` on the host at `host_address` whose public key is
-    /// `host_key` (what `zaun-host id` prints), as its owner `display_name`. The community's
-    /// root key is made here and kept in `<dir>/zaun/<community>/root.key` (mode 0600): it
-    /// is the community's identity, so back it up. The host must allow the creation.
+    /// `host_key` (what `zaun-host id` prints), as its owner `display_name`. The host must
+    /// allow the creation.
+    ///
+    /// Two keys are made here and kept in `<dir>/zaun/<community>/` (mode 0600): the root key
+    /// (`root.key`), the community's identity, and the recovery key (`recovery.key`), the next
+    /// root key the community id commits to. The recovery key is the only way to replace a
+    /// lost or stolen root key ([`Community::recover_root`]), so ask the user to export it
+    /// ([`Community::export_recovery_key`]), keep it apart from this device, and then
+    /// [`forget`](Community::forget_recovery_key) it here.
     ///
     /// # Errors
     /// The host refused (creation closed) or did not answer.
@@ -317,22 +324,27 @@ impl Client {
         name: &str,
         display_name: &str,
     ) -> Result<Community> {
-        let root = generate_root_key().map_err(|_| Error::Protocol("no randomness".into()))?;
-        self.create_community_with_root(host_address, host_key, name, display_name, root)
+        let no_rng = |_| Error::Protocol("no randomness".into());
+        let root = generate_root_key().map_err(no_rng)?;
+        let recovery = generate_recovery_key().map_err(no_rng)?;
+        self.create_community_with_keys(host_address, host_key, name, display_name, root, recovery)
     }
 
-    /// [`create_community`](Self::create_community) with a root key made beforehand, so its
-    /// community id (`protocol::crypto::community_id`) can be allow-listed on the host first.
+    /// [`create_community`](Self::create_community) with the root and recovery keys made
+    /// beforehand, so the community id can be allow-listed on the host first:
+    /// `protocol::crypto::community_id(&root.public_key(),
+    /// &protocol::crypto::next_root_hash(&recovery.public_key()))`.
     ///
     /// # Errors
     /// As [`create_community`](Self::create_community).
-    pub fn create_community_with_root(
+    pub fn create_community_with_keys(
         &self,
         host_address: &str,
         host_key: PublicKey,
         name: &str,
         display_name: &str,
         root: SecretKey,
+        recovery: SecretKey,
     ) -> Result<Community> {
         let host = HostInfo::new(host_key, vec![host_address.to_owned()]);
         let (name, display_name) = (name.to_owned(), display_name.to_owned());
@@ -342,6 +354,7 @@ impl Client {
                 name,
                 display_name,
                 root,
+                recovery,
                 reply,
             },
             self.inner.join_timeout,

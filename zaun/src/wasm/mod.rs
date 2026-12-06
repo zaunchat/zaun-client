@@ -3,7 +3,9 @@
 //! browser's WebRTC (`voice.rs`).
 
 mod client;
+mod consent;
 mod convert;
+mod owner;
 mod presence;
 mod reader;
 mod reader_open;
@@ -14,6 +16,7 @@ mod typing;
 mod voice;
 
 pub use client::ZaunClient;
+pub use consent::voice_consent_text;
 pub use reader::RawAttachmentReader;
 pub use registry::{
     registry_inspect_package, registry_key_id, registry_verify_catalog, registry_verify_history,

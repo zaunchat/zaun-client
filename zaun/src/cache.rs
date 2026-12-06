@@ -59,6 +59,16 @@ pub struct CommunityData {
     /// Presence: every member not offline, as others see them (`presence.list`, then each
     /// `signal.presence`); see [`CommunityData::presence_of`].
     pub presences: BTreeMap<MemberId, zaun_community_protocol::event::PresenceSignal>,
+    /// Unread: events of a channel the host reported above this client's cursor
+    /// (`channel.activity` digests and early mentions, specification §10.5), per channel. A
+    /// channel with none has no entry, and an entry leaves with its channel.
+    pub unread: BTreeMap<ChannelId, u64>,
+    /// The host's `mesh_max` (most participants in any voice channel), once a `voice.join`
+    /// told it; see [`CommunityData::voice_capacity`].
+    pub voice_mesh_max: Option<u32>,
+    /// The host's `ice_policy` (who sees a participant's IP address), once a `voice.join`
+    /// told it: ask the user with [`consent_text`](crate::consent_text) before joining.
+    pub voice_policy: Option<zaun_community_protocol::command::object::IcePolicy>,
 }
 
 impl CommunityData {
@@ -81,7 +91,36 @@ impl CommunityData {
             bots: BTreeMap::new(),
             typing: BTreeMap::new(),
             presences: BTreeMap::new(),
+            unread: BTreeMap::new(),
+            voice_mesh_max: None,
+            voice_policy: None,
         }
+    }
+
+    /// Unread events of `channel` the host reported (0 when none, or not known).
+    #[must_use]
+    pub fn unread_in(&self, channel: &ChannelId) -> u64 {
+        self.unread.get(channel).copied().unwrap_or(0)
+    }
+
+    /// How many may be in voice channel `channel` at once (specification §8.12): its
+    /// `user_limit` capped by the host's `mesh_max`, or `mesh_max` without one. Before a
+    /// `voice.join` told this client the host's `mesh_max`, the largest any host has
+    /// (`VOICE_MESH_MAX`) stands in for it. `None` for a channel not known or not voice.
+    #[must_use]
+    pub fn voice_capacity(&self, channel: &ChannelId) -> Option<u32> {
+        let c = self.channels.get(channel)?;
+        if !matches!(
+            c.kind,
+            zaun_community_protocol::model::ChannelKind::Voice
+                | zaun_community_protocol::model::ChannelKind::Stage
+        ) {
+            return None;
+        }
+        let mesh = self
+            .voice_mesh_max
+            .unwrap_or(zaun_community_protocol::limits::VOICE_MESH_MAX);
+        Some(c.user_limit.map_or(mesh, |n| n.min(mesh)))
     }
 
     /// Replaces bot `bot`'s commands (`command.updated`, or its part of `command.list`).
@@ -194,6 +233,7 @@ impl CommunityData {
             }
             Event::ChannelDeleted(d) => {
                 self.channels.remove(&d.channel_id);
+                self.unread.remove(&d.channel_id);
                 self.typing.remove(&d.channel_id); // typing
             }
             Event::ChannelReordered(r) => {
@@ -259,6 +299,9 @@ impl CommunityData {
             | Event::AttachmentUpdated(_)
             | Event::VoiceSignal(_)
             | Event::VoiceKeys(_)
+            | Event::VoiceKeysRequest(_)
+            // Unread counts come from the session's cursors (`Driver::note_unread`).
+            | Event::ChannelActivity(_)
             | Event::InteractionCreated(_)
             | Event::InteractionMessage(_)
             | Event::InteractionModal(_)

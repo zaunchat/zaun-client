@@ -38,6 +38,32 @@ export interface StartOptions {
   commandTimeout?: number;
   joinTimeout?: number;
   transferTimeout?: number;
+  /** Every channel's events in full, live, for a program that reads them all (a bot on a
+   * member account). By default the client tells each host after every connection which
+   * channel it views, none until `setViewing` names one, and the host then sends the other
+   * channels' events only as unread counts and mentions (tiered push). */
+  allChannels?: boolean;
+}
+
+/** Where a community's recovery key stands on this device. */
+export interface RecoveryStatus {
+  /** This store holds it (made here at creation, or after a rotation, and not forgotten). */
+  held: boolean;
+  /** When it was last exported (ms since the epoch); `null` while never, so ask the user. */
+  exported_at: number | null;
+}
+
+/** A host's `ice_policy`: who sees a voice participant's IP address. */
+export type IcePolicy = "relay" | "all" | "direct";
+
+/** The question to ask before joining voice under `policy` (specification §8.12, "Consent");
+ * `null` for another value. */
+export function voiceConsentText(policy: IcePolicy): Promise<string | null>;
+
+/** `member.ban` of several members: who was banned, and who was refused and why. */
+export interface BanResult {
+  banned: { member_id: string; ban_id: string }[];
+  refused: { member_id: string; reason: "self" | "hierarchy" | "not_found" | "already_banned" }[];
 }
 
 export class ZaunError extends Error {
@@ -91,7 +117,15 @@ export class Community {
   readonly roles: Collection<string, Role> & {
     create(name: string, options?: { permissions?: PermissionResolvable }): Promise<Role>;
   };
-  readonly members: Collection<string, Member> & { fetch(): Promise<Collection<string, Member>> };
+  readonly members: Collection<string, Member> & {
+    fetch(): Promise<Collection<string, Member>>;
+    /** The members who joined after `since` (ms since the epoch, or a Date), oldest first:
+     * who came in a raid. A lockdown's `restrict_expensive` spares `BAN_MEMBERS` and
+     * `MANAGE_SAFETY` holders. */
+    fetchJoinedAfter(since: number | Date): Promise<Collection<string, Member>>;
+    /** Bans up to 100 members at once, each checked on its own (`BAN_MEMBERS`). */
+    ban(members: Iterable<Member | string>, options?: { reason?: string | null; deleteMessagesSeconds?: number; revokeInvites?: boolean }): Promise<BanResult>;
+  };
   /** The cache as plain data. */
   readonly data: any;
   channel(id: string): Channel;
@@ -102,6 +136,24 @@ export class Community {
    * state and member key leave the store, `communityDelete` follows with `{ t: "left" }`, and
    * a later join of it from the same store starts afresh. */
   leave(): Promise<void>;
+  /** Owner only: whether this store holds the recovery key, and when it was last exported. */
+  recoveryStatus(): RecoveryStatus;
+  /** Owner only: the recovery key as text
+   * (`zaun-recovery-v1.<community>.<next_root_hash>.<secret>`), to keep offline and apart from
+   * this device. It is the only way to replace a lost or stolen root key; losing both is
+   * final. Records the export. */
+  exportRecoveryKey(): string;
+  /** Owner only: deletes the recovery key from this store; throws unless it was exported, or
+   * `force`. Rotating then needs its exported text. */
+  forgetRecoveryKey(options?: { force?: boolean }): void;
+  /** Owner only: rotates the root key to the recovery key (its exported `text`, or the one
+   * held here) and publishes the next descriptor revision, signed by it; a fresh recovery
+   * key is kept here, not yet exported. Recovers a lost or stolen root key. Resolves with the
+   * revision published. */
+  recoverRoot(text?: string | null): Promise<number>;
+  /** Owner only: approves the export bundle whose manifest hash `zaun-host export` printed
+   * (base64url): the JSON `{"bytes", "sig"}` for `zaun-host import --approval FILE`. */
+  approveExport(manifestHash: string): string;
   /** Bot commands in this community, as last heard (each with its `bot_id`). */
   readonly commands: Collection<string, ApplicationCommandData>;
   /** Installed bots' public cards, as last heard. */
@@ -659,6 +711,13 @@ export class Channel {
   readonly topic: string | null;
   readonly position: number;
   readonly parent: Channel | null;
+  /** Unread: events the host reported above this client's cursor. While another channel is
+   * viewed (`client.setViewing`), the host sends this one's only as counts and mentions;
+   * viewing it reads them and brings this back to 0. */
+  readonly unread: number;
+  /** A voice channel's capacity, `min(user_limit, mesh_max)` (10, the largest any host has,
+   * until a join told this host's `mesh_max`); `null` for another kind. */
+  readonly voiceCapacity: number | null;
   /** Who is in this voice channel now. */
   readonly members: Collection<string, Member>;
   readonly messages: { fetch(options?: { before?: number; limit?: number }): Promise<Collection<string, Message>> };
@@ -690,8 +749,11 @@ export class Channel {
   /** Submits a modal from `modalOpen` (its `interaction` is `modal`). */
   submitModal(modal: string, customId: string, components: { custom_id: string; value?: string; values?: string[] }[]): Promise<string>;
   /** Joins this voice channel (browsers with WebRTC only). Relayed through the host's TURN
-   * server unless `allowDirect`, and sealed end to end. */
-  join(options?: { track?: MediaStreamTrack | null; selfMute?: boolean; selfDeaf?: boolean; allowDirect?: boolean }): Promise<VoiceConnection>;
+   * server unless `allowDirect`, and sealed end to end. `consent` is the most revealing
+   * `ice_policy` the user agreed to join under on this host (ask with `voiceConsentText`,
+   * remember it per host): without it, or under a host that reveals more, this rejects with
+   * code `voice_consent`, `policy` and `question` before any relay or peer is reached. */
+  join(options?: { track?: MediaStreamTrack | null; selfMute?: boolean; selfDeaf?: boolean; allowDirect?: boolean; consent?: IcePolicy }): Promise<VoiceConnection>;
   delete(): Promise<void>;
   /** DM: a direct message, not a community channel. */
   readonly isDM: boolean;
@@ -919,6 +981,11 @@ export interface ClientEvents {
   communityMoved: [community: Community, host: string];
   communityMoveRefused: [community: Community, code: string];
   disconnect: [community: Community];
+  /** The host that answered for a community is not delegated the address dialled: it may be
+   * relaying or impersonating the community's host. Nothing secret was sent and it is not
+   * tried again (until a restart); tell the user. A join or creation rejects with code
+   * `host_not_delegated` instead. */
+  hostNotDelegated: [community: Community];
   /** DM: a direct message became known (opened by either side, or on load). */
   dmCreate: [channel: Channel, recipient: Member];
   /** DM: this member closed a direct message. */
@@ -957,10 +1024,12 @@ export class Client {
   static start(options: StartOptions): Promise<Client>;
   /** presence: status and activity in every community; `false` when either is not valid. */
   setPresence(status: "online" | "idle" | "dnd" | "invisible", activity?: Activity | null): boolean;
-  /** typing: the channel this client views in `community`, or `null` for none (say it while
-   * the page is hidden). The host forwards typing only to viewers and tells no one else what
-   * a member views; the latest view is said again after each reconnection. `false` when an id
-   * is not valid. */
+  /** The channel this client views in `community`, or `null` for none (say it while the page
+   * is hidden). The host pushes a channel's events in full only while it is viewed (and
+   * mentions anywhere); the others come as unread counts (`channel.unread`) and are read when
+   * viewed. It forwards typing only to viewers and tells no one else what a member views;
+   * the latest view (or none) is said again after each reconnection. `false` when an id is
+   * not valid. */
   setViewing(community: Community | string, channel: Channel | string | null): boolean;
   readonly raw: RawClient;
   readonly simplex: SimplexClient;

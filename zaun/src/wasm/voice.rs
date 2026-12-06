@@ -9,8 +9,10 @@ use std::rc::{Rc, Weak};
 
 use serde_json::json;
 use wasm_bindgen::prelude::*;
-use zaun_community_protocol::command::object::{IceServer, Opaque};
-use zaun_community_protocol::command::voice::{Join, Joined, Leave, Signal as SignalBody, Update};
+use zaun_community_protocol::command::object::{IcePolicy, IceServer, Opaque};
+use zaun_community_protocol::command::voice::{
+    Join, Joined, KeysRequest, Leave, Signal as SignalBody, Update,
+};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, VoiceSessionId};
 
 use super::convert::{error, failure, plain, to_js};
@@ -20,6 +22,7 @@ use crate::error::Error;
 use crate::pins::{KeyHash, Pins, Seen};
 use crate::store::Store;
 use crate::voice::VoiceEvent;
+use crate::voice::consent;
 use crate::voice::keys::StayKeys;
 use crate::voice::policy::{self, Paths};
 use crate::voice::signal::Signal;
@@ -181,6 +184,18 @@ impl VoiceInner {
                         }
                     });
                 }
+                Act::RequestKeys(to) => {
+                    let me = Rc::clone(self);
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let Some(shared) = me.shared.upgrade() else {
+                            return;
+                        };
+                        let body = KeysRequest { to };
+                        if shared.command(me.community, None, body).await.is_err() {
+                            me.warn("a request for keys was not relayed");
+                        }
+                    });
+                }
                 Act::Event(e) => self.emit_event(&e),
                 Act::End(e) => {
                     self.finish();
@@ -314,7 +329,9 @@ impl VoiceInner {
         if !stay.plays(&session) {
             return None;
         }
-        match stay.open(&session, data) {
+        // A frame with no key for it starts the wait before the peer is asked again
+        // (`voice.keys.request`), which the next run's `on_time` sends.
+        match stay.open(&session, data, now()) {
             Some((_, frame)) => {
                 self.received.set(self.received.get() + 1.0);
                 Some(frame)
@@ -567,6 +584,9 @@ struct Options {
     self_mute: bool,
     self_deaf: bool,
     track: JsValue,
+    /// The most revealing `ice_policy` the user agreed to (`consent`: "relay", "all",
+    /// "direct").
+    consent: Option<IcePolicy>,
 }
 
 fn options(v: &JsValue) -> Options {
@@ -581,6 +601,10 @@ fn options(v: &JsValue) -> Options {
         self_mute: flag("selfMute"),
         self_deaf: flag("selfDeaf"),
         track: js_sys::Reflect::get(v, &"track".into()).unwrap_or(JsValue::NULL),
+        consent: js_sys::Reflect::get(v, &"consent".into())
+            .ok()
+            .and_then(|c| c.as_string())
+            .and_then(|c| serde_json::from_value(serde_json::Value::String(c)).ok()),
     }
 }
 
@@ -617,6 +641,13 @@ pub(super) async fn join(
     });
     let keys = StayKeys::new(member_key, community, channel, me, now(), pins)
         .map_err(|e| failure("voice", format!("voice keys: {e}")))?;
+    // A host whose policy is known already is asked about before it hears of the join.
+    let known = (shared.cache.lock().ok()).and_then(|c| c.get(&community)?.voice_policy);
+    if let Some(policy) = known
+        && !consent::consented(policy, o.consent)
+    {
+        return Err(error(&Error::VoiceConsent(policy)));
+    }
     if !shared.claim_voice(community) {
         return Err(failure(
             "voice",
@@ -636,14 +667,25 @@ pub(super) async fn join(
             return Err(e);
         }
     };
-    let refuse = |text: String| {
+    if let Ok(mut cache) = shared.cache.lock()
+        && let Some(c) = cache.get_mut(&community)
+    {
+        c.voice_policy = Some(joined.ice_policy);
+        c.voice_mesh_max = Some(joined.mesh_max);
+    }
+    let refuse_with = |e: JsValue| {
         let shared = Rc::clone(&shared);
         async move {
             shared.unclaim_voice(community);
             let _ = shared.command(community, None, Leave {}).await;
-            Err::<JsValue, JsValue>(failure("voice", text))
+            Err::<JsValue, JsValue>(e)
         }
     };
+    // Nothing has reached a relay or a peer yet.
+    if !consent::consented(joined.ice_policy, o.consent) {
+        return refuse_with(error(&Error::VoiceConsent(joined.ice_policy))).await;
+    }
+    let refuse = |text: String| refuse_with(failure("voice", text));
     let mut paths = match policy::decide(joined.ice_policy, o.allow_direct) {
         Ok(p) => p,
         Err(r) => return refuse(r.text().into()).await,

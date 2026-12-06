@@ -806,6 +806,20 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get topic() {
       return this.data?.topic ?? null;
     }
+    /** Unread: events the host reported above this client's cursor (tiered push). While
+     * another channel is viewed (`client.setViewing`), the host sends this one's only as
+     * counts and mentions; viewing it reads them and brings this back to 0. */
+    get unread() {
+      return this.community.data?.unread?.[this.id] ?? 0;
+    }
+    /** A voice channel's capacity: its `user_limit` capped by the host's `mesh_max` (the
+     * largest any host has, 10, until a join told it); `null` for another kind. */
+    get voiceCapacity() {
+      if (!this.isVoice()) return null;
+      const mesh = this.community.data?.voice_mesh_max ?? 10;
+      const limit = this.data?.user_limit;
+      return limit == null ? mesh : Math.min(limit, mesh);
+    }
     get position() {
       return this.data?.position ?? 0;
     }
@@ -908,8 +922,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       });
     }
     /** Joins this voice channel; see VoiceConnection. `options`: `{ track, selfMute,
-     * selfDeaf, allowDirect }` (`track` in browsers; Node.js and Bun send with `play` or
-     * `sendAudio`). */
+     * selfDeaf, allowDirect, consent }` (`track` in browsers; Node.js and Bun send with `play`
+     * or `sendAudio`). `consent` is the most revealing `ice_policy` (`"relay"`, `"all"`,
+     * `"direct"`) the user agreed to join under on this host: without it, or under a host
+     * that reveals more, the join rejects with code `voice_consent`, its `policy` and the
+     * `question` to ask (specification §8.12); ask, then join again with that `consent`. */
     async join(options = {}) {
       if (!this.isVoice()) throw new ZaunError({ code: "voice", detail: "not a voice channel" });
       await prepareVoice();
@@ -964,6 +981,29 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       await call(this.community.client.raw.fetchMembers(this.community.id));
       this.community.client._fresh();
       return this.community.members;
+    }
+    /** The members who joined after `since` (ms since the epoch, or a Date), oldest first:
+     * who came in a raid. */
+    async fetchJoinedAfter(since) {
+      const ms = since instanceof Date ? since.getTime() : Number(since);
+      const ids = await call(this.community.client.raw.fetchMembersJoinedAfter(this.community.id, ms));
+      this.community.client._fresh();
+      const out = new MemberManager(this.community);
+      for (const id of ids) out.set(id, new Member(this.community, id));
+      return out;
+    }
+    /** Bans up to 100 members at once (`Member`s or ids), each checked on its own: resolves
+     * with `{ banned: [{ member_id, ban_id }], refused: [{ member_id, reason }] }`, `reason`
+     * being `self`, `hierarchy`, `not_found` or `already_banned`. `options`: `{ reason,
+     * deleteMessagesSeconds = 0, revokeInvites = true }`. */
+    ban(members, { reason = null, deleteMessagesSeconds = 0, revokeInvites = true } = {}) {
+      const ids = [...members].map((m) => (typeof m === "string" ? m : m.id));
+      return this.community._command("member.ban", {
+        member_ids: ids,
+        reason: reason ?? undefined,
+        delete_messages_s: deleteMessagesSeconds,
+        revoke_invites: revokeInvites,
+      });
     }
   }
   MemberManager.Plain = Collection;
@@ -1027,6 +1067,32 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     async leave() {
       await call(this.client.raw.leave(this.id));
+    }
+    /** As the owner: `{ held, exported_at }`, whether this store holds the recovery key and
+     * when it was last exported (`null`: never, so ask the user to). */
+    recoveryStatus() {
+      return this.client.raw.recoveryStatus(this.id);
+    }
+    /** As the owner: the recovery key as text, to keep offline and apart from this device.
+     * It is the only way to replace a lost or stolen root key (`recoverRoot`). */
+    exportRecoveryKey() {
+      return this.client.raw.exportRecoveryKey(this.id);
+    }
+    /** As the owner: deletes the recovery key from this store; refused unless it was
+     * exported, or `{ force: true }`. Rotating then needs its exported text. */
+    forgetRecoveryKey({ force = false } = {}) {
+      this.client.raw.forgetRecoveryKey(this.id, force);
+    }
+    /** As the owner: rotates the root key to the recovery key (its exported `text`, or the one
+     * held here) and publishes the next descriptor revision; a fresh recovery key is kept
+     * here, not yet exported. Recovers a lost or stolen root key. Resolves with the revision. */
+    recoverRoot(text = null) {
+      return call(this.client.raw.recoverRoot(this.id, text ?? undefined));
+    }
+    /** As the owner: approves the export bundle whose manifest hash `zaun-host export`
+     * printed; the JSON for the new host's `zaun-host import --approval FILE`. */
+    approveExport(manifestHash) {
+      return this.client.raw.approveExport(this.id, manifestHash);
     }
     /** Sends any command by name and resolves with its response body. */
     _command(name, body, channel = null) {
@@ -1394,6 +1460,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       on("moved", ({ community, host }) => this.#emit("communityMoved", this.community(community), host));
       on("moveRefused", ({ community, code }) => this.#emit("communityMoveRefused", this.community(community), code));
       on("disconnected", ({ community }) => this.#emit("disconnect", this.community(community)));
+      on("hostNotDelegated", ({ community }) => this.#emit("hostNotDelegated", this.community(community)));
       on("resync", ({ community, channel }) => {
         const c = this.community(community);
         this.#emit("channelResync", new Channel(c, channel));
@@ -1679,7 +1746,15 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   withDms({ Community, Channel, Member, call });
   const { MessageMentions } = mention.mentionClasses({ Collection, Member, Role });
 
+  /** The question to ask before joining voice under `policy` (`"relay"`, `"all"`,
+   * `"direct"`), specification §8.12; `null` for another. */
+  const voiceConsentText = async (policy) => {
+    await ready();
+    return raw.voiceConsentText(String(policy)) ?? null;
+  };
+
   return {
+    voiceConsentText,
     Client,
     Community,
     Channel,

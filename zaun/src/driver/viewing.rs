@@ -1,12 +1,13 @@
 //! The channel this client views, per community (`signal.presence { viewing }`, §10.5): the
-//! host forwards typing only to active members viewing that channel, and forgets the viewing
-//! with the connection, so the driver keeps the wish and says it again after every ready.
+//! host pushes a channel's events in full only to connections viewing it (the others get
+//! `channel.activity` digests, and mentions), forwards typing only to its viewers, and forgets
+//! the viewing at every hello. So the driver keeps the wish and says it after every ready,
+//! `null` when no channel is viewed. The session sends it, and reads the viewed channel from
+//! its cursor when the host reported more.
 
 use std::collections::{HashMap, HashSet};
 
-use zaun_community_protocol::command::signal::Presence;
 use zaun_community_protocol::ids::{ChannelId, CommunityId};
-use zaun_community_protocol::json::Patch;
 
 use super::run::Driver;
 
@@ -23,6 +24,9 @@ pub(crate) struct ViewingOut {
     due: HashSet<CommunityId>,
     /// When each community was last told. Eviction: as `wish`, and on clearing.
     sent_ms: HashMap<CommunityId, u64>,
+    /// A reconnection without a view says nothing, so the host keeps pushing every
+    /// channel in full (`ClientBuilder::all_channels`).
+    pub(crate) all_channels: bool,
 }
 
 impl ViewingOut {
@@ -35,20 +39,20 @@ impl ViewingOut {
         self.due.insert(community);
     }
 
-    /// A fresh connection to `community` is ready: its host knows no view, so say it again
-    /// (a cleared view needs nothing, the host has none).
+    /// A fresh connection to `community` is ready: its host knows no view, and until told
+    /// pushes every channel's events in full, so say it again, `null` when none is viewed.
     pub(crate) fn reconnected(&mut self, community: CommunityId) {
         self.sent_ms.remove(&community);
-        if self.wish.contains_key(&community) {
-            self.due.insert(community);
-        } else {
+        if self.all_channels && !self.wish.contains_key(&community) {
             self.due.remove(&community);
+        } else {
+            self.due.insert(community);
         }
     }
 
     /// The communities to tell at `now` and what: due ones, and views not said for
     /// [`REFRESH_MS`].
-    pub(crate) fn to_send(&self, now: u64) -> Vec<(CommunityId, Patch<ChannelId>)> {
+    pub(crate) fn to_send(&self, now: u64) -> Vec<(CommunityId, Option<ChannelId>)> {
         let stale = self.wish.keys().filter(|c| {
             self.sent_ms
                 .get(c)
@@ -58,10 +62,7 @@ impl ViewingOut {
         out.sort_unstable();
         out.dedup();
         out.into_iter()
-            .map(|c| {
-                let view = self.wish.get(&c).map_or(Patch::Clear, |ch| Patch::Set(*ch));
-                (c, view)
-            })
+            .map(|c| (c, self.wish.get(&c).copied()))
             .collect()
     }
 
@@ -80,14 +81,6 @@ impl ViewingOut {
         self.wish.remove(&community);
         self.due.remove(&community);
         self.sent_ms.remove(&community);
-    }
-}
-
-/// The `signal.presence` body that says only the view: `{"viewing": id}` or `{"viewing": null}`.
-pub(crate) fn viewing_body(view: Patch<ChannelId>) -> Presence {
-    Presence {
-        viewing: view,
-        ..Presence::default()
     }
 }
 
@@ -121,11 +114,7 @@ impl Driver {
                 continue;
             };
             // Not ready yet (`NotReady`): stays due, and `reconnected` says it again anyway.
-            if link
-                .session
-                .send_signal(&viewing_body(view), Some(community), None)
-                .is_ok()
-            {
+            if link.session.set_viewing(view, now).is_ok() {
                 self.viewing_out.sent(community, now);
             }
         }

@@ -30,6 +30,7 @@
 //! # Ok(()) }
 //! ```
 
+pub(crate) mod consent;
 mod keys;
 mod media;
 mod ogg;
@@ -49,7 +50,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use zaun_community_protocol::command::object::Opaque;
+use zaun_community_protocol::command::object::{IcePolicy, Opaque};
 use zaun_community_protocol::command::voice::{Join, Joined, Leave, Moderate, Update};
 use zaun_community_protocol::event::Event as Catalogue;
 use zaun_community_protocol::ids::{ChannelId, CommunityId, VoiceSessionId};
@@ -72,7 +73,8 @@ const EVENT_QUEUE: usize = 512;
 pub(crate) type Routes = Arc<Mutex<BTreeMap<CommunityId, Sender<Input>>>>;
 
 /// Gives a voice event to the community's session. Returns whether the event is the session's
-/// alone (`voice.signal`, `voice.keys`), so the application does not see it.
+/// alone (`voice.signal`, `voice.keys`, `voice.keys.request`), so the application does not see
+/// it.
 pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) -> bool {
     let input = match event {
         Catalogue::VoiceJoined(j) => Input::Joined(j.participant.clone()),
@@ -80,9 +82,13 @@ pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) 
         Catalogue::VoiceLeft(l) => Input::Left(*l),
         Catalogue::VoiceSignal(s) => Input::Signal(s.clone()),
         Catalogue::VoiceKeys(k) => Input::Keys(k.clone()),
+        Catalogue::VoiceKeysRequest(r) => Input::KeysRequest(*r),
         _ => return false,
     };
-    let private = matches!(input, Input::Signal(_) | Input::Keys(_));
+    let private = matches!(
+        input,
+        Input::Signal(_) | Input::Keys(_) | Input::KeysRequest(_)
+    );
     let map = routes.lock().unwrap_or_else(PoisonError::into_inner);
     match map.get(&community) {
         Some(tx) => {
@@ -129,6 +135,12 @@ pub struct VoiceOptions {
     /// Certificate authorities (DER) to trust for `turns:` relays besides the Mozilla roots,
     /// for a host whose relay has a certificate from a private authority.
     pub turn_tls_roots: Vec<Vec<u8>>,
+    /// The most revealing `ice_policy` the user agreed to join under on this host
+    /// (specification §8.12, "Consent"): ask with [`consent_text`](crate::consent_text) and
+    /// remember the answer per host. A host whose policy reveals more is refused with
+    /// [`Error::VoiceConsent`] before any relay or peer is reached. `None` (the default):
+    /// every join is refused so, the first time it names the host's policy.
+    pub consent: Option<IcePolicy>,
 }
 
 pub use stay::VoiceEvent;
@@ -331,6 +343,14 @@ impl Client {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&community);
         };
+        // A host whose policy is known already is asked about before it hears of the join.
+        let known = self.data(&community).and_then(|c| c.voice_policy);
+        if let Some(policy) = known
+            && !consent::consented(policy, options.consent)
+        {
+            unroute();
+            return Err(Error::VoiceConsent(policy));
+        }
         let body = Join {
             channel_id: Some(channel),
             key_package: Opaque(keys.key_package()),
@@ -344,9 +364,23 @@ impl Client {
                 return Err(e);
             }
         };
-        let refuse = |text: &str| {
+        self.with_cache(|cache| {
+            if let Some(c) = cache.get_mut(&community) {
+                c.voice_policy = Some(joined.ice_policy);
+                c.voice_mesh_max = Some(joined.mesh_max);
+            }
+        });
+        let leave = || {
             unroute();
             let _ = self.command(community, None, Leave {});
+        };
+        // Nothing has reached a relay or a peer yet.
+        if !consent::consented(joined.ice_policy, options.consent) {
+            leave();
+            return Err(Error::VoiceConsent(joined.ice_policy));
+        }
+        let refuse = |text: &str| {
+            leave();
             Err(Error::Voice(text.into()))
         };
         let mut paths = match policy::decide(joined.ice_policy, options.allow_direct) {

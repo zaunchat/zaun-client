@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
-import { Client, EmbedBuilder, Permissions, SimplexClient, ZaunError } from "zaun-client";
+import { Client, EmbedBuilder, Permissions, SimplexClient, ZaunError, voiceConsentText } from "zaun-client";
 
 // A relay address on a local port that nothing listens on: every connect is refused.
 async function deadRelay() {
@@ -78,6 +78,18 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
   assert.ok(mods.has(Permissions.Flags.KickMembers) && !mods.has(Permissions.Flags.ManageRoles));
   assert.deepEqual(mods.toArray(), ["KickMembers", "BanMembers"]);
   assert.ok(new Permissions(Permissions.Flags.Administrator).has(Permissions.Flags.ManageRoles));
+
+  // An owner's keys: none here for a community this client is not in.
+  assert.deepEqual(stranger.recoveryStatus(), { held: false, exported_at: null });
+  assert.throws(() => stranger.exportRecoveryKey(), raw("protocol"));
+  assert.throws(() => stranger.forgetRecoveryKey(), raw("protocol"), "never exported");
+  assert.throws(() => stranger.approveExport("short"), raw("protocol"));
+  assert.throws(() => stranger.approveExport("A".repeat(43)), raw("protocol"), "no root key");
+  await assert.rejects(stranger.recoverRoot(), code("protocol"));
+  await assert.rejects(stranger.recoverRoot("zaun-recovery-v1.x"), code("protocol"));
+  assert.match(await voiceConsentText("direct"), /everyone in the call/);
+  assert.equal(await voiceConsentText("sometimes"), null);
+  await assert.rejects(stranger.members.fetchJoinedAfter(0), code("unknown_community"));
 
   const bytes = client.save();
   assert.ok(bytes instanceof Uint8Array && bytes.length > 0);

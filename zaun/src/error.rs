@@ -35,6 +35,11 @@ pub enum Error {
     /// The host's welcome failed verification.
     #[error("the host failed verification: {0}")]
     HostRejected(String),
+    /// The address dialled is not one the community's owner delegated to the host that
+    /// answered (specification §4.2 field 5): someone may be relaying or impersonating the
+    /// host, so nothing secret was sent. Not retried; tell the user.
+    #[error("the address dialled is not delegated to the community's host")]
+    HostAddressNotDelegated,
     /// A command could not be built or sent.
     #[error("{0}")]
     Protocol(String),
@@ -48,6 +53,13 @@ pub enum Error {
     /// A file transfer failed (an attachment upload or download).
     #[error("attachment: {0}")]
     Transfer(&'static str),
+    /// The user has not agreed to what joining voice on this host shows of their IP address
+    /// (specification §8.12, "Consent"). Ask with [`consent_text`](crate::consent_text) of
+    /// this policy, then join again with
+    /// [`VoiceOptions::consent`](crate::VoiceOptions::consent) set to it. Nothing was sent
+    /// to a relay or a peer.
+    #[error("voice: the user has not agreed to join under ice_policy {0:?}")]
+    VoiceConsent(zaun_community_protocol::command::object::IcePolicy),
     /// A voice session could not start or was refused locally (already in voice, a host
     /// media policy this client does not accept).
     #[error("voice: {0}")]

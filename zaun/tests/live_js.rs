@@ -368,7 +368,11 @@ fn a_node_member_talks_in_voice_through_the_turn_relay_only() {
         matches!(e, Event::Ready(c) if c.id() == id).then_some(())
     });
     let link = owner.community(id).create_invite(0, None).unwrap();
-    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+    let owner_voice = owner
+        .community(id)
+        .channel(lounge)
+        .join_with(agreed())
+        .unwrap();
 
     // `ZAUN_LIVE_JS_RUNTIME=bun` runs the member in Bun instead.
     let runtime = std::env::var("ZAUN_LIVE_JS_RUNTIME").unwrap_or_else(|_| "node".into());
@@ -414,7 +418,11 @@ fn a_node_member_talks_in_voice_through_the_turn_relay_only() {
     assert_eq!(heard.as_deref(), Some("heard 1"));
 
     // The second member joins after Node: it offers, Node answers, and media flows both ways.
-    let second_voice = second.community(id).channel(lounge).join().unwrap();
+    let second_voice = second
+        .community(id)
+        .channel(lounge)
+        .join_with(agreed())
+        .unwrap();
     writeln!(pace, "second").unwrap();
     let got = frames_from(&second_voice, &second_voice, &member, 30_000, 50);
     assert!(got >= 50, "the second member opened {got} frames from Node");
@@ -640,7 +648,11 @@ fn a_node_member_plays_an_ogg_opus_file_and_a_native_member_hears_every_packet()
         .unwrap()
         .id();
     let link = owner.community(id).create_invite(0, None).unwrap();
-    let owner_voice = owner.community(id).channel(lounge).join().unwrap();
+    let owner_voice = owner
+        .community(id)
+        .channel(lounge)
+        .join_with(agreed())
+        .unwrap();
 
     let runtime = std::env::var("ZAUN_LIVE_JS_RUNTIME").unwrap_or_else(|_| "node".into());
     let mut node = Command::new(runtime)
@@ -732,4 +744,12 @@ fn a_node_member_plays_an_ogg_opus_file_and_a_native_member_hears_every_packet()
     owner_voice.leave().unwrap();
     owner.close();
     host.stop();
+}
+
+/// The user agreed to join voice on these test hosts, whatever their `ice_policy`.
+fn agreed() -> zaun_client::VoiceOptions {
+    zaun_client::VoiceOptions {
+        consent: Some(zaun_client::protocol::command::object::IcePolicy::Direct),
+        ..zaun_client::VoiceOptions::default()
+    }
 }

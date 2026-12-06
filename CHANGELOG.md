@@ -13,6 +13,10 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
 
 #### Added
 
+- `Client::connect_new_incognito` (`Request::ConnectNewIncognito`): a new connection through an
+  invitation or an address, by a random name of its own, so whoever answers two such
+  connections (one host's address, dialled twice) cannot tell they are the same user.
+  `Request` has a new variant, so a match that names every variant needs it.
 - `ClientBuilder::keep_received_texts(false)`: what friends send in direct chats other than
   files (texts, notices, call lines) still arrives as `Event::Message` but is never written to
   the store, and what was stored before is deleted at `start`. Such an item gets an id no
@@ -27,6 +31,9 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
 
 #### Security
 
+- Connecting incognito (`connect_incognito`, `connect_new_incognito`) fails with
+  `RequestFailed` when no random name can be drawn, instead of connecting with the user's own
+  profile.
 - The `ClientBuilder::log` sink no longer gets connection or message ids, contact ids or relay
   hosts, so a host can pass its lines on to a shared log. The agent's "still sending", "queue
   has room" and "took its queue" lines, the ratchet-sync lines, a failed file transfer and the
@@ -36,6 +43,97 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
   server: …", "through a proxy: …". The tunnel's "tunnels are open" note names no relay, an
   unexpected group event is logged by its kind, not its contents, and "not a chat relay
   address" no longer repeats the address.
+
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.7.0)
+
+Built on the zaun-community spec-review round (`registry-spec-review`, after zaun-host
+0.5.0), and needs a host from that round: community ids, descriptors and root rotations
+changed (pre-rotation), welcomes carry an `incarnation`, and hosts push channel events in
+tiers. No compatibility with 0.7.0 communities: their ids no longer verify, and a
+`state.json` saved before (without the accepted state's `next_root_hash`) does not load.
+
+#### Security
+
+- **Each community connection is incognito.** Every connection to a host (a join, a
+  creation, a move to a new host) presents a random SimpleX profile of its own, never the
+  user's, so a host or whoever answers its address cannot link two communities of one user.
+- **The dialled address must be delegated** (specification §4.2 field 5). Every session
+  checks that the address it dialled (the invitation's, the creation's, a move's, or the one
+  saved with the community, now kept in `state.json`) is one of the welcome's delegation's
+  `host_addresses` before anything secret is sent; otherwise whoever answered may relay or
+  impersonate the host. Such a welcome is not retried: a join or a creation fails with
+  `Error::HostAddressNotDelegated` (JS code `host_not_delegated`), and a saved community or
+  a move says Rust `Event::HostNotDelegated` / JS `hostNotDelegated` (a move is given up).
+  A saved community without an address (saved before this release) is refused the same way.
+- **Root recovery** (pre-rotation, specification §4.6). `create_community` makes a recovery
+  key besides the root key: the next root key, which the community id commits to. It is
+  kept like the root key (`recovery.key`, mode 0600 natively, a sealed store row in JS).
+  `Community::recovery_status` (JS `recoveryStatus`) says whether it is held and when it was
+  exported; `export_recovery_key` (`exportRecoveryKey`) gives it as text
+  (`zaun-recovery-v1.<community>.<next_root_hash>.<secret>`) for offline storage;
+  `forget_recovery_key` (`forgetRecoveryKey`) deletes it here once exported (or forced);
+  `recover_root` (`recoverRoot`) rotates the root to it, from the text or the held key,
+  re-signs the delegation, publishes the next revision (a later one on
+  `CONFLICT{stale_revision}`) and keeps a fresh recovery key. Both new keys are staged
+  before the publish goes out, so a crash after the host took it loses neither. A thief
+  with only the root key can no longer keep the community.
+- **Export approval** (specification §4.10): `Community::approve_export` (JS
+  `approveExport`) signs the manifest hash `zaun-host export` printed with the root key, for
+  the new host's `zaun-host import --approval FILE`.
+
+#### Added
+
+- **Tiered push** (specification §10.5). After every connection the client tells the host
+  which channel it views, `none` until `set_viewing` / JS `setViewing` names one; the host
+  then pushes only that channel's events in full (and DMs, and mentions anywhere), and the
+  others as `channel.activity` digests. `Channel::unread` / JS `channel.unread` and
+  `CommunityData::unread` count what the host reported above the cursor; viewing a channel
+  reads it from the cursor with `sync.events`. A mention pushed early comes again in order
+  when the channel is read: the cache takes it again, and the application hears it once.
+  `ClientBuilder::all_channels(true)` / JS `allChannels: true` keeps every channel pushed in
+  full, for programs that read them all (`ping_bot` uses it).
+- **Breaking: without a view, other channels' messages stop arriving live.** An application
+  that never calls `set_viewing` gets mentions and DMs only, plus unread counts; set a view,
+  or `all_channels`.
+- **Lost voice keys are asked for again** (`voice.keys.request`, specification §8.12). A
+  participant whose frames do not open for want of a key for 2 s asks that participant for
+  its keys, at most once per 5 s (never while deafened); the answer is the sealing epoch's
+  own entry, byte for byte as first sent, at most twice per requester and epoch. Key changes
+  within a second share one epoch, except a leave over a pending epoch and a change that
+  leaves nobody to send to. Natively and in WebAssembly.
+- **Voice consent** (specification §8.12). `VoiceOptions::consent` / JS `join({ consent })`
+  is the most revealing `ice_policy` the user agreed to join under on this host. Without it,
+  or under a host that reveals more, a join fails with `Error::VoiceConsent(policy)` (JS
+  code `voice_consent` with `policy` and `question`) before any relay or peer is reached; a
+  host whose policy is known from an earlier join is refused before `voice.join`.
+  `consent_text` / JS `voiceConsentText` give the question to ask. **Breaking:** a join with
+  the default options asks first.
+- **Voice capacity**: `Channel::voice_capacity` / JS `channel.voiceCapacity` is
+  `min(user_limit, mesh_max)`, with the host's `mesh_max` from the last `voice.join`
+  (`CommunityData::voice_mesh_max`, and `voice_policy`) and the protocol's 10 before one.
+- **Bulk bans and raid triage.** `Community::ban_members` / JS `members.ban(list)` bans up to
+  100 members in one `member.ban` (`member_ids`), answering `{banned: [{member_id, ban_id}],
+  refused: [{member_id, reason}]}`; `Community::members_joined_after` / JS
+  `members.fetchJoinedAfter` lists the members who joined after a time (`member.list`
+  `order: "joined"`, `joined_after`). `Member::ban`'s answer has the same shape.
+- **Host incarnation** (specification §6.3). The host and its database's incarnation are
+  saved with the cursors and restored before the hello; a host restored from a backup shows
+  another, and the session then drops its cursors and the driver rebuilds every stream from
+  a snapshot (channels say `ChannelResync`).
+- `Client::create_community_with_keys` replaces `create_community_with_root`: the community
+  id now also depends on the recovery key (`community_id(&root, &next_root_hash(&recovery))`).
+
+#### Changed
+
+- Acks go every 16 frames or 15 s after the first unacked one, and every 8 signal-only
+  frames (the protocol's new defaults).
+- `membership.reject` takes `cooldown_s`, `member.list` `order` and `joined_after`, and a
+  report's `reporter_id` may be `null` (through `command` / `command_named` and the raw JS
+  `command`). Hosts may answer `RATE_LIMITED` with category `moderation`, and `member.unban`
+  with `FORBIDDEN{reason: "hierarchy"}`.
+- Rust `Event` has the variant `HostNotDelegated` and `Error` the variants
+  `HostAddressNotDelegated` and `VoiceConsent`; `CommunityData` has `unread`,
+  `voice_mesh_max` and `voice_policy`; `VoiceOptions` has `consent`.
 
 ### zaun-client 0.7.0 (zaun-v0.7.0, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.2)
 

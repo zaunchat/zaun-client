@@ -153,6 +153,10 @@ pub enum Event {
     },
     /// The connection to a community's host closed; the community stays saved.
     Disconnect(Community),
+    /// The host that answered for a community is not delegated the address dialled: it may
+    /// be relaying or impersonating the community's host. Nothing secret was sent, and it is
+    /// not tried again until a restart; tell the user.
+    HostNotDelegated(Community),
     /// No SimpleX relay is reachable.
     Offline,
     /// A relay is reachable again.
@@ -323,6 +327,7 @@ impl Client {
                 code,
             },
             Inner::Disconnected(c) => Event::Disconnect(community(c)),
+            Inner::HostNotDelegated(c) => Event::HostNotDelegated(community(c)),
             Inner::Offline(true) => Event::Offline,
             Inner::Offline(false) => Event::Online,
             Inner::Warning(w) => Event::Warning(w),

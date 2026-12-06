@@ -2,7 +2,9 @@
 //! session. Also commands, closures and deadlines.
 
 use zaun_community_protocol::client::member::generate_member_key;
-use zaun_community_protocol::client::{ExpectedHost, Session, SessionConfig, SessionState};
+use zaun_community_protocol::client::{
+    Dialled, ExpectedHost, Session, SessionConfig, SessionState,
+};
 use zaun_community_protocol::command::sync::SnapshotPart;
 
 use super::answers::snapshot_body;
@@ -30,6 +32,12 @@ pub(super) fn session_config(
     }
     config(&mut c);
     c
+}
+
+/// The address a connection was dialled at, as the session checks it; an unknown one refuses
+/// every welcome that proves a community (specification §4.2 field 5).
+pub(crate) fn dialled(address: Option<&str>) -> Dialled {
+    address.map_or(Dialled::Unknown, |a| Dialled::Address(a.to_owned()))
 }
 
 impl Driver {
@@ -60,6 +68,7 @@ impl Driver {
                 name,
                 display_name,
                 root,
+                recovery,
                 reply,
             } => {
                 let Some(address) = host.addresses.first().cloned() else {
@@ -75,6 +84,7 @@ impl Driver {
                     name,
                     display_name,
                     root,
+                    recovery: Box::new(recovery),
                     key,
                     reply,
                 };
@@ -132,6 +142,11 @@ impl Driver {
                 root,
                 reply,
             } => self.hand_off(community, &host, &root, reply),
+            Request::Recover {
+                community,
+                recovery,
+                reply,
+            } => self.recover_root(community, recovery, reply),
             Request::Pin {
                 community,
                 member,
@@ -190,7 +205,9 @@ impl Driver {
         }
         // Always a new connection: each community is its own session with the host, and a
         // second community on a host this client knows would otherwise get no connection.
-        if let Err(e) = self.sx.connect_new(address) {
+        // Always incognito: each connection shows a random profile of its own, never the
+        // user's, so a host (or whoever answers its address) cannot link communities.
+        if let Err(e) = self.sx.connect_new_incognito(address) {
             fail(purpose, Error::Simplex(e));
             return;
         }
@@ -198,6 +215,7 @@ impl Driver {
         self.pending = Some(Pending {
             purpose,
             deadline_ms,
+            address: address.to_owned(),
         });
     }
 
@@ -224,17 +242,22 @@ impl Driver {
             }
             return fail(pending.purpose, Error::NotPostQuantum);
         }
+        let dialled = Dialled::Address(pending.address.clone());
         let session = match &pending.purpose {
             Purpose::Join { link, .. } => session(ExpectedHost::Id(link.host_id), |c| {
                 c.community_id = Some(link.community_id);
+                c.dialled = dialled;
             }),
             Purpose::Create { host, .. } => {
-                session(ExpectedHost::Key(host.public_key.clone()), |_| {})
+                session(ExpectedHost::Key(host.public_key.clone()), |c| {
+                    c.dialled = dialled;
+                })
             }
             Purpose::Resume => return,
             Purpose::Move(c) => return self.move_opened(friend, *c, pending.deadline_ms),
         };
         let mut link = Link::new(friend, session, Some(pending.purpose));
+        link.address = Some(pending.address);
         link.deadline_ms = Some(pending.deadline_ms);
         self.hello(&mut link);
         self.links.insert(friend, link);
@@ -369,6 +392,9 @@ pub(crate) fn fail_waiters(
             }
             Waiter::HandOff { reply, .. } => {
                 let _ = reply.send(Err(error()));
+            }
+            Waiter::Recover(r) => {
+                let _ = r.reply.send(Err(error()));
             }
             Waiter::Snapshot(_) | Waiter::Apps(_) | Waiter::Presences | Waiter::Reauth(_) => {}
         }

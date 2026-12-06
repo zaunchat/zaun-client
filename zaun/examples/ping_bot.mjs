@@ -11,7 +11,8 @@ const key = process.env.ZAUN_KEY;
 if (!key) throw new Error("set ZAUN_KEY to the store passphrase");
 const snapshot = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
 // `relays: ["smp://…"]` picks the SimpleX servers; without it the official ones are used.
-const client = await Client.start({ name: "Ping bot", key, snapshot });
+// It reads every channel, so the host pushes them all in full, not only the viewed one.
+const client = await Client.start({ name: "Ping bot", key, snapshot, allChannels: true });
 
 client.on("change", () => fs.writeFileSync(file, client.save())); // keep the store
 client.on("ready", (community) => console.log(`ready in ${community.name}`));

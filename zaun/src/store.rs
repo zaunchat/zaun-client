@@ -1,13 +1,14 @@
 //! What survives a restart, under `<dir>/zaun/<community>/`: the member key and, for an owner,
-//! the community root key (both mode 0600, never overwritten), and `state.json`, which holds no
-//! secret: the host, the SimpleX friend id, the binding, the stream cursors and the pinned
-//! member key hashes. `pair.json` beside it keeps the verified signed descriptor and delegation
+//! the community root key and recovery key (all mode 0600; the member key is never
+//! overwritten), and `state.json`, which holds no secret: the host, the address dialled, the
+//! SimpleX friend id, the binding, the stream cursors with the host incarnation they belong to,
+//! and the pinned member key hashes. `pair.json` beside it keeps the verified signed descriptor and delegation
 //! (public), so a reconnect's welcome can leave them out (specification §6.2), and the root
 //! rotation chain they verified with, so a later descriptor that embeds only its own newest
 //! rotation still verifies (§4.6).
 
 use serde::{Deserialize, Serialize};
-use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, Incarnation, MemberId};
 use zaun_community_protocol::json::SignedJson;
 use zaun_community_protocol::keys::PublicKey;
 use zaun_community_protocol::signed::{AcceptedState, DelegationRef, SignedRootRotation};
@@ -24,10 +25,18 @@ pub(crate) use kv::Store;
 pub(crate) struct Saved {
     pub(crate) community_id: CommunityId,
     pub(crate) host_id: HostId,
+    /// The host address this connection was made to, byte for byte (specification §4.2
+    /// field 5): every welcome on it must name it among the delegation's `host_addresses`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) address: Option<String>,
     pub(crate) friend: i64,
     pub(crate) member_id: MemberId,
     pub(crate) member_seq: u64,
     pub(crate) channel_seqs: Vec<(ChannelId, u64)>,
+    /// The host and the incarnation of its database the cursors belong to (§6.3): a host
+    /// restored from a backup shows another, and the cursors then start again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) incarnation: Option<(HostId, Incarnation)>,
     /// The newest descriptor and delegation this client accepted (anti-rollback, §4.3 rule 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) accepted: Option<SavedAccepted>,
@@ -58,6 +67,7 @@ pub(crate) struct SavedAccepted {
     delegation: Option<(u64, [u8; 32])>,
     rotation_seq: u64,
     root_hash: [u8; 32],
+    next_root_hash: [u8; 32],
     min_suite: u8,
 }
 
@@ -69,6 +79,7 @@ impl From<&AcceptedState> for SavedAccepted {
             delegation: a.delegation.map(|d| (d.epoch, d.delegation_hash)),
             rotation_seq: a.rotation_seq,
             root_hash: a.root_key_hash,
+            next_root_hash: a.next_root_hash,
             min_suite: a.min_suite,
         }
     }
@@ -87,6 +98,7 @@ impl SavedAccepted {
                 }),
             rotation_seq: self.rotation_seq,
             root_key_hash: self.root_hash,
+            next_root_hash: self.next_root_hash,
             min_suite: self.min_suite,
         }
     }
@@ -187,6 +199,34 @@ mod dir {
         /// Whether key file `name` is there, readable or not.
         pub(crate) fn has_key(&self, community: &CommunityId, name: &str) -> bool {
             self.dir(community).join(name).exists()
+        }
+
+        /// Writes private file `name` (mode 0600) atomically, replacing it (the recovery key
+        /// and its notes, a rotated root key).
+        pub(crate) fn put_private(
+            &self,
+            community: &CommunityId,
+            name: &str,
+            bytes: &[u8],
+        ) -> Result<()> {
+            replace(&self.make_dir(community)?, name, bytes)
+        }
+
+        /// Private file `name`; `None` when it is not there or does not read.
+        pub(crate) fn get_private(&self, community: &CommunityId, name: &str) -> Option<Vec<u8>> {
+            fs::read(self.dir(community).join(name)).ok()
+        }
+
+        /// Overwrites private file `name` with zeros and removes it; a missing one is fine.
+        pub(crate) fn delete_private(&self, community: &CommunityId, name: &str) -> Result<()> {
+            let path = self.dir(community).join(name);
+            let Ok(meta) = fs::metadata(&path) else {
+                return Ok(());
+            };
+            let zeros = vec![0u8; usize::try_from(meta.len()).unwrap_or(0)];
+            fs::write(&path, &zeros)
+                .and_then(|()| fs::remove_file(&path))
+                .map_err(|e| store_err(&path, e))
         }
 
         /// Reads a key file, refusing one that group or others can read.
@@ -306,6 +346,32 @@ mod kv {
             matches!(self.sx.0.kv_get(NS, &row(community, name)), Ok(Some(_)))
         }
 
+        /// Writes private row `name`, replacing it.
+        pub(crate) fn put_private(
+            &self,
+            community: &CommunityId,
+            name: &str,
+            bytes: &[u8],
+        ) -> Result<()> {
+            self.sx
+                .0
+                .kv_put(NS, &row(community, name), bytes)
+                .map_err(store_err)
+        }
+
+        /// Private row `name`; `None` when it is not there or does not read.
+        pub(crate) fn get_private(&self, community: &CommunityId, name: &str) -> Option<Vec<u8>> {
+            self.sx.0.kv_get(NS, &row(community, name)).ok().flatten()
+        }
+
+        /// Deletes private row `name`; a missing one is fine.
+        pub(crate) fn delete_private(&self, community: &CommunityId, name: &str) -> Result<()> {
+            self.sx
+                .0
+                .kv_delete(NS, &row(community, name))
+                .map_err(store_err)
+        }
+
         pub(crate) fn load_key(&self, community: &CommunityId, name: &str) -> Result<SecretKey> {
             let raw = self
                 .sx
@@ -386,10 +452,15 @@ mod tests {
         Saved {
             community_id: community,
             host_id: HostId::from_bytes([7; 32]),
+            address: Some("simplex:/contact#/?v=2".into()),
             friend: 3,
             member_id: MemberId::from_bytes([9; 16]),
             member_seq: 41,
             channel_seqs: vec![(ChannelId::from_bytes([1; 16]), 12)],
+            incarnation: Some((
+                HostId::from_bytes([7; 32]),
+                Incarnation::from_bytes([4; 16]),
+            )),
             accepted: None,
             moving: None,
             pins: PinMap::new(),
@@ -456,6 +527,7 @@ mod tests {
             }),
             rotation_seq: 0,
             root_key_hash: [3; 32],
+            next_root_hash: [4; 32],
             min_suite: 1,
         };
         let host = SecretKey::generate().unwrap().public_key();
@@ -472,16 +544,19 @@ mod tests {
         assert_eq!(back.accepted.unwrap().state(), accepted);
         assert_eq!(back.moving.unwrap().host_public, host);
 
-        // A state.json written before moves existed has neither field.
+        // A state.json written before moves, addresses and incarnations existed has none.
         let dir = tmp.path().join("zaun").join(community.to_b64());
         let mut v: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("state.json")).unwrap()).unwrap();
         let o = v.as_object_mut().unwrap();
         o.remove("accepted");
         o.remove("moving");
+        o.remove("address");
+        o.remove("incarnation");
         fs::write(dir.join("state.json"), serde_json::to_vec(&v).unwrap()).unwrap();
         let old = store.load_all().pop().unwrap();
         assert_eq!((old.accepted, old.moving), (None, None));
+        assert_eq!((old.address, old.incarnation), (None, None));
     }
 
     #[test]
@@ -490,7 +565,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::new(tmp.path());
-        let (root, next) = (
+        let (root, recovery) = (
             SecretKey::generate().unwrap(),
             SecretKey::generate().unwrap(),
         );
@@ -501,13 +576,16 @@ mod tests {
         );
         let g = owner::genesis(
             &root,
+            &recovery.public_key(),
             &owner_key,
             DescriptorContent::new("Rotated"),
             &host,
             1,
         )
         .unwrap();
-        let rotation = owner::rotate_root(g.descriptor.object(), &root, &next, 2).unwrap();
+        let rotation = owner::rotate_root(g.descriptor.object(), &recovery, 2)
+            .unwrap()
+            .link;
         let community = g.community_id();
         let pair = SavedPair {
             descriptor: g.descriptor.to_json(),

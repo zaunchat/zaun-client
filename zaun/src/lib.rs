@@ -64,6 +64,7 @@ mod message_mentions;
 mod named;
 #[cfg(not(target_arch = "wasm32"))]
 mod objects;
+mod owner;
 mod perms;
 mod pins;
 pub mod presence;
@@ -116,10 +117,12 @@ pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
 pub use objects::{
     Attachment, Channel, Community, Member, Message, PartialMessage, PendingMessage, Role,
 };
+pub use owner::RecoveryStatus;
 pub use presence::Presence;
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};
+pub use voice::consent::{consent_text, consented};
 #[cfg(not(target_arch = "wasm32"))]
 pub use voice::{
     AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, FfmpegOptions, VoiceEvent,

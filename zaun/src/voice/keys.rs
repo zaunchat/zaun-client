@@ -42,6 +42,17 @@ struct Peer {
     keys: KeySession,
 }
 
+/// One epoch's `voice.keys` as sent: the signed sender keys and each recipient's wrapped key
+/// with the key-package session it was wrapped for. Kept so a peer that lost it can be sent its own entry
+/// again ([`StayKeys::resend`]): the sender keys are signed over every wrapped key, so the
+/// entry is resent as it was, never wrapped anew.
+#[derive(Clone)]
+struct Sent {
+    epoch: u32,
+    sender_keys: Opaque,
+    keys: Vec<(KeySession, KeyFor)>,
+}
+
 /// The key state of one stay in a voice channel.
 pub(crate) struct StayKeys {
     group: GroupKeys,
@@ -49,6 +60,10 @@ pub(crate) struct StayKeys {
     me: MemberId,
     peers: BTreeMap<VoiceSessionId, Peer>,
     pins: Box<dyn Pins>,
+    /// The epoch that seals, as sent (none when it went to nobody).
+    sealing: Option<Sent>,
+    /// The newest epoch, made and not sealing yet.
+    pending: Option<Sent>,
 }
 
 impl StayKeys {
@@ -69,6 +84,8 @@ impl StayKeys {
             me,
             peers: BTreeMap::new(),
             pins,
+            sealing: None,
+            pending: None,
         })
     }
 
@@ -152,25 +169,52 @@ impl StayKeys {
     /// [`Self::activate`], so peers have time to install it.
     pub(crate) fn rekey(&mut self, now_ms: u64) -> Result<(u32, Option<KeysBody>), VoiceError> {
         let r = self.group.rekey(&self.member_key, now_ms)?;
-        let keys: Vec<KeyFor> = r
+        let keys: Vec<(KeySession, KeyFor)> = r
             .targets
             .iter()
-            .map(|t| KeyFor {
-                to: t.member_id,
-                wrapped: Opaque(t.wrapped.as_bytes().to_vec()),
+            .map(|t| {
+                let entry = KeyFor {
+                    to: t.member_id,
+                    wrapped: Opaque(t.wrapped.as_bytes().to_vec()),
+                };
+                (t.voice_session, entry)
             })
             .collect();
-        let body = (!keys.is_empty()).then_some(KeysBody {
+        let sent = (!keys.is_empty()).then_some(Sent {
             epoch: r.epoch,
             sender_keys: Opaque(r.sender_keys),
             keys,
         });
+        let body = sent.as_ref().map(|s| KeysBody {
+            epoch: s.epoch,
+            sender_keys: s.sender_keys.clone(),
+            keys: s.keys.iter().map(|(_, k)| k.clone()).collect(),
+        });
+        self.pending = sent;
         Ok((r.epoch, body))
     }
 
     /// Starts sealing with the newest epoch.
     pub(crate) fn activate(&mut self) -> bool {
-        self.group.activate()
+        let activated = self.group.activate();
+        if activated {
+            self.sealing = self.pending.take();
+        }
+        activated
+    }
+
+    /// The sealing epoch's `voice.keys` again, with `session`'s entry alone, for a peer that
+    /// asked for it (`voice.keys.request`): `None` when that epoch was not wrapped to it
+    /// (it joined or undeafened since, and the next epoch is on its way).
+    pub(crate) fn resend(&self, session: &VoiceSessionId) -> Option<KeysBody> {
+        let sent = self.sealing.as_ref()?;
+        let peer = self.peers.get(session)?;
+        let (_, entry) = sent.keys.iter().find(|(s, _)| *s == peer.keys)?;
+        Some(KeysBody {
+            epoch: sent.epoch,
+            sender_keys: sent.sender_keys.clone(),
+            keys: vec![entry.clone()],
+        })
     }
 
     /// Installs a peer's epoch from its `voice.keys` event.
@@ -444,6 +488,35 @@ mod tests {
             sc.open(&a.session, &frame).unwrap_err(),
             VoiceError::UnknownKid
         );
+    }
+
+    #[test]
+    fn the_sealing_epoch_is_resent_as_sent_and_only_to_its_recipients() {
+        let (a, b, c) = (who(1), who(2), who(3));
+        let (mut sa, mut sb, sc) = (stay(&a), stay(&b), stay(&c));
+        sa.add(&participant(&b, &sb, Some(b.key.public_key())))
+            .unwrap();
+        sb.add(&participant(&a, &sa, Some(a.key.public_key())))
+            .unwrap();
+        let (_, first) = sa.rekey(2_000).unwrap();
+        let first = first.unwrap();
+        assert!(sa.resend(&b.session).is_none(), "not sealing yet");
+        assert!(sa.activate());
+        // b lost it: the resend is the same signed message and b's own entry, and opens.
+        let again = sa.resend(&b.session).unwrap();
+        assert_eq!(again, first);
+        sb.accept(
+            &a.session,
+            again.sender_keys.as_bytes(),
+            again.keys[0].wrapped.as_bytes(),
+        )
+        .unwrap();
+        let frame = sa.seal(b"again").unwrap();
+        assert_eq!(sb.open(&a.session, &frame).unwrap(), b"again");
+        // c joined after it was made: nothing to resend to c until the next epoch.
+        sa.add(&participant(&c, &sc, Some(c.key.public_key())))
+            .unwrap();
+        assert!(sa.resend(&c.session).is_none());
     }
 
     #[test]
