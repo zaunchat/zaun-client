@@ -143,6 +143,7 @@ impl Driver {
             }
             return self.emit(Event::Warning(format!("the {part:?} snapshot was refused")));
         };
+        link.resync.page(&page);
         let mut found = Vec::new();
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
@@ -168,6 +169,7 @@ impl Driver {
                 c.loaded = true;
             }
             self.emit(Event::Ready(community));
+            self.resynced(friend);
             self.request_apps(friend);
             self.request_presences(friend);
             self.viewing_out.reconnected(community);

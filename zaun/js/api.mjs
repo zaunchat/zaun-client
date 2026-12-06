@@ -1394,6 +1394,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       on("moved", ({ community, host }) => this.#emit("communityMoved", this.community(community), host));
       on("moveRefused", ({ community, code }) => this.#emit("communityMoveRefused", this.community(community), code));
       on("disconnected", ({ community }) => this.#emit("disconnect", this.community(community)));
+      on("resync", ({ community, channel }) => {
+        const c = this.community(community);
+        this.#emit("channelResync", new Channel(c, channel));
+      });
       for (const name of ["offline", "online", "warning"]) on(name, (v) => this.#emit(name, v));
       // DM: dmCreate(channel, recipient), dmDelete(channel).
       dmEvents(on, this, { Channel, Member });

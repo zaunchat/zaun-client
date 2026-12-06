@@ -53,10 +53,8 @@ impl Driver {
                 }
             }
             ClientEvent::Event(e) => self.on_event(friend, *e),
-            ClientEvent::ResyncRequired { stream, .. } => {
-                if stream == zaun_community_protocol::command::object::Stream::Member {
-                    self.snapshot(friend);
-                }
+            ClientEvent::ResyncRequired { stream, channel_id } => {
+                self.resync_required(friend, stream, channel_id);
             }
             ClientEvent::Retrying { .. } | ClientEvent::Gap(_) => {}
             ClientEvent::ProtocolError(ProtocolError::UncorrelatedError(e)) => {
@@ -463,6 +461,7 @@ impl Driver {
             return;
         };
         link.loading = 0;
+        link.resync.start();
         for part in [
             SnapshotPart::Community,
             SnapshotPart::Roles,

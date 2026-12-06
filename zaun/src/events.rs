@@ -169,6 +169,10 @@ pub enum Event {
     },
     /// DM: this member closed a direct message.
     DmDelete(Channel),
+    /// The channel's events were older than the host keeps (`RESYNC_REQUIRED`): new ones
+    /// arrive again, but what came in between is only in its history. Page
+    /// [`Channel::messages`] again and drop what was shown of it.
+    ChannelResync(Channel),
     /// A post made with [`Channel::send_pending`](crate::Channel::send_pending) is in: the
     /// host accepted it as `message`, which replaces the pending one shown (matched by
     /// `pending`). Its `message.created` may also arrive as a [`Event::MessageCreate`].
@@ -334,6 +338,10 @@ impl Client {
                 community: c,
                 channel,
             } => Event::DmDelete(community(c).channel(channel)),
+            Inner::ChannelResync {
+                community: c,
+                channel,
+            } => Event::ChannelResync(community(c).channel(channel)),
             Inner::Sent {
                 pending,
                 message: m,

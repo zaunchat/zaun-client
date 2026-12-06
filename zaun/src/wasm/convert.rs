@@ -125,6 +125,10 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
             "dmClosed",
             json!({ "community": community, "channel": channel }),
         ),
+        Event::ChannelResync { community, channel } => (
+            "resync",
+            json!({ "community": community, "channel": channel }),
+        ),
         // `send_pending` is native only: in JS `send` already returns a promise.
         Event::Sent {
             pending,

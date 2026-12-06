@@ -916,6 +916,10 @@ export interface ClientEvents {
   dmCreate: [channel: Channel, recipient: Member];
   /** DM: this member closed a direct message. */
   dmDelete: [channel: Channel];
+  /** The channel's events were older than the host keeps (`RESYNC_REQUIRED`): new ones arrive
+   * again, but what came in between is only in its history. Drop what was shown of it and
+   * page `channel.messages.fetch()` again. */
+  channelResync: [channel: Channel];
   offline: [];
   online: [];
   warning: [warning: { detail: string }];

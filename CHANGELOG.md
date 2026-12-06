@@ -43,8 +43,22 @@ Built on zaun-community's audit fixes (zaun-host 0.4.3's protocol, with the `reg
 branch's protocol crate). Voice signals are sealed end to end in a new wire format, so a stay
 reaches only peers on this release or later; nothing else asked of the host changes.
 
+#### Added
+
+- `RESYNC_REQUIRED` is handled: hosts now keep channel events 30 days (or the channel's
+  retention) and the member stream 30 days or 10 000 events, so a client away longer is told
+  its cursor is too old. The driver restarts the stream behind a snapshot (the member cursor
+  from its `as_of_member_seq`, a channel's from its `head_seq`; a channel no longer listed is
+  dropped) and resumes from there. Before, the cursor stayed where it was and every later
+  event on that stream was held as a gap, resumed and refused again. What a channel lost in
+  between is only in its history, so Rust `Event::ChannelResync(Channel)` and JS
+  `channelResync` (`channel`; raw client: `resync` `{community, channel}`) say to drop what was
+  shown of it and page `messages` again.
+
 #### Changed
 
+- **Breaking (Rust):** `Event` has a new variant, `ChannelResync`, so a match that names every
+  variant needs it (or `_`).
 - **Voice signalling is sealed end to end** (ADR-0018 §6). `voice.signal` `data` is sealed with
   HPKE to the target's key package and signed by this member's key, so the host never reads
   SDP or ICE candidates; a peer's signal must open under its verified key package, and a

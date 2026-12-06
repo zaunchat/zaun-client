@@ -20,6 +20,9 @@ mod removed;
 #[cfg(not(target_arch = "wasm32"))]
 mod removed_tests;
 mod restore;
+mod resync;
+#[cfg(test)]
+mod resync_tests;
 mod run;
 mod state;
 mod typing;

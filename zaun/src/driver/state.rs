@@ -291,6 +291,8 @@ pub(crate) struct Link {
     /// Resumed, and welcomed without its binding: the member was removed while away, and the
     /// host says why next (`member.removed`). Nothing is loaded meanwhile.
     pub(crate) unbound: bool,
+    /// Streams the host no longer keeps far enough back, restarted behind a snapshot.
+    pub(crate) resync: super::resync::Resync,
 }
 
 impl Link {
@@ -309,6 +311,7 @@ impl Link {
             pair_saved: None,
             early_snapshot: false,
             unbound: false,
+            resync: super::resync::Resync::default(),
         }
     }
 

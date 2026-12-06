@@ -29,7 +29,7 @@ const TYPES: &str = r#"
  * protocol's snake_case field names. */
 export type ZaunEvent =
   | "ready" | "message" | "update" | "removed" | "moving" | "moved" | "moveRefused"
-  | "disconnected" | "offline" | "online" | "warning" | "change";
+  | "disconnected" | "offline" | "online" | "warning" | "resync" | "change";
 
 /** What a call rejects with: a lowercase `code` for a local failure (`timeout`, `closed`,
  * `bad_link`, `unknown_community`, `protocol`, …), or the host's own code (`FORBIDDEN`,

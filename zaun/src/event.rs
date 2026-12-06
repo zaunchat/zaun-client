@@ -117,6 +117,14 @@ pub enum Event {
         /// The DM's channel.
         channel: ChannelId,
     },
+    /// The channel's events were older than the host keeps (`RESYNC_REQUIRED`): the stream
+    /// restarted at its head, and what came in between is only in `message.history`.
+    ChannelResync {
+        /// The community.
+        community: CommunityId,
+        /// The channel.
+        channel: ChannelId,
+    },
     /// A post made with `Channel::send_pending` that the host accepted.
     Sent {
         /// The pending post's number.
