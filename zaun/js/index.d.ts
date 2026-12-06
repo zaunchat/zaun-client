@@ -150,6 +150,12 @@ export interface BotCapabilities {
   presence?: boolean;
   timers?: boolean;
   attachments?: boolean;
+  /** Join voice channels and play audio (`CONNECT` and `SPEAK` still apply). A hosted bot in
+   * voice always shows `self_deaf: true`: it never holds members' media keys. */
+  voice?: boolean;
+  /** Open direct messages with members and take theirs; without it a bot cannot write into a
+   * DM. */
+  dms?: boolean;
   storage_bytes?: number;
   network?: string[];
   /** Exact `host:port` addresses next to the host it may reach (≤ 8); only the operator's
@@ -185,6 +191,7 @@ export interface BotCard {
   /** The settings it declares, never their values (absent when none). */
   config?: Record<string, BotConfigKey>;
   installed_at: number;
+  /** The owner who installed it; `null` when the host's operator did. */
   installed_by: string | null;
   updated_at: number;
   granted_at: number;
@@ -936,7 +943,10 @@ export interface ClientEvents {
   botRemove: [community: Community, botId: string, member: Member];
   /** As a bot: someone used one of this bot's commands, components or modals. */
   interactionCreate: [interaction: Interaction];
-  /** A bot's ephemeral reply: only this member sees it, nothing keeps it; key by `message.id`. */
+  /** A bot's ephemeral reply: only this member sees it, nothing keeps it; key by `message.id`.
+   * A slow bot's "thinking…" comes as one (`op: "created"`, flags `EPHEMERAL | LOADING`); when
+   * its answer is public, that answer arrives as a `messageCreate` and the placeholder as
+   * `op: "deleted"`. */
   interactionReply: [reply: { community: Community; channel: Channel | null; interaction: string; op: "created" | "updated" | "deleted"; message: Message | null; data: any }];
   modalOpen: [modal: { community: Community; channel: Channel | null; interaction: string; customId: string; title: string; components: ComponentData[] }];
   autocomplete: [suggestions: { community: Community; channel: Channel | null; interaction: string; choices: { name: string; value: string | number }[] }];

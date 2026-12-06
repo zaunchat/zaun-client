@@ -39,9 +39,10 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
 
 ### zaun-client (unreleased, since zaun-v0.6.2)
 
-Built on zaun-community's audit fixes (zaun-host 0.4.3's protocol, with the `registry`
-branch's protocol crate). Voice signals are sealed end to end in a new wire format, so a stay
-reaches only peers on this release or later; nothing else asked of the host changes.
+Built on zaun-community's audit fixes (the zaun-host 0.4.3 line, with the `registry` branch's
+protocol crate), and needs a host on them: `signal.presence` comes as a list, which an older
+host does not send (its one-member body is no longer read), and sealed `voice.signal` data is
+larger than an older host's 8 192-byte limit. Voice peers must be on this release or later.
 
 #### Added
 
@@ -88,6 +89,46 @@ reaches only peers on this release or later; nothing else asked of the host chan
   not only once the community is ready: a `session.hello` clears the member's status, and it
   shows offline until it is set again. It still waits for the host's 3 s window, which
   outlives the hello. A client that never sets a presence shows offline.
+- `index.d.ts`: a bot card's capabilities include `voice` and `dms`, `installed_by` is `null`
+  when the host's operator installed the bot, and `interactionReply` says how a slow bot's
+  answer arrives.
+
+#### What hosts on this protocol answer differently
+
+Nothing to change in code that already handles the codes; listed so applications do not
+read them as faults.
+
+- `message.history`, `attachment.download` and `sync.events` answer `NOT_FOUND`, not
+  `FORBIDDEN`, for a channel the member cannot see, as for one that does not exist. A
+  `reply_to` naming a message the member cannot read is `NOT_FOUND`. Owner-only commands
+  from anyone else are `FORBIDDEN` before their body is checked, and `channel.create` with
+  overrides needs `MANAGE_ROLES`.
+- `sync.*` may report a floor above `message.history`'s; below it, page `message.history`. In
+  a channel whose history is `none`, the floor moves to the head after every hello, and a
+  `new` channel without `READ_MESSAGE_HISTORY` starts at its head.
+- A replay may carry `message.deleted` for a message this client never saw (at its original
+  `message.created` sequence; `messageDelete` with an unknown id), and a `message.created`
+  that already shows edited content. `messages.bulk_deleted` from retention has no actor
+  (`messageDeleteBulk` already takes none). `retention.max_count` is enforced.
+- An invite whose override requires approval says `requires_approval: true`, and
+  `membership.requested` from a redemption carries the member's `state` and `admission`.
+- A community whose delegation expired answers its commands with `HOST_NOT_AUTHORIZED`, and the
+  welcome no longer names it.
+- A slow bot's deferral is an ephemeral `interaction.message` (flags 64 | 128); a slow public
+  answer comes as a follow-up `message.created`, then `interaction.message` `op: "deleted"`.
+  Components in messages and modals always carry an `id`. Repeated option names or modal
+  values are `BAD_REQUEST`, as is an edit that changes `EPHEMERAL` (`field: "flags"`); a
+  `www.` link or an embed in an ephemeral reply or a reply edit needs `EMBED_LINKS`, and
+  mentions in ephemeral replies are honoured. A bot without `dms` cannot write into a DM, and
+  bots cannot report.
+- `RATE_LIMITED` has the categories `hello`, `profile` and `interactions`; a command repeated
+  with the same idempotency key is answered from its record before the membership check.
+- A member's live pushes need a command or ack within 5 minutes; the session's keep-alive
+  (an ack after 4 minutes of silence, a resume after more than 5) and the `viewing` refresh
+  cover it, and `sync.resume_hint` makes it resume. Acks count every fragment and skip
+  `signal.*`-only frames, and the ack hold is 100 ms; the text budget stays 13 124.
+- A connection that has not bound yet gets one reassembly slot at the host (32 KiB unless
+  anyone may create communities there).
 
 #### Fixed
 
