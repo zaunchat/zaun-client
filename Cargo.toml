@@ -49,7 +49,8 @@ hmac = "0.13"
 poly1305 = "0.9"
 ruzstd = "0.9.1"
 # The store's file. `bundled` compiles SQLite in; 0.39 is the release on libsqlite3-sys 0.37.
-rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+# `hooks` gives the WAL hook that hands checkpoints to a thread of their own.
+rusqlite = { version = "0.43", features = ["bundled", "hooks"], optional = true }
 salsa20 = "0.11.0"
 sha2 = "0.11"
 sha3 = "0.12.0"

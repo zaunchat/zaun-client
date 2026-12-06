@@ -2,6 +2,8 @@
 mod atomic;
 mod changes;
 #[cfg(feature = "native")]
+mod checkpoint;
+#[cfg(feature = "native")]
 mod disk;
 mod group;
 mod items;
