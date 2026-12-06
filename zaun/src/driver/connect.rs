@@ -17,7 +17,10 @@ pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig
 
 /// Every session's configuration: this client's text budget and the capabilities it offers in
 /// `session.hello` (the protocol's, plus `embeds`), then `config`'s changes.
-fn session_config(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig)) -> SessionConfig {
+pub(super) fn session_config(
+    host: ExpectedHost,
+    config: impl FnOnce(&mut SessionConfig),
+) -> SessionConfig {
     let mut c = SessionConfig::new(host, None);
     c.text_budget = TEXT_BUDGET;
     for cap in crate::embed::CAPABILITIES {

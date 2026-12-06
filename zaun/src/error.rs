@@ -81,3 +81,35 @@ pub(crate) fn refused(kind: &'static str, e: Option<ErrorBody>) -> Error {
         None => Error::Protocol(format!("{kind}: the host's answer did not decode")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use zaun_community_protocol::envelope::{ErrorBody, RateCategory};
+
+    use super::{Error, refused};
+
+    #[test]
+    fn every_rate_limit_category_the_host_names_decodes() {
+        for (name, want) in [
+            ("hello", RateCategory::Hello),
+            ("profile", RateCategory::Profile),
+            ("interactions", RateCategory::Interactions),
+        ] {
+            let body: ErrorBody = serde_json::from_value(serde_json::json!({
+                "code": "RATE_LIMITED",
+                "message": "slow down",
+                "scope": "member",
+                "category": name,
+                "retry_after_ms": 1000,
+            }))
+            .unwrap();
+            let Error::Refused { code, body, .. } = refused("session.hello", Some(body)) else {
+                panic!("not refused");
+            };
+            assert_eq!(code, "RATE_LIMITED");
+            assert_eq!(body.extras.category, Some(want));
+        }
+    }
+}

@@ -6,6 +6,8 @@ mod apps;
 #[cfg(not(target_arch = "wasm32"))]
 mod away_tests;
 mod connect;
+#[cfg(test)]
+mod connect_tests;
 mod files;
 mod inbound;
 mod moves;

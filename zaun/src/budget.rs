@@ -13,6 +13,8 @@ pub const TEXT_BUDGET: usize = MAX_ENCODED_MSG_LENGTH_PQ - WRAPPER_RESERVE;
 const _: () = assert!(TEXT_BUDGET + WRAPPER_RESERVE <= MAX_ENCODED_MSG_LENGTH_PQ);
 const _: () = assert!(TEXT_BUDGET + WRAPPER_RESERVE <= MAX_ENCODED_MSG_LENGTH);
 const _: () = assert!(TEXT_BUDGET >= zaun_community_protocol::framing::MIN_BUDGET);
+// The protocol's default, which zaun-host checks against the same SimpleX limits.
+const _: () = assert!(TEXT_BUDGET == zaun_community_protocol::client::DEFAULT_TEXT_BUDGET);
 
 #[cfg(test)]
 mod tests {
