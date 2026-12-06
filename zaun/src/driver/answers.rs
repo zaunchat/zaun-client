@@ -86,6 +86,7 @@ impl Driver {
         }
         self.keep_pair(friend);
         self.describe(friend);
+        self.presence_out.welcomed(friend);
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };

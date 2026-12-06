@@ -81,7 +81,25 @@ test("presence events become presenceUpdate and presencesReady", () => {
   raw.handlers.update({
     community: COMMUNITY,
     type: "signal.presence",
-    event: { member_id: OTHER, status: { t: "offline" } },
+    event: { presences: [{ member_id: OTHER, status: { t: "offline" } }] },
   });
   assert.deepEqual(seen, [["ready", COMMUNITY], ["update", OTHER, "offline", null]]);
+});
+
+test("a signal.presence list becomes one presenceUpdate per member", () => {
+  const raw = fakeRaw();
+  const client = new Client(raw);
+  const seen = [];
+  client.on("presenceUpdate", (p) => seen.push([p.member.id, p.status, p.activity?.name ?? null]));
+  raw.handlers.update({
+    community: COMMUNITY,
+    type: "signal.presence",
+    event: {
+      presences: [
+        { member_id: OTHER, status: { t: "idle" }, activity: { type: "playing", name: "chess" } },
+        { member_id: ME, status: { t: "online" } },
+      ],
+    },
+  });
+  assert.deepEqual(seen, [[OTHER, "idle", "chess"], [ME, "online", null]]);
 });

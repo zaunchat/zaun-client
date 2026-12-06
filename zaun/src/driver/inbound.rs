@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use zaun_community_protocol::client::{ReceivedEvent, Response};
 use zaun_community_protocol::command::sync::{self, SnapshotPart};
-use zaun_community_protocol::event::Event as Catalogue;
+use zaun_community_protocol::event::{Event as Catalogue, PresenceSignals};
 
 use super::answers::request_part;
 use super::run::Driver;
@@ -98,6 +98,20 @@ impl Driver {
                     timestamp: envelope.timestamp,
                     is_dm,
                 })
+            }
+            // One update per member: a list is the host's batching, not one change.
+            (Catalogue::SignalPresence(list), channel, _) => {
+                for p in list.presences {
+                    self.emit(Event::Update {
+                        community,
+                        channel,
+                        actor: envelope.actor_id,
+                        event: Box::new(Catalogue::SignalPresence(PresenceSignals {
+                            presences: vec![p],
+                        })),
+                    });
+                }
+                return;
             }
             (event, channel, _) => Event::Update {
                 community,

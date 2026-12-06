@@ -11,6 +11,8 @@ mod inbound;
 mod moves;
 mod pins;
 mod presence;
+#[cfg(test)]
+mod presence_tests;
 mod removed;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

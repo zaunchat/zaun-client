@@ -1593,12 +1593,16 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         case "communityUpdate":
           return this.#emit(name, community);
         case "presenceUpdate":
-          // presence: what everyone sees now (offline members leave `community.presences`).
-          return this.#emit(name, {
-            member: new Member(community, e.member_id),
-            status: e.status?.t ?? "offline",
-            activity: e.activity ?? null,
-          });
+          // presence: what everyone sees now (offline members leave `community.presences`),
+          // one event per member of the host's list.
+          for (const p of e.presences ?? []) {
+            this.#emit(name, {
+              member: new Member(community, p.member_id),
+              status: p.status?.t ?? "offline",
+              activity: p.activity ?? null,
+            });
+          }
+          return;
         case "typingStart": {
           // typing: names in a named channel, only a count (3 = three or more) in an anonymous one.
           const ch = new Channel(community, e.channel_id ?? u.channel);

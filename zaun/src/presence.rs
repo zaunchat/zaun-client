@@ -5,7 +5,7 @@
 
 pub use zaun_community_protocol::command::object::{Activity, ActivityType};
 pub use zaun_community_protocol::command::signal::PresenceStatus as Status;
-use zaun_community_protocol::event::PresenceSignal;
+use zaun_community_protocol::event::{PresenceSignal, PresenceSignals};
 use zaun_community_protocol::ids::MemberId;
 
 use crate::cache::CommunityData;
@@ -73,12 +73,14 @@ pub fn activity(kind: ActivityType, name: impl Into<String>) -> Activity {
 }
 
 impl CommunityData {
-    /// Applies one `signal.presence`: an offline member leaves the presence list.
-    pub(crate) fn saw_presence(&mut self, p: &PresenceSignal) {
-        if p.status.public() == Status::Offline {
-            self.presences.remove(&p.member_id);
-        } else {
-            self.presences.insert(p.member_id, p.clone());
+    /// Applies one `signal.presence` list: an offline member leaves the presence list.
+    pub(crate) fn saw_presence(&mut self, list: &PresenceSignals) {
+        for p in &list.presences {
+            if p.status.public() == Status::Offline {
+                self.presences.remove(&p.member_id);
+            } else {
+                self.presences.insert(p.member_id, p.clone());
+            }
         }
     }
 

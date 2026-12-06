@@ -483,9 +483,13 @@ impl Client {
                 }),
                 mute: None,
             }),
-            (Catalogue::SignalPresence(p), _) => Event::PresenceUpdate {
-                community,
-                presence: crate::Presence::from(&p),
+            // The driver hands one member per update.
+            (Catalogue::SignalPresence(p), _) => match p.presences.first() {
+                Some(one) => Event::PresenceUpdate {
+                    community,
+                    presence: crate::Presence::from(one),
+                },
+                None => Event::Warning("an empty presence signal".to_owned()),
             },
             (Catalogue::SignalTyping(t), _) => match crate::TypingNow::from_signal(&t) {
                 Some(typing) => Event::TypingStart {

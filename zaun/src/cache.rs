@@ -255,6 +255,7 @@ impl CommunityData {
             | Event::ReportUpdated(_)
             | Event::SignalTyping(_)
             | Event::SignalPresence(_)
+            | Event::SyncResumeHint(_)
             | Event::AttachmentUpdated(_)
             | Event::VoiceSignal(_)
             | Event::VoiceKeys(_)

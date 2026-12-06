@@ -3,7 +3,7 @@
 
 use zaun_community_protocol::command::object::ActivityType;
 use zaun_community_protocol::command::signal::PresenceStatus;
-use zaun_community_protocol::event::PresenceSignal;
+use zaun_community_protocol::event::{PresenceSignal, PresenceSignals};
 use zaun_community_protocol::ids::{CommunityId, MemberId};
 
 use crate::cache::CommunityData;
@@ -21,6 +21,27 @@ fn signal(m: MemberId, status: PresenceStatus, a: Option<ActivityType>) -> Prese
     }
 }
 
+fn one(p: PresenceSignal) -> PresenceSignals {
+    PresenceSignals { presences: vec![p] }
+}
+
+#[test]
+fn a_signal_list_applies_every_member_in_it() {
+    let mut c = CommunityData::new(CommunityId::from_bytes([1; 32]), member(9), false);
+    c.set_presences(vec![signal(member(1), PresenceStatus::Online, None)]);
+    c.saw_presence(&PresenceSignals {
+        presences: vec![
+            signal(member(1), PresenceStatus::Offline, None),
+            signal(member(2), PresenceStatus::Dnd, None),
+            signal(member(3), PresenceStatus::Idle, Some(ActivityType::Playing)),
+        ],
+    });
+    assert_eq!(c.presence_of(member(1)).status, PresenceStatus::Offline);
+    assert_eq!(c.presence_of(member(2)).status, PresenceStatus::Dnd);
+    assert_eq!(c.presence_of(member(3)).status, PresenceStatus::Idle);
+    assert_eq!(c.presences.len(), 2);
+}
+
 #[test]
 fn presences_follow_list_and_signals() {
     let mut c = CommunityData::new(CommunityId::from_bytes([1; 32]), member(9), false);
@@ -29,15 +50,15 @@ fn presences_follow_list_and_signals() {
         signal(member(2), PresenceStatus::Dnd, Some(ActivityType::Playing)),
     ]);
     assert_eq!(c.presences.len(), 2);
-    c.saw_presence(&signal(
+    c.saw_presence(&one(signal(
         member(1),
         PresenceStatus::Idle,
         Some(ActivityType::Listening),
-    ));
+    )));
     let p = c.presence_of(member(1));
     assert_eq!(p.status, PresenceStatus::Idle);
     assert_eq!(p.activity_line().unwrap(), "Listening to lofi radio");
-    c.saw_presence(&signal(member(2), PresenceStatus::Offline, None));
+    c.saw_presence(&one(signal(member(2), PresenceStatus::Offline, None)));
     assert!(!c.presences.contains_key(&member(2)));
     assert_eq!(c.presence_of(member(2)).status, PresenceStatus::Offline);
     assert_eq!(

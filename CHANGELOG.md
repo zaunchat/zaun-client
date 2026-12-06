@@ -66,6 +66,14 @@ reaches only peers on this release or later; nothing else asked of the host chan
 - `voice.keys` epochs are `u32` on the wire (`voice.keys` command and event).
 - `voice.join` is no longer replayed from the host's idempotency record: a retry joins again
   and replaces a live stay.
+- `signal.presence` carries a list (`{presences: [{member_id, status, activity?}, …]}`, the
+  `presence.list` shape) of the members whose presence changed, at most one list per
+  community per 3 s. The cache applies every entry; Rust `Event::PresenceUpdate` and JS
+  `presenceUpdate` still come once per member. The old one-member body is not read.
+- The wished presence (`set_presence` / JS `setPresence`) is sent again after every welcome,
+  not only once the community is ready: a `session.hello` clears the member's status, and it
+  shows offline until it is set again. It still waits for the host's 3 s window, which
+  outlives the hello. A client that never sets a presence shows offline.
 
 ### zaun-client 0.6.2 (zaun-v0.6.2, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.1)
 
