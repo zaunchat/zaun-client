@@ -1,10 +1,11 @@
-//! The engine thread's loop: requests, SMP events, the writer and the agent's timers, one at a time.
+//! The engine thread's loop: requests, SMP events, the writer and the agent's timers, in turns whose store writes commit together.
 
 use crate::types::{Event, Request};
 use crossbeam_channel::{Receiver, Select, Sender, never};
 
 use super::agent_port::AgentPort;
 use super::machine::{Engine, OUT_CAP};
+use super::turn::TURN_MORE;
 
 /// Runs until the requests end (their sender dropped) or the writer is gone, then hands what is left
 /// to the writer. The agent's network is closed; dropping the engine closes the store.
@@ -35,29 +36,33 @@ fn serve<A: AgentPort>(
         let job = room.then(|| sel.recv(&jobs));
         let out = engine.has_out().then(|| sel.send(events));
         let Ok(op) = sel.select_timeout(engine.sleep_for()) else {
-            engine.agent.cork();
+            engine.begin_turn();
             engine.tick();
-            engine.agent.flush();
+            if !engine.end_turn() {
+                break;
+            }
             continue;
         };
         // The commands this turn makes share a write: a reply that waits behind another's
         // unacknowledged one (a relay without TCP_NODELAY) costs a round trip.
-        engine.agent.cork();
+        engine.begin_turn();
         let i = op.index();
         if Some(i) == req {
             match op.recv(requests) {
                 Ok(r) => engine.on_request(r),
                 Err(_) => {
-                    engine.agent.flush();
+                    let _ = engine.end_turn();
                     break;
                 }
             }
+            more(engine, requests, &smp);
         } else if Some(i) == net {
             match op.recv(&smp) {
                 Ok(e) => engine.on_smp(e),
                 // Nobody sends any more: wait on the others alone.
                 Err(_) => smp = never(),
             }
+            more(engine, requests, &smp);
         } else if Some(i) == job {
             // The engine holds a sender, so the channel never closes while it runs.
             if let Ok(d) = op.recv(&jobs) {
@@ -65,15 +70,40 @@ fn serve<A: AgentPort>(
             }
         } else if Some(i) == out {
             // `has_out` above means there is one; the selected send must be completed.
-            let Some(e) = engine.pop_out() else { continue };
+            let Some(e) = engine.pop_out() else {
+                let _ = engine.end_turn();
+                continue;
+            };
             if op.send(events, e).is_err() {
+                let _ = engine.end_turn();
                 return;
             }
         }
-        engine.agent.flush();
+        if !engine.end_turn() {
+            break;
+        }
     }
     while let Some(e) = engine.pop_out() {
         if events.send(e).is_err() {
+            return;
+        }
+    }
+}
+
+/// Takes the requests and network events already waiting into the turn, up to `TURN_MORE`
+/// of each, while the writer keeps up.
+fn more<A: AgentPort>(
+    engine: &mut Engine<A>,
+    requests: &Receiver<Request>,
+    smp: &Receiver<A::Smp>,
+) {
+    for _ in 0..TURN_MORE {
+        if engine.out_len() >= OUT_CAP {
+            return;
+        }
+        let r = requests.try_recv().ok().map(|r| engine.on_request(r));
+        let e = smp.try_recv().ok().map(|e| engine.on_smp(e));
+        if r.is_none() && e.is_none() {
             return;
         }
     }

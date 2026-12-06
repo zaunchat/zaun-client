@@ -12,6 +12,12 @@ pub(super) trait Rows: Send {
     fn begin(&mut self) -> Result<(), StoreError>;
     fn commit(&mut self) -> Result<(), StoreError>;
     fn rollback(&mut self);
+    /// Opens (`on`) or commits a group: until it commits, each `begin`..`commit` is part of
+    /// one transaction. A backend whose commits cost nothing ignores it.
+    fn group(&mut self, on: bool) -> Result<(), StoreError> {
+        let _ = on;
+        Ok(())
+    }
 
     fn meta_get(&mut self, k: &str) -> Result<Option<Vec<u8>>, StoreError>;
     fn meta_put(&mut self, k: &str, v: Vec<u8>) -> Result<(), StoreError>;

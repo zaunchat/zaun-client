@@ -2,6 +2,7 @@
 
 mod db;
 mod dump;
+mod group;
 mod migrate;
 mod rows;
 

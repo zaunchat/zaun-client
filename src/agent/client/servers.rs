@@ -147,6 +147,11 @@ impl Servers {
         self.corked.get_or_insert_with(Vec::new);
     }
 
+    /// Drops what was held; the engine stops after this, so nobody waits for the answers.
+    pub(crate) fn discard(&mut self) {
+        self.corked = None;
+    }
+
     /// Sends what was held, one batch per server in the order queued. A batch the connection no
     /// longer takes is answered with the error, as a refused `send_tagged` would have been later.
     pub(crate) fn flush(&mut self) {

@@ -40,6 +40,18 @@ impl Store {
         )
     }
 
+    /// Until [`end_group`](Self::end_group), the writes go in one transaction, each write still
+    /// all or nothing within it: on SQLite a commit per write costs more than the write. A
+    /// group not ended is rolled back when the store closes.
+    pub fn begin_group(&mut self) -> Result<(), StoreError> {
+        self.rows.group(true)
+    }
+
+    /// Commits the group. On an error nothing the group wrote is kept.
+    pub fn end_group(&mut self) -> Result<(), StoreError> {
+        self.rows.group(false)
+    }
+
     /// How many writes have been committed since the store was opened.
     #[must_use]
     pub fn revision(&self) -> u64 {

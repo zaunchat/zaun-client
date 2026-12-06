@@ -3,6 +3,7 @@ mod atomic;
 mod changes;
 #[cfg(feature = "native")]
 mod disk;
+mod group;
 mod items;
 mod kdf;
 #[cfg(feature = "native")]

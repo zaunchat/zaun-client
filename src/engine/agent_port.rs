@@ -193,6 +193,8 @@ pub trait AgentPort {
     fn cork(&mut self) {}
     /// Sends what `cork` held.
     fn flush(&mut self) {}
+    /// Drops what `cork` held, unsent.
+    fn discard(&mut self) {}
     /// Closes the network; what the agent stored stays.
     fn close(&mut self);
     fn drain_events(&mut self) -> Vec<AgentEvent>;

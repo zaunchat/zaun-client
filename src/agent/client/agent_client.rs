@@ -142,6 +142,12 @@ impl AgentClient {
         self.servers.flush();
     }
 
+    /// Drops what `cork` held, unsent.
+    pub fn discard(&mut self) {
+        #[cfg(feature = "native")]
+        self.servers.discard();
+    }
+
     /// Closes every SMP connection; the state stays in the store.
     pub fn close(&mut self) {
         self.servers.close_all();

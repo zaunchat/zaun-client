@@ -23,15 +23,19 @@ impl Db {
 
 impl Rows for Db {
     fn begin(&mut self) -> Result<(), StoreError> {
-        self.exec("BEGIN IMMEDIATE")
+        self.tx_begin()
     }
 
     fn commit(&mut self) -> Result<(), StoreError> {
-        self.exec("COMMIT")
+        self.tx_commit()
     }
 
     fn rollback(&mut self) {
-        let _ = self.exec("ROLLBACK"); // the failing op's error is the one to report
+        self.tx_rollback();
+    }
+
+    fn group(&mut self, on: bool) -> Result<(), StoreError> {
+        self.set_group(on)
     }
 
     fn meta_get(&mut self, k: &str) -> Result<Option<Blob>, StoreError> {

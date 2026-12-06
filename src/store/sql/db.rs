@@ -16,6 +16,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(in crate::store) struct Db {
     pub(in crate::store) conn: Connection,
+    /// A group is open: `atomic` makes savepoints inside it (`group.rs`).
+    pub(super) grouped: bool,
 }
 
 impl Db {
@@ -39,7 +41,10 @@ impl Db {
              PRAGMA foreign_keys = ON;",
         )?;
         migrate::run(&conn)?;
-        Ok(Db { conn })
+        Ok(Db {
+            conn,
+            grouped: false,
+        })
     }
 
     /// Runs a statement without arguments, cached like the rest.

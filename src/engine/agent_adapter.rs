@@ -259,6 +259,10 @@ impl AgentPort for NativeAgent {
         self.client.flush();
     }
 
+    fn discard(&mut self) {
+        self.client.discard();
+    }
+
     fn close(&mut self) {
         self.client.close();
     }
