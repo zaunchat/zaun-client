@@ -69,11 +69,15 @@ fn the_agents_warnings_name_no_connection_message_or_relay() {
         msg_id: client::AgentMsgId(5151),
         err: through_proxy(),
     };
-    for e in [mwarn, Native::Qcont { conn }, Native::End { conn }] {
+    let ends = [true, false].map(|resubscribing| Native::End {
+        conn,
+        resubscribing,
+    });
+    for e in [mwarn, Native::Qcont { conn }].into_iter().chain(ends) {
         assert!(event(e, &log).is_none());
     }
     let text = sink.text();
-    assert_eq!(text.lines().count(), 3, "{text}");
+    assert_eq!(text.lines().count(), 4, "{text}");
     assert!(
         text.contains("through a proxy: PROTOCOL AUTH"),
         "the kind stays: {text}"
