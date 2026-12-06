@@ -33,6 +33,11 @@ pub enum Request {
     /// made through the same link exists (`Connect` reads that one back instead). For apps that
     /// keep one connection per purpose, such as one per Zaun community on a host.
     ConnectNew(String),
+    /// [`ConnectNew`](Self::ConnectNew) incognito: every such connection gets a random name of
+    /// its own, so whoever answers two of them cannot tell they are the same user. It fails
+    /// rather than fall back to the user's profile. For apps that keep one unlinkable
+    /// connection per purpose, such as one per Zaun community.
+    ConnectNewIncognito(String),
     Accept(i64),
     Reject(i64),
     CreateAddress,

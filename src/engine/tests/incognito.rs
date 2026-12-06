@@ -141,3 +141,35 @@ fn a_friend_met_incognito_gets_the_default_preferences_not_the_users() {
             .for_user
     );
 }
+
+#[test]
+fn each_new_incognito_connection_to_one_address_presents_its_own_random_profile() {
+    // A Zaun host's address, dialled once per community: whoever answers must not be able to
+    // link the two connections, nor learn the user's own profile.
+    const ADDRESS: &str = "https://smp6.simplex.im/a#0sPWloEa5zFH0sfc_vANe4RUUebBQSGcvTKpKRH300s";
+    let mut t = T::started();
+    t.req(Request::ConnectNewIncognito(ADDRESS.into()));
+    t.req(Request::ConnectNewIncognito(ADDRESS.into()));
+    let names: Vec<String> =
+        t.e.agent
+            .calls
+            .iter()
+            .filter_map(|c| match c {
+                Call::Join { conn_info, .. } => received_profile(conn_info).map(|p| p.display_name),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(names.len(), 2, "two connections through the same address");
+    assert_ne!(names[0], names[1], "each with a profile of its own");
+    assert!(names.iter().all(|n| n != "alice"), "never the user's own");
+    let mut kept: Vec<String> =
+        t.e.state
+            .friends
+            .values()
+            .filter_map(|f| f.incognito.clone())
+            .collect();
+    kept.sort();
+    let mut sent = names;
+    sent.sort();
+    assert_eq!(kept, sent, "each friend keeps the name it was shown");
+}

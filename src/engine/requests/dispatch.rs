@@ -92,6 +92,7 @@ impl<A: AgentPort> Engine<A> {
             Request::Connect(link) => self.connect(&link, false, false),
             Request::ConnectNew(link) => self.connect(&link, false, true),
             Request::ConnectIncognito(link) => self.connect(&link, true, false),
+            Request::ConnectNewIncognito(link) => self.connect(&link, true, true),
             Request::RemoveFriend(id) => self.remove_friend(id),
             Request::Send {
                 chat,

@@ -9,7 +9,10 @@ pub fn kind_of(r: &Request) -> RequestKind {
         Request::Tagged { request, .. } => kind_of(request),
         Request::SetProfile(_) | Request::SetPicture(_) => K::SetProfile,
         Request::CreateInvite | Request::CreateIncognitoInvite => K::CreateInvite,
-        Request::Connect(_) | Request::ConnectNew(_) | Request::ConnectIncognito(_) => K::Connect,
+        Request::Connect(_)
+        | Request::ConnectNew(_)
+        | Request::ConnectIncognito(_)
+        | Request::ConnectNewIncognito(_) => K::Connect,
         Request::Accept(_) | Request::AcceptIncognito(_) | Request::Reject(_) => K::Answer,
         Request::CreateAddress | Request::DeleteAddress => K::Address,
         Request::Send { .. } => K::Send,

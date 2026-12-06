@@ -113,7 +113,12 @@ impl<A: AgentPort> Engine<A> {
         if matches!(kind, Kind::Channel) {
             return self.join_channel(&uri);
         }
-        let incognito = incognito.then(random_name).flatten();
+        // Asked for incognito, the user's own profile is never the fallback.
+        let incognito = match incognito.then(random_name) {
+            Some(None) => return Err(fail(Code::RequestFailed, "no random name")),
+            Some(name) => name,
+            None => None,
+        };
         let me = incognito
             .as_deref()
             .map_or_else(|| self.state.user.clone(), incognito_user);

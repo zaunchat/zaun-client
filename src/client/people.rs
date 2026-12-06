@@ -50,6 +50,13 @@ impl Client {
         self.request(Request::ConnectNew(link.to_owned()))
     }
 
+    /// [`connect_new`](Self::connect_new) by a random name of its own: whoever answers two
+    /// such connections cannot tell they are the same user. Never falls back to the user's
+    /// profile.
+    pub fn connect_new_incognito(&self, link: &str) -> Result<()> {
+        self.request(Request::ConnectNewIncognito(link.to_owned()))
+    }
+
     /// An invitation whoever joins knows the user by a random name only.
     pub fn create_incognito_invite(&self) -> Result<String> {
         let Answer::Event(Event::Invite(link)) =
