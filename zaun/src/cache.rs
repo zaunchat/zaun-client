@@ -63,11 +63,12 @@ pub struct CommunityData {
     /// (`channel.activity` digests and early mentions, specification §10.5), per channel. A
     /// channel with none has no entry, and an entry leaves with its channel.
     pub unread: BTreeMap<ChannelId, u64>,
-    /// The host's `mesh_max` (most participants in any voice channel), once a `voice.join`
-    /// told it; see [`CommunityData::voice_capacity`].
+    /// The host's `mesh_max` (most participants in any voice channel), from its last welcome
+    /// (`session.welcome.voice`); `None` before one, or when the host runs no voice. See
+    /// [`CommunityData::voice_capacity`].
     pub voice_mesh_max: Option<u32>,
-    /// The host's `ice_policy` (who sees a participant's IP address), once a `voice.join`
-    /// told it: ask the user with [`consent_text`](crate::consent_text) before joining.
+    /// The host's `ice_policy` (who sees a participant's IP address), from the same welcome:
+    /// ask the user with [`consent_text`](crate::consent_text) before the first join.
     pub voice_policy: Option<zaun_community_protocol::command::object::IcePolicy>,
 }
 
@@ -103,10 +104,19 @@ impl CommunityData {
         self.unread.get(channel).copied().unwrap_or(0)
     }
 
+    /// Takes the voice settings of the host's latest welcome (`None`: voice is off there).
+    pub(crate) fn set_host_voice(
+        &mut self,
+        voice: Option<&zaun_community_protocol::command::session::HostVoice>,
+    ) {
+        self.voice_mesh_max = voice.map(|v| v.mesh_max);
+        self.voice_policy = voice.map(|v| v.ice_policy);
+    }
+
     /// How many may be in voice channel `channel` at once (specification §8.12): its
-    /// `user_limit` capped by the host's `mesh_max`, or `mesh_max` without one. Before a
-    /// `voice.join` told this client the host's `mesh_max`, the largest any host has
-    /// (`VOICE_MESH_MAX`) stands in for it. `None` for a channel not known or not voice.
+    /// `user_limit` capped by the host's `mesh_max` (from the welcome), or `mesh_max` without
+    /// one. `None` for a channel not known or not voice, and while the host's welcome named no
+    /// voice (not yet heard, or voice is off there).
     #[must_use]
     pub fn voice_capacity(&self, channel: &ChannelId) -> Option<u32> {
         let c = self.channels.get(channel)?;
@@ -117,9 +127,7 @@ impl CommunityData {
         ) {
             return None;
         }
-        let mesh = self
-            .voice_mesh_max
-            .unwrap_or(zaun_community_protocol::limits::VOICE_MESH_MAX);
+        let mesh = self.voice_mesh_max?;
         Some(c.user_limit.map_or(mesh, |n| n.min(mesh)))
     }
 

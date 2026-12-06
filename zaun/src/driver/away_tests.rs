@@ -25,6 +25,7 @@ fn welcome_without_binding() -> ClientEvent {
         binding: None,
         community: None,
         attachments: None,
+        voice: None,
     }))
 }
 

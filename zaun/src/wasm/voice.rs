@@ -641,7 +641,8 @@ pub(super) async fn join(
     });
     let keys = StayKeys::new(member_key, community, channel, me, now(), pins)
         .map_err(|e| failure("voice", format!("voice keys: {e}")))?;
-    // A host whose policy is known already is asked about before it hears of the join.
+    // The welcome named the host's policy: the user is asked before the host hears of the
+    // join. Without one (voice is off there) the host refuses the join.
     let known = (shared.cache.lock().ok()).and_then(|c| c.get(&community)?.voice_policy);
     if let Some(policy) = known
         && !consent::consented(policy, o.consent)
@@ -667,12 +668,6 @@ pub(super) async fn join(
             return Err(e);
         }
     };
-    if let Ok(mut cache) = shared.cache.lock()
-        && let Some(c) = cache.get_mut(&community)
-    {
-        c.voice_policy = Some(joined.ice_policy);
-        c.voice_mesh_max = Some(joined.mesh_max);
-    }
     let refuse_with = |e: JsValue| {
         let shared = Rc::clone(&shared);
         async move {
@@ -681,7 +676,7 @@ pub(super) async fn join(
             Err::<JsValue, JsValue>(e)
         }
     };
-    // Nothing has reached a relay or a peer yet.
+    // The policy changed since the welcome: nothing has reached a relay or a peer yet.
     if !consent::consented(joined.ice_policy, o.consent) {
         return refuse_with(error(&Error::VoiceConsent(joined.ice_policy))).await;
     }

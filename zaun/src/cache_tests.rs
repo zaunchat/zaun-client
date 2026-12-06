@@ -202,3 +202,49 @@ fn using_a_command_needs_use_application_commands_and_its_default_permissions() 
     c.is_owner = true;
     assert!(c.can_use(&ME, &GENERAL, &cmd(json!("0")), 0), "owner only");
 }
+
+#[test]
+fn voice_capacity_is_the_user_limit_capped_by_the_welcomes_mesh_max() {
+    use zaun_community_protocol::command::object::IcePolicy;
+    use zaun_community_protocol::command::session::HostVoice;
+
+    let (lounge, big) = (
+        ChannelId::from_bytes([7; 16]),
+        ChannelId::from_bytes([8; 16]),
+    );
+    let voice = |id: ChannelId, limit: Option<u32>| -> Channel {
+        let mut c = channel(id, json!([]));
+        c.kind = zaun_community_protocol::model::ChannelKind::Voice;
+        c.user_limit = limit;
+        c
+    };
+    let mut c = community();
+    c.channels.insert(lounge, voice(lounge, None));
+    c.channels.insert(big, voice(big, Some(25)));
+    assert_eq!(
+        c.voice_capacity(&lounge),
+        None,
+        "no welcome named voice yet"
+    );
+    c.set_host_voice(Some(&HostVoice {
+        mesh_max: 6,
+        ice_policy: IcePolicy::All,
+    }));
+    assert_eq!(c.voice_policy, Some(IcePolicy::All));
+    assert_eq!(
+        c.voice_capacity(&lounge),
+        Some(6),
+        "mesh_max without a user_limit"
+    );
+    assert_eq!(
+        c.voice_capacity(&big),
+        Some(6),
+        "a user_limit above mesh_max"
+    );
+    c.channels.insert(big, voice(big, Some(4)));
+    assert_eq!(c.voice_capacity(&big), Some(4));
+    assert_eq!(c.voice_capacity(&GENERAL), None, "not a voice channel");
+    // A later welcome without voice: voice is off on that host.
+    c.set_host_voice(None);
+    assert_eq!((c.voice_capacity(&big), c.voice_policy), (None, None));
+}

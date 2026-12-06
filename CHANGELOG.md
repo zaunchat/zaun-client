@@ -102,16 +102,19 @@ tiers. No compatibility with 0.7.0 communities: their ids no longer verify, and 
   own entry, byte for byte as first sent, at most twice per requester and epoch. Key changes
   within a second share one epoch, except a leave over a pending epoch and a change that
   leaves nobody to send to. Natively and in WebAssembly.
-- **Voice consent** (specification §8.12). `VoiceOptions::consent` / JS `join({ consent })`
-  is the most revealing `ice_policy` the user agreed to join under on this host. Without it,
-  or under a host that reveals more, a join fails with `Error::VoiceConsent(policy)` (JS
-  code `voice_consent` with `policy` and `question`) before any relay or peer is reached; a
-  host whose policy is known from an earlier join is refused before `voice.join`.
+- **Voice consent** (specification §8.12). The host's welcome names its voice settings
+  (`session.welcome.voice`: `mesh_max`, `ice_policy`; absent when voice is off), kept per
+  community as `CommunityData::voice_mesh_max` and `voice_policy` (JS
+  `community.voicePolicy`). `VoiceOptions::consent` / JS `join({ consent })` is the most
+  revealing `ice_policy` the user agreed to join under on this host. Without it, or under a
+  host that reveals more, a join fails with `Error::VoiceConsent(policy)` (JS code
+  `voice_consent` with `policy` and `question`) before `voice.join` is sent; a host whose
+  welcome names no voice answers the join `UNSUPPORTED_FEATURE{voice}` as before.
   `consent_text` / JS `voiceConsentText` give the question to ask. **Breaking:** a join with
   the default options asks first.
 - **Voice capacity**: `Channel::voice_capacity` / JS `channel.voiceCapacity` is
-  `min(user_limit, mesh_max)`, with the host's `mesh_max` from the last `voice.join`
-  (`CommunityData::voice_mesh_max`, and `voice_policy`) and the protocol's 10 before one.
+  `min(user_limit, mesh_max)` with the welcome's `mesh_max`; `None` / `null` while the
+  welcome named no voice.
 - **Bulk bans and raid triage.** `Community::ban_members` / JS `members.ban(list)` bans up to
   100 members in one `member.ban` (`member_ids`), answering `{banned: [{member_id, ban_id}],
   refused: [{member_id, reason}]}`; `Community::members_joined_after` / JS

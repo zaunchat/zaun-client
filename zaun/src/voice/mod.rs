@@ -138,8 +138,9 @@ pub struct VoiceOptions {
     /// The most revealing `ice_policy` the user agreed to join under on this host
     /// (specification §8.12, "Consent"): ask with [`consent_text`](crate::consent_text) and
     /// remember the answer per host. A host whose policy reveals more is refused with
-    /// [`Error::VoiceConsent`] before any relay or peer is reached. `None` (the default):
-    /// every join is refused so, the first time it names the host's policy.
+    /// [`Error::VoiceConsent`] before `voice.join` is sent (the welcome names the host's
+    /// policy, `CommunityData::voice_policy`). `None` (the default): every join on a host
+    /// with voice is refused so, naming its policy.
     pub consent: Option<IcePolicy>,
 }
 
@@ -343,7 +344,8 @@ impl Client {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&community);
         };
-        // A host whose policy is known already is asked about before it hears of the join.
+        // The welcome named the host's policy: the user is asked before the host hears of the
+        // join. Without one (voice is off there) the host refuses the join.
         let known = self.data(&community).and_then(|c| c.voice_policy);
         if let Some(policy) = known
             && !consent::consented(policy, options.consent)
@@ -364,17 +366,11 @@ impl Client {
                 return Err(e);
             }
         };
-        self.with_cache(|cache| {
-            if let Some(c) = cache.get_mut(&community) {
-                c.voice_policy = Some(joined.ice_policy);
-                c.voice_mesh_max = Some(joined.mesh_max);
-            }
-        });
         let leave = || {
             unroute();
             let _ = self.command(community, None, Leave {});
         };
-        // Nothing has reached a relay or a peer yet.
+        // The policy changed since the welcome: nothing has reached a relay or a peer yet.
         if !consent::consented(joined.ice_policy, options.consent) {
             leave();
             return Err(Error::VoiceConsent(joined.ice_policy));

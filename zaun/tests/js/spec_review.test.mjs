@@ -31,6 +31,7 @@ function fakeRaw() {
     presences: {},
     unread: { [GENERAL]: 7 },
     voice_mesh_max: null,
+    voice_policy: null,
   };
   return {
     calls,
@@ -51,17 +52,20 @@ function fakeRaw() {
   };
 }
 
-test("unread counts and voice capacity come from the cache", () => {
+test("unread counts, voice capacity and the voice policy come from the cache", () => {
   const raw = fakeRaw();
   const c = new Client(raw).community(COMMUNITY);
   assert.equal(c.channel(GENERAL).unread, 7);
   assert.equal(c.channel(LOUNGE).unread, 0);
   assert.equal(c.channel(GENERAL).voiceCapacity, null, "not a voice channel");
-  // Until a join told the host's mesh_max, the largest any host has stands in.
-  assert.equal(c.channel(LOUNGE).voiceCapacity, 10);
-  assert.equal(c.channel(BIG).voiceCapacity, 4);
+  // Until a welcome names the host's voice (or where voice is off) there is no capacity.
+  assert.equal(c.channel(LOUNGE).voiceCapacity, null);
+  assert.equal(c.voicePolicy, null);
   raw.data.voice_mesh_max = 6;
+  raw.data.voice_policy = "relay";
   assert.equal(c.channel(LOUNGE).voiceCapacity, 6, "min(user_limit, mesh_max)");
+  assert.equal(c.channel(BIG).voiceCapacity, 4);
+  assert.equal(c.voicePolicy, "relay");
 });
 
 test("the owner's recovery-key calls reach the raw client by id", async () => {

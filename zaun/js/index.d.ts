@@ -110,6 +110,9 @@ export class Community {
   readonly name: string;
   readonly description: string | null;
   readonly isOwner: boolean;
+  /** The host's voice `ice_policy` from its welcome: ask with `voiceConsentText` before the
+   * first join. `null` while the welcome named no voice (not yet, or voice is off there). */
+  readonly voicePolicy: IcePolicy | null;
   readonly me: Member | null;
   readonly channels: Collection<string, Channel> & {
     create(name: string, options?: { type?: "text" | "announcement" | "voice" | "category"; parent?: Channel | string }): Promise<Channel>;
@@ -715,8 +718,8 @@ export class Channel {
    * viewed (`client.setViewing`), the host sends this one's only as counts and mentions;
    * viewing it reads them and brings this back to 0. */
   readonly unread: number;
-  /** A voice channel's capacity, `min(user_limit, mesh_max)` (10, the largest any host has,
-   * until a join told this host's `mesh_max`); `null` for another kind. */
+  /** A voice channel's capacity, `min(user_limit, mesh_max)` with the host's `mesh_max` from
+   * its welcome; `null` for another kind, or while the welcome named no voice. */
   readonly voiceCapacity: number | null;
   /** Who is in this voice channel now. */
   readonly members: Collection<string, Member>;
@@ -752,7 +755,7 @@ export class Channel {
    * server unless `allowDirect`, and sealed end to end. `consent` is the most revealing
    * `ice_policy` the user agreed to join under on this host (ask with `voiceConsentText`,
    * remember it per host): without it, or under a host that reveals more, this rejects with
-   * code `voice_consent`, `policy` and `question` before any relay or peer is reached. */
+   * code `voice_consent`, `policy` and `question` before the host hears of the join. */
   join(options?: { track?: MediaStreamTrack | null; selfMute?: boolean; selfDeaf?: boolean; allowDirect?: boolean; consent?: IcePolicy }): Promise<VoiceConnection>;
   delete(): Promise<void>;
   /** DM: a direct message, not a community channel. */

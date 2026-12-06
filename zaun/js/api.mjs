@@ -812,11 +812,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get unread() {
       return this.community.data?.unread?.[this.id] ?? 0;
     }
-    /** A voice channel's capacity: its `user_limit` capped by the host's `mesh_max` (the
-     * largest any host has, 10, until a join told it); `null` for another kind. */
+    /** A voice channel's capacity: its `user_limit` capped by the host's `mesh_max` (from
+     * its welcome); `null` for another kind, or while the host's welcome named no voice. */
     get voiceCapacity() {
       if (!this.isVoice()) return null;
-      const mesh = this.community.data?.voice_mesh_max ?? 10;
+      const mesh = this.community.data?.voice_mesh_max;
+      if (mesh == null) return null;
       const limit = this.data?.user_limit;
       return limit == null ? mesh : Math.min(limit, mesh);
     }
@@ -924,9 +925,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     /** Joins this voice channel; see VoiceConnection. `options`: `{ track, selfMute,
      * selfDeaf, allowDirect, consent }` (`track` in browsers; Node.js and Bun send with `play`
      * or `sendAudio`). `consent` is the most revealing `ice_policy` (`"relay"`, `"all"`,
-     * `"direct"`) the user agreed to join under on this host: without it, or under a host
-     * that reveals more, the join rejects with code `voice_consent`, its `policy` and the
-     * `question` to ask (specification §8.12); ask, then join again with that `consent`. */
+     * `"direct"`) the user agreed to join under on this host (`community.voicePolicy`, from
+     * its welcome): without it, or under a host that reveals more, the join rejects with code
+     * `voice_consent`, its `policy` and the `question` to ask, before the host hears of it
+     * (specification §8.12); ask, then join again with that `consent`. */
     async join(options = {}) {
       if (!this.isVoice()) throw new ZaunError({ code: "voice", detail: "not a voice channel" });
       await prepareVoice();
@@ -1025,6 +1027,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     get isOwner() {
       return this.data?.is_owner ?? false;
+    }
+    /** The host's voice `ice_policy` (`"relay"`, `"all"`, `"direct"`) from its welcome: ask the
+     * user with `voiceConsentText` before the first join. `null` while the host's welcome
+     * named no voice (not heard yet, or voice is off there). */
+    get voicePolicy() {
+      return this.data?.voice_policy ?? null;
     }
     /** This client as a member. */
     get me() {
