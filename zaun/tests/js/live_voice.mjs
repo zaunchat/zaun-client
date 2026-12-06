@@ -35,10 +35,10 @@ const frame = (text) => new Uint8Array([TOC, ...new TextEncoder().encode(text)])
 const text = (f) => new TextDecoder().decode(f.subarray(1));
 
 try {
-  const client = await Client.start({ name: "Node", key: "zaun-client-live-test-only", relays: [smp], commandTimeout: 30000 });
+  const client = await Client.start({ allChannels: true, name: "Node", key: "zaun-client-live-test-only", relays: [smp], commandTimeout: 30000 });
   const community = await client.join(link, "Node member");
   say(`me ${community.me.id}`);
-  const voice = await community.channel(lounge).join();
+  const voice = await community.channel(lounge).join({ consent: "direct" });
   const heard = new Map();
   voice.on("audio", ({ member, frame: f }) => {
     if (!text(f).startsWith("native frame")) throw new Error("a frame did not open to what was sent");

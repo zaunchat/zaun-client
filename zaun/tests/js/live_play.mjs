@@ -28,10 +28,10 @@ const hear = async (want) => {
 const marker = (n) => new Uint8Array([0xfc, ...new TextEncoder().encode(`zaun marker ${n}`)]);
 
 try {
-  const client = await Client.start({ name: "Node", key: "zaun-client-live-test-only", relays: [smp], commandTimeout: 30000 });
+  const client = await Client.start({ allChannels: true, name: "Node", key: "zaun-client-live-test-only", relays: [smp], commandTimeout: 30000 });
   const community = await client.join(link, "Node player");
   say(`me ${community.me.id}`);
-  const voice = await community.channel(lounge).join();
+  const voice = await community.channel(lounge).join({ consent: "direct" });
   voice.on("warning", ({ detail }) => process.stderr.write(`voice warning: ${detail}\n`));
   say("in voice");
 

@@ -75,7 +75,8 @@ tiers. No compatibility with 0.7.0 communities: their ids no longer verify, and 
   `recover_root` (`recoverRoot`) rotates the root to it, from the text or the held key,
   re-signs the delegation, publishes the next revision (a later one on
   `CONFLICT{stale_revision}`) and keeps a fresh recovery key. Both new keys are staged
-  before the publish goes out, so a crash after the host took it loses neither. A thief
+  before the publish goes out, so a crash after the host took it loses neither, and a retry
+  before the host is heard from again rotates to the same staged next key. A thief
   with only the root key can no longer keep the community.
 - **Export approval** (specification §4.10): `Community::approve_export` (JS
   `approveExport`) signs the manifest hash `zaun-host export` printed with the root key, for

@@ -121,3 +121,36 @@ fn a_rotation_the_host_shows_after_its_answer_was_lost_is_kept_from_its_staged_k
     );
     client.close();
 }
+
+#[test]
+fn a_retry_before_the_host_settled_a_rotation_keeps_its_staged_next_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let client = offline_client(&dir.path().join("client"));
+    let (mut d, _events) = driver(&client, &store);
+    let (root, recovery) = (
+        SecretKey::generate().unwrap(),
+        SecretKey::generate().unwrap(),
+    );
+    let g = genesis(&root, &recovery);
+    let c = g.community_id();
+    let (desc, deleg) = (g.descriptor.to_json(), g.delegation.to_json());
+    owner_link(
+        &mut d,
+        validate_pair(&c, &desc, &deleg, &[], None, 2).unwrap(),
+    );
+    let s = Store::new(&store);
+
+    // The first try stages its keys (its publish cannot go out here: no welcome yet).
+    let (tx, rx) = bounded(1);
+    d.recover_root(c, SecretKey::from_bytes(recovery.expose_secret()), tx);
+    assert!(rx.try_recv().unwrap().is_err());
+    let next = s.load_key(&c, STAGED_RECOVERY).unwrap().public_key();
+
+    // The host may have taken it: a retry rotates to the same next key, never a new one.
+    let (tx, rx) = bounded(1);
+    d.recover_root(c, recovery, tx);
+    assert!(rx.try_recv().unwrap().is_err());
+    assert_eq!(s.load_key(&c, STAGED_RECOVERY).unwrap().public_key(), next);
+    client.close();
+}

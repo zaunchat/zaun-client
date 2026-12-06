@@ -46,7 +46,7 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
     for relay in relays(smp) {
         b = b.relay(&relay);
     }
-    b.log(timed_log(name)).start().unwrap()
+    b.log(timed_log(name)).all_channels(true).start().unwrap()
 }
 
 /// With `ZAUN_LIVE_TIMING` and `LIVE_DIR` set, the SimpleX log of client `name` goes to
@@ -330,6 +330,7 @@ fn files_client(dir: &Path, name: &str, smp: &str, xftp: &str) -> Client {
         .relay(xftp)
         .log(std::io::sink())
         .transfer_timeout(Duration::from_secs(120))
+        .all_channels(true)
         .start()
         .unwrap()
 }

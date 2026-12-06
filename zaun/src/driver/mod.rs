@@ -32,6 +32,7 @@ mod resync;
 #[cfg(test)]
 mod resync_tests;
 mod run;
+mod staged;
 mod state;
 mod typing;
 mod unread;

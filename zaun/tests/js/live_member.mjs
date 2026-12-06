@@ -43,7 +43,7 @@ const event = (client, name, test, ms, what) =>
   );
 
 const start = (more) =>
-  Client.start({ name: "Node", key, relays: [smp, xftp], commandTimeout: 30000, ...more });
+  Client.start({ allChannels: true, name: "Node", key, relays: [smp, xftp], commandTimeout: 30000, ...more });
 
 // Join, post, hear the owner's reply.
 let client = await start({});

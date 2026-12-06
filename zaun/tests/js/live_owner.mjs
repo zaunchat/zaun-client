@@ -32,7 +32,7 @@ const event = (client, name, test, ms, what) =>
     ms,
     what,
   );
-const start = (more) => Client.start({ name: "Node owner", key, relays: [smp], ...more });
+const start = (more) => Client.start({ allChannels: true, name: "Node owner", key, relays: [smp], ...more });
 const keep = (client) => client.on("change", () => fs.writeFileSync(file, client.save()));
 
 let client = await start({});

@@ -23,7 +23,9 @@ pub(crate) struct Early(BTreeMap<ChannelId, BTreeSet<u64>>);
 
 impl Early {
     /// Event `seq` of `channel` arrives while the cursor is at `cursor`: whether it was
-    /// reported already (it came early and now comes again, in order).
+    /// reported already (it came early and now comes again, in order). The session hands
+    /// over a whole frame or page at once, so the cursor may already be past `seq`: what is
+    /// forgotten is only what this event passed.
     pub(crate) fn seen(&mut self, channel: ChannelId, seq: u64, cursor: u64) -> bool {
         let set = self.0.entry(channel).or_default();
         let again = if seq > cursor {
@@ -33,9 +35,10 @@ impl Early {
             }
             false
         } else {
-            set.remove(&seq)
+            let again = set.remove(&seq);
+            set.retain(|s| *s > seq);
+            again
         };
-        set.retain(|s| *s > cursor);
         if set.is_empty() {
             self.0.remove(&channel);
         }
@@ -94,8 +97,9 @@ mod tests {
         let mut e = Early::default();
         // A mention at 12 while the cursor is at 7 (not viewed): reported.
         assert!(!e.seen(GENERAL, 12, 7));
-        // Viewing reads 8..=12 from the cursor: 8 is new, 12 was reported.
-        assert!(!e.seen(GENERAL, 8, 8));
+        // Viewing reads 8..=12 from the cursor in one page: the cursor is at 12 before the
+        // first of them is handled. 8 is new, 12 was reported.
+        assert!(!e.seen(GENERAL, 8, 12));
         assert!(e.seen(GENERAL, 12, 12));
         assert!(e.0.is_empty(), "nothing kept once the cursor passed it");
         // In order from the start: nothing is ever held back.

@@ -59,6 +59,7 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
         .relay(smp)
         .join_timeout(Duration::from_secs(90))
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap()
 }

@@ -44,7 +44,7 @@ const steps = {
   // come in and open, through the TURN relay only.
   async voice({ tunnel, smp, link, lounge, transform }) {
     if (transform) globalThis.ZAUN_VOICE_TRANSFORM = transform;
-    const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
+    const client = await Client.start({ allChannels: true, name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
     const community = await client.join(link, "Browser member");
     say(`me ${community.me.id}`);
     const ctx = new AudioContext();
@@ -52,7 +52,7 @@ const steps = {
     const out = ctx.createMediaStreamDestination();
     tone.connect(out);
     tone.start();
-    const voice = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0] });
+    const voice = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0], consent: "direct" });
     const connected = new Set();
     voice.on("connected", ({ member }) => connected.add(member.id));
     voice.on("track", ({ stream }) => {
@@ -89,7 +89,7 @@ const steps = {
     say(`left refused ${refused}`);
 
     await hear("rejoin");
-    const again = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0] });
+    const again = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0], consent: "direct" });
     await until(() => again.stats().received > 25, 30000, "media after rejoining");
     say("flowing again");
 
@@ -104,7 +104,7 @@ const steps = {
   // goes out to both, and the frames that open here are counted while the test lets only one
   // of them speak at a time.
   async mixed({ tunnel, smp, link, lounge }) {
-    const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
+    const client = await Client.start({ allChannels: true, name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
     const community = await client.join(link, "Browser member");
     say(`me ${community.me.id}`);
     const ctx = new AudioContext();
@@ -112,7 +112,7 @@ const steps = {
     const out = ctx.createMediaStreamDestination();
     tone.connect(out);
     tone.start();
-    const voice = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0] });
+    const voice = await community.channel(lounge).join({ track: out.stream.getAudioTracks()[0], consent: "direct" });
     const connected = new Set();
     voice.on("connected", ({ member }) => connected.add(member.id));
     voice.on("track", ({ stream }) => {
@@ -146,11 +146,11 @@ const steps = {
 
   // A host whose TURN relay refuses the credential: the join fails and says nothing of it.
   async refused({ tunnel, smp, link, lounge }) {
-    const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
+    const client = await Client.start({ allChannels: true, name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
     const community = await client.join(link, "Browser member");
     say(`me ${community.me.id}`);
     try {
-      await community.channel(lounge).join();
+      await community.channel(lounge).join({ consent: "direct" });
       say("joined anyway");
     } catch (e) {
       say(`refused ${e.code} ${e.message}`);
@@ -177,7 +177,7 @@ const steps = {
     pc.close();
   },
   async member({ tunnel, smp, link, channel, owner }) {
-    const client = await Client.start({ name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
+    const client = await Client.start({ allChannels: true, name: "Browser", key: "zaun-client-live-test-only", tunnel, relays: [smp] });
     const community = await client.join(link, "Browser member");
     say(`joined ${community.id}`);
     const sent = await community.channel(channel).send("hello from the browser");

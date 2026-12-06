@@ -35,6 +35,7 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
         .key("zaun-client-live-test-only")
         .relay(smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap()
 }

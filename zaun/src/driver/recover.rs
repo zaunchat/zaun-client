@@ -2,7 +2,8 @@
 //! next root key, which signs the rotation, the next descriptor revision and the current
 //! delegation again, and gets a fresh recovery key. The same rotation recovers a lost or stolen
 //! root key and replaces one for any other reason. Both new keys are staged before the publish
-//! goes out, so a crash after the host took it loses neither.
+//! goes out, so a crash after the host took it loses neither, and a retry before the host is
+//! heard from again rotates to the same staged next key.
 
 use crossbeam_channel::Sender;
 use zaun_community_protocol::client::Response;
@@ -17,6 +18,7 @@ use zaun_community_protocol::signed::{
 };
 
 use super::run::Driver;
+use super::staged::restaged;
 use super::state::Waiter;
 use crate::error::{Error, Result, refused};
 use crate::event::Event;
@@ -78,24 +80,29 @@ impl Driver {
             )));
             return;
         }
-        let rotated = match owner::rotate_root(&base, &recovery, now) {
+        // A rotation staged before and not settled (its answer lost, the host not heard
+        // from since) commits to the staged next key: rotate to the same one again, so that
+        // key is never replaced while the host may hold it.
+        let rotated = match self.staged_next(community, &recovery) {
+            Ok(Some(next)) => restaged(&base, &recovery, next, now),
+            Ok(None) => owner::rotate_root(&base, &recovery, now)
+                .map_err(|e| Error::Protocol(e.to_string()))
+                .and_then(|r| {
+                    self.store
+                        .put_private(&community, STAGED_ROOT, recovery.expose_secret())?;
+                    let fresh = r.recovery.expose_secret();
+                    self.store.put_private(&community, STAGED_RECOVERY, fresh)?;
+                    Ok(r)
+                }),
+            Err(e) => Err(e),
+        };
+        let rotated = match rotated {
             Ok(r) => r,
             Err(e) => {
-                let _ = reply.send(Err(Error::Protocol(e.to_string())));
+                let _ = reply.send(Err(e));
                 return;
             }
         };
-        let staged = self
-            .store
-            .put_private(&community, STAGED_ROOT, recovery.expose_secret())
-            .and_then(|()| {
-                let fresh = rotated.recovery.expose_secret();
-                self.store.put_private(&community, STAGED_RECOVERY, fresh)
-            });
-        if let Err(e) = staged {
-            let _ = reply.send(Err(e));
-            return;
-        }
         let r = Recovering {
             community,
             recovery,
@@ -171,6 +178,25 @@ impl Driver {
         let done = self.commit(r.community);
         self.adopt(friend, &r);
         let _ = r.reply.send(done.map(|()| published.revision));
+    }
+
+    /// The next recovery key of a rotation to `recovery` staged before and not settled;
+    /// `None` when none is staged. A rotation staged to another key is refused: its next key
+    /// may be the only one the host's descriptor commits to.
+    fn staged_next(
+        &self,
+        community: CommunityId,
+        recovery: &SecretKey,
+    ) -> Result<Option<SecretKey>> {
+        let Ok(root) = self.store.load_key(&community, STAGED_ROOT) else {
+            return Ok(None);
+        };
+        if root.public_key() != recovery.public_key() {
+            return Err(Error::Protocol(
+                "another rotation is staged and not settled; reconnect, then try again".into(),
+            ));
+        }
+        self.store.load_key(&community, STAGED_RECOVERY).map(Some)
     }
 
     /// Whether the staged keys are those of the descriptor the host now shows: a rotation

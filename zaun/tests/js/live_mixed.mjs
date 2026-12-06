@@ -34,10 +34,10 @@ const until = async (test, ms, what) => {
 const frame = (text) => new Uint8Array([0xfc, ...new TextEncoder().encode(text)]);
 
 try {
-  const client = await Client.start({ name: "Node", key: "zaun-client-live-test-only", relays: [smp], commandTimeout: 30000 });
+  const client = await Client.start({ allChannels: true, name: "Node", key: "zaun-client-live-test-only", relays: [smp], commandTimeout: 30000 });
   const community = await client.join(link, "Node member");
   say(`me ${community.me.id}`);
-  const voice = await community.channel(lounge).join();
+  const voice = await community.channel(lounge).join({ consent: "direct" });
   const heard = new Map();
   let wrong = 0;
   voice.on("audio", ({ member, frame: f }) => {

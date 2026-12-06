@@ -77,6 +77,7 @@ fn a_node_member_over_wasm_talks_with_a_native_owner_through_a_real_host() {
         .relay(&xftp)
         .transfer_timeout(Duration::from_secs(120))
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let id = owner
@@ -216,6 +217,7 @@ fn a_node_owner_over_wasm_creates_a_community_and_a_native_member_joins() {
         .key("zaun-client-live-test-only")
         .relay(&smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let community = member.join(link, "Native member").unwrap();
@@ -341,6 +343,7 @@ fn a_node_member_talks_in_voice_through_the_turn_relay_only() {
         .key("zaun-client-live-test-only")
         .relay(&smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let id = owner
@@ -360,6 +363,7 @@ fn a_node_member_talks_in_voice_through_the_turn_relay_only() {
         .key("zaun-client-live-test-only")
         .relay(&smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let invite = owner.community(id).create_invite(0, None).unwrap();
@@ -633,6 +637,7 @@ fn a_node_member_plays_an_ogg_opus_file_and_a_native_member_hears_every_packet()
         .key("zaun-client-live-test-only")
         .relay(&smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let id = owner

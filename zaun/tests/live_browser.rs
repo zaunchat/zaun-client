@@ -109,6 +109,7 @@ fn owner_and_host(
         .key("zaun-client-live-test-only")
         .relay(smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let id = owner
@@ -162,6 +163,7 @@ fn member(dir: &Path, name: &str, smp: &str, owner: &Client, id: CommunityId) ->
         .key("zaun-client-live-test-only")
         .relay(smp)
         .log(std::io::sink())
+        .all_channels(true)
         .start()
         .unwrap();
     let link = owner.community(id).create_invite(0, None).unwrap();
