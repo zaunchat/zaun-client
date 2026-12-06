@@ -2,13 +2,15 @@
 //! the community root key (both mode 0600, never overwritten), and `state.json`, which holds no
 //! secret: the host, the SimpleX friend id, the binding, the stream cursors and the pinned
 //! member key hashes. `pair.json` beside it keeps the verified signed descriptor and delegation
-//! (public), so a reconnect's welcome can leave them out (specification §6.2).
+//! (public), so a reconnect's welcome can leave them out (specification §6.2), and the root
+//! rotation chain they verified with, so a later descriptor that embeds only its own newest
+//! rotation still verifies (§4.6).
 
 use serde::{Deserialize, Serialize};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId};
 use zaun_community_protocol::json::SignedJson;
 use zaun_community_protocol::keys::PublicKey;
-use zaun_community_protocol::signed::{AcceptedState, DelegationRef};
+use zaun_community_protocol::signed::{AcceptedState, DelegationRef, SignedRootRotation};
 
 use crate::pins::PinMap;
 
@@ -42,6 +44,10 @@ pub(crate) struct Saved {
 pub(crate) struct SavedPair {
     pub(crate) descriptor: SignedJson,
     pub(crate) delegation: SignedJson,
+    /// The root rotations from the genesis key that verified them (`ValidPair::chain`); empty
+    /// for a community never rotated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) rotations: Vec<SignedRootRotation>,
 }
 
 /// [`AcceptedState`] as saved: hashes and counters, nothing secret.
@@ -476,6 +482,56 @@ mod tests {
         fs::write(dir.join("state.json"), serde_json::to_vec(&v).unwrap()).unwrap();
         let old = store.load_all().pop().unwrap();
         assert_eq!((old.accepted, old.moving), (None, None));
+    }
+
+    #[test]
+    fn the_rotation_chain_is_kept_with_the_pair_and_an_older_pair_still_loads() {
+        use zaun_community_protocol::client::owner::{self, DescriptorContent, HostInfo};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path());
+        let (root, next) = (
+            SecretKey::generate().unwrap(),
+            SecretKey::generate().unwrap(),
+        );
+        let owner_key = SecretKey::generate().unwrap().public_key();
+        let host = HostInfo::new(
+            SecretKey::generate().unwrap().public_key(),
+            vec!["simplex:/contact#/?v=2".into()],
+        );
+        let g = owner::genesis(
+            &root,
+            &owner_key,
+            DescriptorContent::new("Rotated"),
+            &host,
+            1,
+        )
+        .unwrap();
+        let rotation = owner::rotate_root(g.descriptor.object(), &root, &next, 2).unwrap();
+        let community = g.community_id();
+        let pair = SavedPair {
+            descriptor: g.descriptor.to_json(),
+            delegation: g.delegation.to_json(),
+            rotations: vec![rotation],
+        };
+        store.save_pair(&community, &pair).unwrap();
+        assert_eq!(
+            Store::new(tmp.path()).load_pair(&community),
+            Some(pair.clone())
+        );
+
+        // A pair.json written before the chain was kept has no `rotations`.
+        let path = tmp
+            .path()
+            .join("zaun")
+            .join(community.to_b64())
+            .join("pair.json");
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(v.as_object_mut().unwrap().remove("rotations").is_some());
+        fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let old = store.load_pair(&community).unwrap();
+        assert!(old.rotations.is_empty());
+        assert_eq!(old.descriptor, pair.descriptor);
     }
 
     #[test]

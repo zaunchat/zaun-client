@@ -75,6 +75,15 @@ reaches only peers on this release or later; nothing else asked of the host chan
   shows offline until it is set again. It still waits for the host's 3 s window, which
   outlives the hello. A client that never sets a presence shows offline.
 
+#### Fixed
+
+- The root rotation chain a welcome verified is kept in `pair.json` beside the descriptor and
+  delegation, and handed back to the session after a restart and to a move's new host. A
+  descriptor embeds only its own newest rotation, so a community whose root rotated twice
+  could not be verified again after a restart (`ChainIncomplete`). A descriptor update that
+  names a new host is now checked against that chain too. An older `pair.json` without it
+  still loads and is rewritten with the chain at the next welcome.
+
 ### zaun-client 0.6.2 (zaun-v0.6.2, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.1)
 
 Nothing new is asked of the host. The fix is in simplex-client, which the `zaun` crate (and

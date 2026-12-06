@@ -16,7 +16,9 @@ use zaun_community_protocol::crypto::{self, SecretKey};
 use zaun_community_protocol::event::DescriptorUpdated;
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId};
 use zaun_community_protocol::keys::PublicKey;
-use zaun_community_protocol::signed::{AcceptedState, ValidPair, validate_pair};
+use zaun_community_protocol::signed::{
+    AcceptedState, SignedRootRotation, ValidPair, validate_pair,
+};
 
 use super::connect::{fail_waiters, session};
 use super::run::Driver;
@@ -104,7 +106,14 @@ impl Driver {
         ) else {
             return;
         };
-        match member::moved(&community, update, &[], &accepted, current, now) {
+        // The chain the current pair verified with; the update may embed the next rotation.
+        let chain = link
+            .pair
+            .as_deref()
+            .or_else(|| link.session.community())
+            .map(|p| p.chain().links().to_vec())
+            .unwrap_or_default();
+        match member::moved(&community, update, &chain, &accepted, current, now) {
             Err(e) => self.emit(Event::Warning(format!("refused a descriptor update: {e}"))),
             Ok(None) => {}
             Ok(Some(moved)) => {
@@ -253,7 +262,7 @@ impl Driver {
                 Some(friend) => {
                     // The connection stays; a fresh session asks again (the host may have
                     // imported the community since).
-                    let s = move_session(community, mv);
+                    let s = move_session(community, mv, rotations(&self.store, community));
                     if let Some(mut link) = self.links.remove(&friend) {
                         link.session = s;
                         link.purpose = Some(Purpose::Move(community));
@@ -292,7 +301,7 @@ impl Driver {
             return;
         }
         mv.friend = Some(friend);
-        let s = move_session(community, mv);
+        let s = move_session(community, mv, rotations(&self.store, community));
         let mut link = Link::new(friend, s, Some(Purpose::Move(community)));
         link.deadline_ms = Some(deadline_ms);
         self.hello(&mut link);
@@ -598,13 +607,27 @@ impl Driver {
 }
 
 /// A session for the new host: its key pinned, the community named, the accepted state as
-/// the anti-rollback floor, and no binding yet (`migration.reauth` makes it).
-fn move_session(community: CommunityId, mv: &Move) -> zaun_community_protocol::client::Session {
+/// the anti-rollback floor, the rotation chain known so far, and no binding yet
+/// (`migration.reauth` makes it).
+fn move_session(
+    community: CommunityId,
+    mv: &Move,
+    rotations: Vec<SignedRootRotation>,
+) -> zaun_community_protocol::client::Session {
     let accepted = mv.accepted.clone();
     session(ExpectedHost::Key(mv.host_key.clone()), |c| {
         c.community_id = Some(community);
         c.accepted = accepted;
+        c.rotations = rotations;
     })
+}
+
+/// The rotation chain saved with the community's pair (none when it never rotated).
+fn rotations(store: &crate::store::Store, community: CommunityId) -> Vec<SignedRootRotation> {
+    store
+        .load_pair(&community)
+        .map(|p| p.rotations)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

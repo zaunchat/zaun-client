@@ -364,16 +364,18 @@ impl Driver {
         let (Some(community), Some(pair)) = (link.community, link.pair.as_deref()) else {
             return;
         };
-        let hash = pair.state().descriptor_hash;
-        if link.pair_saved == Some(hash) {
+        let rotations = pair.chain().links();
+        let key = (pair.state().descriptor_hash, rotations.len());
+        if link.pair_saved == Some(key) {
             return;
         }
         let saved = SavedPair {
             descriptor: pair.descriptor().to_json(),
             delegation: pair.delegation().to_json(),
+            rotations: rotations.to_vec(),
         };
         match self.store.save_pair(&community, &saved) {
-            Ok(()) => link.pair_saved = Some(hash),
+            Ok(()) => link.pair_saved = Some(key),
             Err(e) => self.emit(Event::Warning(e.to_string())),
         }
     }

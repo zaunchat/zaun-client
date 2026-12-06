@@ -281,8 +281,9 @@ pub(crate) struct Link {
     pub(crate) accepted: Option<AcceptedState>,
     /// The newest verified descriptor and delegation (the welcome's, or the genesis).
     pub(crate) pair: Option<Box<ValidPair>>,
-    /// The descriptor hash of the pair in `pair.json`, so an unchanged pair is not written again.
-    pub(crate) pair_saved: Option<[u8; 32]>,
+    /// The descriptor hash and rotation count of the pair in `pair.json`, so an unchanged pair
+    /// is not written again (a chain a welcome completed is).
+    pub(crate) pair_saved: Option<([u8; 32], usize)>,
     /// The snapshot was asked for right behind `invite.redeem` (the host runs one connection's
     /// commands in order), so the binding does not ask again; cleared when one of those parts
     /// is answered before the binding, which then asks.

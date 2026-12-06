@@ -37,14 +37,18 @@ impl Driver {
                 member_id: saved.member_id,
             };
             let pair = self.store.load_pair(&saved.community_id);
-            let pair_saved = pair
-                .as_ref()
-                .map(|p| zaun_community_protocol::crypto::content_hash(&p.descriptor.bytes));
+            let pair_saved = pair.as_ref().map(|p| {
+                let hash = zaun_community_protocol::crypto::content_hash(&p.descriptor.bytes);
+                (hash, p.rotations.len())
+            });
             let mut s = session(ExpectedHost::Id(saved.host_id), |c| {
                 c.community_id = Some(saved.community_id);
                 c.binding = Some(binding);
                 c.accepted = saved.accepted.as_ref().map(SavedAccepted::state);
-                c.held_pair = pair.map(|p| (p.descriptor, p.delegation));
+                if let Some(p) = pair {
+                    c.rotations = p.rotations;
+                    c.held_pair = Some((p.descriptor, p.delegation));
+                }
             });
             s.cursors_mut().set_member(saved.member_seq);
             for (channel, seq) in &saved.channel_seqs {
