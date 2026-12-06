@@ -60,7 +60,16 @@ pub fn cb_authenticate(
     nonce: &CbNonce,
     msg: &[u8],
 ) -> Result<[u8; CB_AUTHENTICATOR_LEN], CryptoError> {
-    let boxed = cb_encrypt_no_pad(&dh(k, pk)?, nonce, &sha512(msg))?;
+    cb_authenticate_with(&dh(k, pk)?, nonce, msg)
+}
+
+/// `cbAuthenticate` with the DH secret already worked out.
+pub fn cb_authenticate_with(
+    secret: &DhSecret,
+    nonce: &CbNonce,
+    msg: &[u8],
+) -> Result<[u8; CB_AUTHENTICATOR_LEN], CryptoError> {
+    let boxed = cb_encrypt_no_pad(secret, nonce, &sha512(msg))?;
     boxed.try_into().map_err(|_| CryptoError::InvalidMsg)
 }
 

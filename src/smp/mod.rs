@@ -3,6 +3,7 @@
 
 mod address;
 mod auth;
+mod auth_secrets;
 mod block;
 mod clock;
 mod commands;
@@ -39,6 +40,7 @@ pub(crate) mod tests;
 
 pub use address::{DEFAULT_PORT, SmpServer};
 pub use auth::Authorizer;
+pub use auth_secrets::AuthSecrets;
 pub use block::{RcvBlocks, SndBlocks, block_ciphers, max_payload};
 pub use clock::{Clock, SystemClock, system_wall_clock};
 pub use commands::{Command, NewQueue};

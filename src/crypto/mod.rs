@@ -27,8 +27,8 @@ pub use aes_gcm16::{
 };
 pub use alg::Alg;
 pub use cbox::{
-    CB_AUTHENTICATOR_LEN, cb_authenticate, cb_decrypt, cb_decrypt_no_pad, cb_encrypt,
-    cb_encrypt_no_pad, cb_verify,
+    CB_AUTHENTICATOR_LEN, cb_authenticate, cb_authenticate_with, cb_decrypt, cb_decrypt_no_pad,
+    cb_encrypt, cb_encrypt_no_pad, cb_verify,
 };
 pub use der::{decode_private_der, decode_public_der, encode_private_der, encode_public_der};
 pub use error::CryptoError;

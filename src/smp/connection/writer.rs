@@ -6,6 +6,7 @@ use crossbeam_channel::{Receiver, select};
 
 use crate::crypto::{PublicKey, random_vec};
 use crate::smp::auth::Authorizer;
+use crate::smp::auth_secrets::AuthSecrets;
 use crate::smp::block::{SndBlocks, max_payload};
 use crate::smp::commands::Command;
 use crate::smp::error::SmpError;
@@ -27,6 +28,7 @@ pub struct Out {
     pub version: u16,
     pub session_id: Vec<u8>,
     pub server_key: PublicKey,
+    pub auth: AuthSecrets,
 }
 
 fn ms(d: Duration) -> u64 {
@@ -185,7 +187,7 @@ fn send(sh: &Shared, out: &mut Out, batch: Vec<Prepared>) -> Result<(), SmpError
         .try_for_each(|p| out.snd.write(&mut *out.writer, p))
 }
 
-fn prepare(sh: &Shared, out: &Out, p: &Prepared) -> Result<(Vec<u8>, Vec<u8>), SmpError> {
+fn prepare(sh: &Shared, out: &mut Out, p: &Prepared) -> Result<(Vec<u8>, Vec<u8>), SmpError> {
     let r = &p.request;
     let corr = match &r.corr_id {
         Some(c) => c.clone(),
@@ -196,7 +198,13 @@ fn prepare(sh: &Shared, out: &Out, p: &Prepared) -> Result<(Vec<u8>, Vec<u8>), S
         session_id: &out.session_id,
         server_key: &out.server_key,
     };
-    let authenticator = auth.authenticate(r.auth_key.as_ref(), &corr, &r.entity_id, &command)?;
+    let authenticator = auth.authenticate_with(
+        Some(&mut out.auth),
+        r.auth_key.as_ref(),
+        &corr,
+        &r.entity_id,
+        &command,
+    )?;
     let t = encode_transmission(out.version, &authenticator, &corr, &r.entity_id, &command)?;
     let now = sh.clock.now_ms();
     let entry = Entry {

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, select};
 
+use crate::smp::auth_secrets::AuthSecrets;
 use crate::smp::error::SmpError;
 use crate::smp::events::{SessionInfo, SmpEventKind};
 use crate::smp::transport::{Connector, Wire};
@@ -85,6 +86,7 @@ fn session(sh: &Arc<Shared>, wire: Wire, ch: &Channels, epoch: u64) -> SmpError 
         version: s.version,
         session_id: s.session_id,
         server_key: s.server_key,
+        auth: AuthSecrets::default(),
     };
     let why = writer::run(sh, &ch.cmd_rx, &ch.ctl_rx, epoch, &mut out);
     sh.close_link();
