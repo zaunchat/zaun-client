@@ -37,10 +37,10 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
   unexpected group event is logged by its kind, not its contents, and "not a chat relay
   address" no longer repeats the address.
 
-### zaun-client (unreleased, since zaun-v0.6.2)
+### zaun-client 0.7.0 (zaun-v0.7.0, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.2)
 
-Built on zaun-community's audit fixes (the zaun-host 0.4.3 line, with the `registry` branch's
-protocol crate), and needs a host on them: `signal.presence` comes as a list, which an older
+Built on zaun-host 0.5.0 (zaun-community's `registry` branch at b1e9208: 0.5.0 with the bot
+registry) and the simplex-client changes above, and needs zaun-host 0.5.0 or later: `signal.presence` comes as a list, which an older
 host does not send (its one-member body is no longer read), and sealed `voice.signal` data is
 larger than an older host's 8 192-byte limit. Voice peers must be on this release or later.
 
