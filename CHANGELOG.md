@@ -37,6 +37,36 @@ code that builds a `Config` literal must set them (`true` and `None` keep today'
   unexpected group event is logged by its kind, not its contents, and "not a chat relay
   address" no longer repeats the address.
 
+### zaun-client (unreleased, since zaun-v0.6.2)
+
+Built on zaun-community's audit fixes (zaun-host 0.4.3's protocol, with the `registry`
+branch's protocol crate). Voice signals are sealed end to end in a new wire format, so a stay
+reaches only peers on this release or later; nothing else asked of the host changes.
+
+#### Changed
+
+- **Voice signalling is sealed end to end** (ADR-0018 §6). `voice.signal` `data` is sealed with
+  HPKE to the target's key package and signed by this member's key, so the host never reads
+  SDP or ICE candidates; a peer's signal must open under its verified key package, and a
+  replayed one is dropped silently. A payload is at most 8 192 bytes (12 712 sealed); a
+  larger one is not sent (a `warning`). Signals that come before their sender's `voice.joined`
+  are kept sealed and opened once its key package is verified. In WebAssembly a signal is
+  sealed before it is handed to the host, so each route's counter goes out in order. Older
+  clients cannot open these signals, nor send ones this client opens.
+- **Deafened peers get no keys.** A peer that is deafened (by itself or a moderator) is
+  wrapped no epoch and sent no frame; undeafening puts it into the next epoch. A deafened
+  stay installs no peer's keys and does not say it has any. Hosted bots always show
+  `self_deaf: true`, so they never hold a member's media keys. `set_self` / JS
+  `voice.setSelf(null, false)` undeafens locally before telling the host, so the keys peers
+  send for it are kept.
+- A peer that is server-muted or has `can_speak: false` is not played: its frames are dropped
+  before they are opened, natively and in WebAssembly.
+- Native voice tries at most 16 of a peer's candidates per connection (SDP and trickled
+  together); the rest are dropped from its SDP.
+- `voice.keys` epochs are `u32` on the wire (`voice.keys` command and event).
+- `voice.join` is no longer replayed from the host's idempotency record: a retry joins again
+  and replaces a live stay.
+
 ### zaun-client 0.6.2 (zaun-v0.6.2, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.1)
 
 Nothing new is asked of the host. The fix is in simplex-client, which the `zaun` crate (and

@@ -262,10 +262,16 @@ impl VoiceInner {
         self.relay_signal(session, to, &signal);
     }
 
-    /// Sends `signal` to `to`'s voice session through the host.
+    /// Sends `signal` to `to`'s voice session through the host, sealed here and now: each
+    /// route's counter must go out in the order it was taken.
     fn relay_signal(self: &Rc<Self>, session: VoiceSessionId, to: MemberId, signal: &Signal) {
-        let Some(data) = signal.encode() else {
-            return self.warn("a signal was too large to send");
+        let sealed = match self.stay.try_borrow_mut() {
+            Ok(mut stay) => stay.seal_signal(&session, signal),
+            Err(_) => Err("a signal could not be sealed (the stay is busy)".to_owned()),
+        };
+        let data = match sealed {
+            Ok(data) => data,
+            Err(why) => return self.warn(&why),
         };
         let me = Rc::clone(self);
         wasm_bindgen_futures::spawn_local(async move {
@@ -303,7 +309,9 @@ impl VoiceInner {
         }
         let session: VoiceSessionId = serde_json::from_value(session.into()).ok()?;
         let mut stay = self.stay.try_borrow_mut().ok()?;
-        if stay.deafened() {
+        // Not played (deafened here, or server-muted or without SPEAK there): dropped
+        // before it is opened, uncounted.
+        if !stay.plays(&session) {
             return None;
         }
         match stay.open(&session, data) {
@@ -516,6 +524,15 @@ impl WebVoice {
                 self_mute: mute,
                 self_deaf: deaf,
             };
+            // Undeafened before the host hears it: peers rekey for this stay once it
+            // announces the change, and keys that came while it was still deafened would be
+            // dropped. (Refused, the host still lists it deafened, so no peer wraps it
+            // anything.)
+            if deaf == Some(false)
+                && let Ok(mut stay) = inner.stay.try_borrow_mut()
+            {
+                stay.set_self(None, Some(false));
+            }
             shared.command(inner.community, None, body).await?;
             if let Ok(mut stay) = inner.stay.try_borrow_mut() {
                 stay.set_self(mute, deaf);
@@ -649,7 +666,7 @@ pub(super) async fn join(
             notice = Some(format!("{text}; using the direct path only"));
         }
     }
-    let stay = Stay::new(me, &joined, keys, o.self_mute, o.self_deaf);
+    let stay = Stay::new(me, &joined, keys, o.self_mute, o.self_deaf, false);
     let inner = Rc::new(VoiceInner {
         shared: Rc::downgrade(&shared),
         community,

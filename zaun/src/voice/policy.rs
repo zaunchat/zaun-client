@@ -14,8 +14,13 @@
 //! | `direct` | `false` | nothing: the join is refused |
 //! | `direct` | `true` | its own address |
 //!
-//! Only this device's own candidates are filtered. A peer's candidates are its own choice:
-//! reaching a peer's address from the relay shows the peer nothing about this device.
+//! A peer's candidates are its own choice: reaching a peer's address from the relay shows the
+//! peer nothing about this device. Only so many are tried per connection
+//! ([`remote_sdp`]), and a stay that runs inside a server (a hosted bot's) may refuse
+//! addresses it must not probe directly, such as the server's own network.
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::net::IpAddr;
 
 #[cfg(not(target_arch = "wasm32"))]
 use str0m::{Candidate, CandidateKind};
@@ -106,14 +111,52 @@ pub(crate) fn filter_sdp(paths: Paths, sdp: &str) -> String {
     out
 }
 
-/// The candidates in a peer's SDP (the relay needs a permission for each address).
+/// Whether this stay tries a peer's candidate `c`: there is `room` for one more, and `reach`
+/// (when given) accepts its address.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn candidates(sdp: &str) -> Vec<Candidate> {
-    sdp.lines()
-        .filter_map(|l| l.trim_end().strip_prefix("a="))
-        .filter(|c| c.starts_with("candidate:"))
-        .filter_map(|c| Candidate::from_sdp_string(c).ok())
-        .collect()
+fn tries(c: &Candidate, reach: Option<fn(IpAddr) -> bool>, room: usize) -> bool {
+    room > 0 && reach.is_none_or(|ok| ok(c.addr().ip()))
+}
+
+/// A peer's SDP with only the candidates this stay tries: at most `room`, at addresses
+/// `reach` accepts (when given); lines that do not parse go too. Returns the SDP and the
+/// candidates kept.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn remote_sdp(
+    sdp: &str,
+    reach: Option<fn(IpAddr) -> bool>,
+    mut room: usize,
+) -> (String, Vec<Candidate>) {
+    let mut out = String::with_capacity(sdp.len());
+    let mut kept = Vec::new();
+    for line in sdp.split_inclusive('\n') {
+        match line.trim_end().strip_prefix("a=") {
+            Some(c) if c.starts_with("candidate:") => {
+                if let Ok(c) = Candidate::from_sdp_string(c)
+                    && tries(&c, reach, room)
+                {
+                    room -= 1;
+                    kept.push(c);
+                    out.push_str(line);
+                }
+            }
+            _ => out.push_str(line),
+        }
+    }
+    (out, kept)
+}
+
+/// A peer's trickled candidate (`candidate:…`), when this stay tries it (see
+/// [`remote_sdp`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn remote_candidate(
+    c: &str,
+    reach: Option<fn(IpAddr) -> bool>,
+    room: usize,
+) -> Option<Candidate> {
+    Candidate::from_sdp_string(c)
+        .ok()
+        .filter(|c| tries(c, reach, room))
 }
 
 /// The type of an SDP candidate (`candidate:… typ relay …`), read from its text.
@@ -274,6 +317,50 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(candidates(&sdp).len(), 3);
+        assert_eq!(remote_sdp(&sdp, None, 16).1.len(), 3);
+    }
+
+    /// Reaches neither loopback, private nor link-local addresses.
+    fn outside(ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_private() && !v4.is_link_local(),
+            IpAddr::V6(_) => false,
+        }
+    }
+
+    #[test]
+    fn a_peers_candidates_are_filtered_and_bounded() {
+        let at = |addr: &str| {
+            Candidate::host(addr.parse::<SocketAddr>().unwrap(), "udp")
+                .unwrap()
+                .to_sdp_string()
+        };
+        let sdp = format!(
+            "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na={}\r\na={}\r\n\
+             a=candidate:9 1 udp 2122260223 169.254.1.1 4002 typ host\r\na={}\r\n\
+             a=candidate:1 1 udp 1 peer.local 9 typ host\r\na=mid:0\r\n",
+            at("10.0.0.5:4000"),
+            at("127.0.0.1:4001"),
+            relay().to_sdp_string(),
+        );
+        // Within a server: only the public relay is kept, and the rest of the SDP stays.
+        let (kept, theirs) = remote_sdp(&sdp, Some(outside), 16);
+        assert_eq!(theirs.len(), 1, "{kept}");
+        assert_eq!(kept.matches("a=candidate").count(), 1, "{kept}");
+        assert!(
+            kept.contains("typ relay") && kept.contains("a=mid:0"),
+            "{kept}"
+        );
+        // Anywhere: every candidate that parses, up to the room left.
+        let (kept, theirs) = remote_sdp(&sdp, None, 16);
+        assert_eq!((theirs.len(), kept.matches("a=candidate").count()), (4, 4));
+        let (kept, theirs) = remote_sdp(&sdp, None, 2);
+        assert_eq!((theirs.len(), kept.matches("a=candidate").count()), (2, 2));
+        // A trickled one, alike.
+        let private = at("192.168.1.9:5000");
+        assert!(remote_candidate(&private, Some(outside), 16).is_none());
+        assert!(remote_candidate(&private, None, 16).is_some());
+        assert!(remote_candidate(&private, None, 0).is_none(), "no room");
+        assert!(remote_candidate(&relay().to_sdp_string(), Some(outside), 1).is_some());
     }
 }

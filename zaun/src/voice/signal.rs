@@ -1,9 +1,10 @@
-//! What one participant says to another through `voice.signal`, as small JSON the host relays
-//! without reading: its media connection's SDP offer or answer (candidates included), and
-//! that it installed the other's new keys.
+//! What one participant says to another through `voice.signal`, as small JSON: its media
+//! connection's SDP offer or answer (candidates included), and that it installed the other's
+//! new keys. The stay seals it to the other's key package and signs it (ADR-0018 §6), so the
+//! host relays it without reading it.
 
 use serde::{Deserialize, Serialize};
-use zaun_community_protocol::limits::VOICE_SIGNAL_MAX;
+use zaun_community_protocol::crypto::voice::SIGNAL_PAYLOAD_MAX;
 
 /// One signalling message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,10 +34,10 @@ pub(crate) enum Signal {
 }
 
 impl Signal {
-    /// The bytes for `voice.signal`, or `None` above the host's size limit.
+    /// The bytes to seal for `voice.signal`, or `None` above what one signal seals.
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let bytes = serde_json::to_vec(self).ok()?;
-        (bytes.len() <= VOICE_SIGNAL_MAX).then_some(bytes)
+        (bytes.len() <= SIGNAL_PAYLOAD_MAX).then_some(bytes)
     }
 
     /// Reads a peer's signal; anything else is `None`.
@@ -60,7 +61,7 @@ mod tests {
         let keyed = Signal::Keyed { epoch: 7 };
         assert_eq!(keyed.encode().unwrap(), br#"{"t":"keyed","epoch":7}"#);
         let big = Signal::Answer {
-            sdp: "x".repeat(VOICE_SIGNAL_MAX),
+            sdp: "x".repeat(SIGNAL_PAYLOAD_MAX),
         };
         assert_eq!(big.encode(), None);
     }
