@@ -186,3 +186,30 @@ fn an_owners_device_never_joins_its_community_nor_loses_the_root_key() {
     assert_eq!(kept.public_key(), root.public_key());
     client.close();
 }
+
+#[test]
+fn a_saved_communitys_rejected_welcome_keeps_it_saved() {
+    use zaun_community_protocol::client::WelcomeError;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let client = offline_client(&dir.path().join("client"));
+    let (mut d, events) = driver(&client, &store);
+    member_here(&mut d, &store, STALE);
+    d.links.get_mut(&STALE).unwrap().purpose = Some(super::state::Purpose::Resume);
+
+    // An expired delegation: the host no longer offers the community, so the proof names none.
+    d.on_session(
+        STALE,
+        ClientEvent::WelcomeRejected(WelcomeError::MissingCommunity),
+    );
+    assert!(!d.links.contains_key(&STALE), "its session stops");
+    let disconnected = events
+        .try_iter()
+        .any(|e| matches!(e, Event::Disconnected(c) if c == COMMUNITY));
+    assert!(disconnected);
+    let saved = Store::new(&store).load_all();
+    assert_eq!(saved.len(), 1, "a restart tries again");
+    assert!(d.cache.lock().unwrap().contains_key(&COMMUNITY));
+    client.close();
+}

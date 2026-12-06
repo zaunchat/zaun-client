@@ -27,6 +27,13 @@ impl Driver {
                 if let Some(c) = self.move_on(friend) {
                     return self.move_rejected(friend, c, &e);
                 }
+                if let Some(c) = self.saved_rejected(friend) {
+                    self.emit(Event::Warning(format!(
+                        "the host's welcome failed verification ({e}); the community stays \
+                         saved and is tried again after a restart"
+                    )));
+                    return self.emit(Event::Disconnected(c));
+                }
                 if let Some(link) = self.links.remove(&friend) {
                     let _ = self.sx.remove_friend(friend);
                     if let Some(p) = link.purpose {
@@ -69,6 +76,21 @@ impl Driver {
                 ));
             }
         }
+    }
+
+    /// A saved community's welcome failed verification (a delegation that expired, which the
+    /// host then no longer offers, or a pair that does not verify): its session stops, but the
+    /// connection and the saved state stay, so a later restart tries again once the owner has
+    /// fixed it. Returns the community; `None` for a join or a creation, which fail as before.
+    fn saved_rejected(&mut self, friend: i64) -> Option<CommunityId> {
+        let link = self.links.get(&friend)?;
+        let community = link.community?;
+        if !matches!(link.purpose, None | Some(Purpose::Resume)) {
+            return None;
+        }
+        let link = self.links.remove(&friend)?;
+        fail_waiters(link.waiters, || Error::HostRejected("the welcome".into()));
+        Some(community)
     }
 
     /// The first welcome on a connection sends its purpose; a later one (the host restarted,

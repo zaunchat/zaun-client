@@ -113,7 +113,7 @@ read them as faults.
 - An invite whose override requires approval says `requires_approval: true`, and
   `membership.requested` from a redemption carries the member's `state` and `admission`.
 - A community whose delegation expired answers its commands with `HOST_NOT_AUTHORIZED`, and the
-  welcome no longer names it.
+  welcome no longer names it (see Fixed).
 - A slow bot's deferral is an ephemeral `interaction.message` (flags 64 | 128); a slow public
   answer comes as a follow-up `message.created`, then `interaction.message` `op: "deleted"`.
   Components in messages and modals always carry an `id`. Repeated option names or modal
@@ -138,6 +138,11 @@ read them as faults.
   could not be verified again after a restart (`ChainIncomplete`). A descriptor update that
   names a new host is now checked against that chain too. An older `pair.json` without it
   still loads and is rewritten with the chain at the next welcome.
+- A saved community whose welcome fails verification (an expired delegation, which the host
+  then no longer offers, or a pair that does not verify) is no longer dropped with its SimpleX
+  connection: its session stops with a `warning` and `Event::Disconnected` / JS `disconnect`,
+  and a restart tries again, so it comes back once the owner publishes a new delegation. A
+  join or a creation whose welcome fails still gives up its connection.
 
 ### zaun-client 0.6.2 (zaun-v0.6.2, 2026-12-06: the `zaun` crate and its JS package, since zaun-v0.6.1)
 
