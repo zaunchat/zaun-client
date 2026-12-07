@@ -494,10 +494,10 @@ impl Driver {
         Ok(community)
     }
 
-    /// Copies what the host's last welcome said about attachments, capabilities and voice
-    /// (`mesh_max`, `ice_policy`) into the cache.
-    pub(crate) fn note_host(&self, friend: i64) {
-        let Some(link) = self.links.get(&friend) else {
+    /// Copies what the host's last welcome said about attachments, capabilities, voice
+    /// (`mesh_max`, `ice_policy`) and expression limits into the cache.
+    pub(crate) fn note_host(&mut self, friend: i64) {
+        let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
         let Some(community) = link.community else {
@@ -507,12 +507,15 @@ impl Driver {
         let offer = welcome.and_then(|w| w.attachments.clone());
         let capabilities = welcome.map(|w| w.capabilities.clone()).unwrap_or_default();
         let voice = welcome.and_then(|w| w.voice.as_ref());
+        let challenge = welcome.map(|w| w.host_challenge);
+        let expressions = challenge.and_then(|c| link.welcome_peek.take(&c));
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
             c.attachments = offer;
             c.capabilities = capabilities;
             c.set_host_voice(voice);
+            c.expression_limits = expressions;
         }
     }
 

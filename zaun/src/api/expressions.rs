@@ -25,6 +25,15 @@ impl Community {
         self.read(|c| c.expressions.get(&id).cloned()).flatten()
     }
 
+    /// The catalogue against the host's limits: counts of emoji and stickers and their image
+    /// bytes, beside the most the host takes (`session.welcome.expressions`). `None` before
+    /// the host's welcome, or when it keeps no custom emoji or stickers.
+    #[must_use]
+    pub fn expression_quota(&self) -> Option<crate::expressions::ExpressionQuota> {
+        self.read(crate::cache::CommunityData::expression_quota)
+            .flatten()
+    }
+
     /// `text` as plain text, the community's emoji and `:name:` for the ones it does not have.
     #[must_use]
     pub fn render(&self, text: &str) -> Vec<Piece> {

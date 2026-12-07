@@ -9,6 +9,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, select, unbounded};
 use crossbeam_channel::{Sender, TrySendError};
 use simplex_client::engine::Clock;
+use zaun_community_protocol::client::SessionState;
 
 use super::moves::Move;
 #[cfg(not(target_arch = "wasm32"))]
@@ -244,6 +245,9 @@ impl Driver {
             return;
         }
         self.stats.received();
+        if *link.session.state() == SessionState::AwaitingWelcome {
+            link.welcome_peek.feed(text, now);
+        }
         let events = link.session.receive(text, now);
         for e in events {
             self.on_session(friend, e);

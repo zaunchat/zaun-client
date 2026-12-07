@@ -4,9 +4,12 @@
 //! answers (specification §7.3).
 
 use serde::{Deserialize, Serialize};
-use zaun_community_protocol::ids::{ChannelId, CommunityId};
+use zaun_community_protocol::command::object::Mentions;
+use zaun_community_protocol::ids::{ChannelId, CommunityId, ExpressionId, MessageId};
 
-/// A post in the outbox, as the application shows it.
+/// A post in the outbox, as the application shows it: its text, the message it answers, who
+/// it mentions and its stickers. A post with files or pictures does not go through the
+/// outbox (they are uploaded first, from bytes the outbox does not keep).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboxEntry {
     /// The number [`MessageSent`](crate::event::Event::Sent) and the failure name it by.
@@ -17,6 +20,15 @@ pub struct OutboxEntry {
     pub channel: ChannelId,
     /// Its text.
     pub content: String,
+    /// The message it answers, if any.
+    #[serde(default)]
+    pub reply_to: Option<MessageId>,
+    /// Who it mentions, as asked (the host may drop some).
+    #[serde(default)]
+    pub mentions: Mentions,
+    /// Its stickers (specification §8.16), in order.
+    #[serde(default)]
+    pub stickers: Vec<ExpressionId>,
     /// When it was posted here, ms since the Unix epoch.
     pub created_at: u64,
     /// Where it is.

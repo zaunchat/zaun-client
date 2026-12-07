@@ -476,12 +476,13 @@ impl Channel {
     }
 
     /// Posts a message: text (`channel.send("hi")`), or [`MessageOptions`] with embeds,
-    /// files and the message it answers. An embed's pictures and the files are uploaded
-    /// first, each once, over this member's post-quantum connection to the host.
+    /// files, stickers and the message it answers. An embed's pictures and the files are
+    /// uploaded first, each once, over this member's post-quantum connection to the host.
     ///
     /// # Errors
-    /// A broken embed or more than 10 files and pictures ([`Error::Protocol`], before
-    /// anything is uploaded); embeds to a host that does not keep them
+    /// A broken embed, more than 10 files and pictures, or stickers that are not three or
+    /// fewer distinct stickers of this community ([`Error::Protocol`], before anything is
+    /// uploaded); embeds to a host that does not keep them
     /// ([`Error::Unsupported`]); a failed upload; or the host refused (no `SEND_MESSAGES`,
     /// `EMBED_LINKS` or `ATTACH_FILES`, slowmode, too long) or did not answer.
     pub fn send(&self, options: impl Into<MessageOptions>) -> Result<Message> {
@@ -500,15 +501,18 @@ impl Channel {
     /// [`pending`](PendingMessage::pending) number. Text posts keep their order; a post
     /// with files uploads them first and may land after text sent later.
     ///
-    /// A text post goes through the outbox ([`Client::outbox`](crate::Client::outbox)): it is
-    /// stored before it leaves, waits while the community is not connected, survives a
-    /// restart of the app, and is sent again with the same request id until the host answers,
-    /// so it is posted once. One the host refuses for good stays there, failed, until it is
-    /// retried or discarded.
+    /// A post without files or pictures (text, a reply, mentions, stickers) goes through the
+    /// outbox ([`Client::outbox`](crate::Client::outbox)): it is stored before it leaves,
+    /// waits while the community is not connected, survives a restart of the app, and is
+    /// sent again with the same request id until the host answers, so it is posted once. One
+    /// the host refuses for good stays there, failed, until it is retried or discarded. Files
+    /// and pictures are uploaded first, from bytes the outbox does not keep, so such a post
+    /// does not go through it.
     ///
     /// # Errors
     /// What [`send`](Self::send) refuses before anything leaves (a broken embed, too many
-    /// files, a host without embeds), not yet a member, or the client stopped.
+    /// files, stickers not of this community, a host without embeds), not yet a member, or
+    /// the client stopped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn send_pending(&self, options: impl Into<MessageOptions>) -> Result<PendingMessage> {
         let o = options.into();

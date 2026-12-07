@@ -27,7 +27,8 @@ function fakeRaw() {
     createEmoji: (...a) => (calls.push(["createEmoji", ...a]), Promise.resolve(wave)),
     renameExpression: (...a) => (calls.push(["renameExpression", ...a]), Promise.resolve(wave)),
     deleteExpression: (...a) => (calls.push(["deleteExpression", ...a]), Promise.resolve({})),
-    sendStickers: (...a) => (calls.push(["sendStickers", ...a]), Promise.resolve({})),
+    sendMessageWith: (...a) => (calls.push(["sendMessageWith", ...a]), Promise.resolve({ message_id: "S".repeat(22), sequence: 9, timestamp: 1 })),
+    expressionQuota: () => ({ emojis: 1, max_emojis: 50, stickers: 1, max_stickers: 5, bytes: 6, max_bytes: 1024 }),
     react: (...a) => (calls.push(["react", ...a]), Promise.resolve({})),
     expressionBytes: (...a) => (calls.push(["expressionBytes", ...a]), Promise.resolve(new Uint8Array([1, 2, 3]))),
   };
@@ -79,8 +80,9 @@ test("stickers go by id, a message resolves them, and a custom reaction is its m
   const client = await api.Client.start({});
   const community = client.community(COMMUNITY);
   const channel = community.channel(CHANNEL);
-  await channel.sendStickers([cat, "G".repeat(22)]);
-  assert.deepEqual(calls.at(-1), ["sendStickers", COMMUNITY, CHANNEL, "", [CAT, "G".repeat(22)]]);
+  const sent = await channel.sendStickers([cat]);
+  assert.deepEqual(calls.at(-1), ["sendMessageWith", COMMUNITY, CHANNEL, { content: "", sticker_ids: [CAT] }]);
+  assert.deepEqual(sent.stickerIds, [CAT]);
   const message = new api.Message(channel, { message_id: "X".repeat(22), sticker_ids: [CAT, "G".repeat(22)] });
   assert.deepEqual(message.stickers, [cat, null]);
   await message.reactWith(wave);
@@ -98,4 +100,33 @@ test("catalogue events reach the API with the community and the expression", asy
   update("expression.created", { expression: wave, rev: "r1" });
   update("expression.deleted", { expression_id: WAVE, kind: { t: "emoji" }, rev: "r2" });
   assert.deepEqual(seen, [["create", COMMUNITY, "wave"], ["delete", COMMUNITY, WAVE, "emoji"]]);
+});
+
+test("send takes up to 3 of the community's stickers and refuses others before anything leaves", async () => {
+  const { raw, calls } = fakeRaw();
+  const api = create(raw, async () => {});
+  const client = await api.Client.start({});
+  const channel = client.community(COMMUNITY).channel(CHANNEL);
+  const sent = await channel.send({ content: "look", stickers: [CAT] });
+  assert.deepEqual(calls.at(-1)[3], { content: "look", sticker_ids: [CAT] });
+  assert.deepEqual(sent.stickerIds, [CAT]);
+  const refused = async (stickers, detail) => {
+    const before = calls.length;
+    await assert.rejects(channel.send({ stickers }), (e) => e.code === "bad_argument" && detail.test(e.message));
+    assert.equal(calls.length, before, "nothing sent");
+  };
+  await refused([WAVE], /emoji, not a sticker/);
+  await refused(["G".repeat(22)], /not a sticker of this community/);
+  await refused([CAT, CAT], /twice/);
+  await refused([CAT, CAT, CAT, CAT], /at most 3/);
+});
+
+test("the quota comes from the raw client, and is null when it has none", async () => {
+  const { raw } = fakeRaw();
+  const api = create(raw, async () => {});
+  const client = await api.Client.start({});
+  const community = client.community(COMMUNITY);
+  assert.deepEqual(community.expressionQuota, { emojis: 1, max_emojis: 50, stickers: 1, max_stickers: 5, bytes: 6, max_bytes: 1024 });
+  client.raw.expressionQuota = () => null;
+  assert.equal(community.expressionQuota, null);
 });

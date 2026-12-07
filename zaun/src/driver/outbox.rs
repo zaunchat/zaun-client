@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use zaun_community_protocol::client::Prepared;
-use zaun_community_protocol::command::object::{Embed, Mentions};
-use zaun_community_protocol::ids::{CommunityId, MemberId, MessageId};
+use zaun_community_protocol::command::object::Embed;
+use zaun_community_protocol::ids::{CommunityId, MemberId};
 
 use super::run::Driver;
 use crate::event::Event;
@@ -24,11 +24,6 @@ pub(crate) struct Item {
     pub(crate) entry: OutboxEntry,
     pub(crate) author: MemberId,
     pub(crate) embeds: Vec<Embed>,
-    pub(crate) reply_to: Option<MessageId>,
-    pub(crate) mentions: Mentions,
-    /// Stickers (specification §8.16), as asked; none in an outbox saved before them.
-    #[serde(default)]
-    pub(crate) stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
     /// The prepared envelope, sent as is until the host answers.
     pub(crate) text: String,
 }

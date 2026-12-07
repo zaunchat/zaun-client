@@ -5,64 +5,144 @@ use wasm_bindgen::prelude::*;
 use zaun_community_protocol::client::Prepared;
 use zaun_community_protocol::command::message;
 use zaun_community_protocol::command::object::Mentions;
-use zaun_community_protocol::ids::{ChannelId, CommunityId};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, ExpressionId, MessageId};
+
+use serde_json::Value;
 
 use super::client::ZaunClient;
-use super::convert::{failure, to_js};
+use super::convert::{failure, from_js, to_js};
 use crate::driver::{PendingPost, Request};
 
 #[wasm_bindgen(typescript_custom_section)]
 const OUTBOX_TS: &str = r#"
-/** A post on its way, or one that failed (`outbox()`). */
+/** A post on its way, or one that failed (`outbox()`): its text, the message it answers, who
+ * it mentions (as asked) and its stickers. */
 export interface OutboxEntry {
   pending: number;
   community: string;
   channel: string;
   content: string;
+  reply_to: string | null;
+  mentions: { everyone: boolean; members: string[]; roles: string[] };
+  stickers: string[];
   created_at: number;
   state:
     | { state: "sending"; retry_at: number | null; error: string | null }
     | { state: "failed"; error: string };
 }
+/** What `sendPending` posts: text, or `{ content?, reply_to?, mentions?, sticker_ids? }` with
+ * ids as base64url. Files and embeds go through `sendMessageWith`. */
+export type PendingPostBody =
+  | string
+  | {
+      content?: string;
+      reply_to?: string | null;
+      mentions?: { everyone?: boolean; members?: string[]; roles?: string[] } | null;
+      sticker_ids?: string[];
+    };
 "#;
 
 fn ids(community: &str, channel: &str) -> Result<(CommunityId, ChannelId), JsValue> {
-    let id = |s: &str| serde_json::Value::String(s.to_owned());
+    let id = |s: &str| Value::String(s.to_owned());
     let c =
         serde_json::from_value(id(community)).map_err(|_| failure("bad_argument", "community"))?;
     let ch = serde_json::from_value(id(channel)).map_err(|_| failure("bad_argument", "channel"))?;
     Ok((c, ch))
 }
 
+/// `field` of `body` as `T`, or `T`'s default when absent or `null`.
+fn field<T: serde::de::DeserializeOwned + Default>(body: &Value, name: &str) -> Result<T, JsValue> {
+    match body.get(name) {
+        None | Some(Value::Null) => Ok(T::default()),
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|e| failure("bad_argument", format!("{name}: {e}"))),
+    }
+}
+
+/// `sendPending`'s post as `message.send`: text, a reply, mentions and stickers. Files and
+/// embeds are refused: the outbox keeps no bytes to upload, and embeds are bots' (`send`).
+fn pending_body(post: &JsValue) -> Result<message::Send, JsValue> {
+    if let Some(text) = post.as_string() {
+        return Ok(text_body(text, None, None, Vec::new()));
+    }
+    let body = from_js(post);
+    if !body.is_object() {
+        return Err(failure(
+            "bad_argument",
+            "sendPending takes text or a post object",
+        ));
+    }
+    for name in ["attachments", "embeds", "files"] {
+        if body
+            .get(name)
+            .is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+        {
+            return Err(failure(
+                "bad_argument",
+                format!(
+                    "{name}: the outbox carries text, a reply, mentions and stickers; send files and embeds with send"
+                ),
+            ));
+        }
+    }
+    let content: String = field(&body, "content")?;
+    let reply_to: Option<MessageId> = field(&body, "reply_to")?;
+    let mentions: Option<Mentions> = field(&body, "mentions")?;
+    let stickers: Vec<ExpressionId> = field(&body, "sticker_ids")?;
+    Ok(text_body(content, reply_to, mentions, stickers))
+}
+
+fn text_body(
+    content: String,
+    reply_to: Option<MessageId>,
+    mentions: Option<Mentions>,
+    sticker_ids: Vec<ExpressionId>,
+) -> message::Send {
+    message::Send {
+        components: Vec::new(),
+        flags: None,
+        content,
+        reply_to,
+        mentions,
+        attachments: Vec::new(),
+        embeds: Vec::new(),
+        sticker_ids,
+    }
+}
+
 #[wasm_bindgen(js_class = RawClient)]
 impl ZaunClient {
-    /// Posts `content` through the outbox and returns its `pending` number at once: the post
-    /// is stored before it leaves, waits while the community is not connected, survives a
-    /// restart, and is sent with the same request id until the host answers. Its outcome is
-    /// the `messageSent` or `messageSendFailed` event with that number.
+    /// Posts through the outbox and returns its `pending` number at once: text, or
+    /// `{ content, reply_to, mentions, sticker_ids }` (`PendingPostBody`). The post is stored
+    /// before it leaves, waits while the community is not connected, survives a restart, and is
+    /// sent with the same request id until the host answers. Its outcome is the `messageSent`
+    /// or `messageSendFailed` event with that number. Files and embeds are refused: they go
+    /// through `sendMessageWith`.
     ///
     /// # Errors
-    /// Bad ids, a community this client is not in, or a body the protocol refuses.
+    /// Bad ids, a community this client is not in, files or embeds, stickers that are not
+    /// this community's (at most 3, none twice), or a body the protocol refuses.
     #[wasm_bindgen(js_name = sendPending)]
     pub fn send_pending(
         &self,
         community: &str,
         channel: &str,
-        content: &str,
+        #[wasm_bindgen(unchecked_param_type = "PendingPostBody")] post: &JsValue,
     ) -> Result<f64, JsValue> {
         let (c, ch) = ids(community, channel)?;
-        let author = (self.shared.cache.lock().ok())
-            .and_then(|cache| cache.get(&c).map(|x| x.me))
-            .ok_or_else(|| failure("unknown_community", community))?;
-        let body = message::Send {
-            components: Vec::new(),
-            flags: None,
-            content: content.to_owned(),
-            reply_to: None,
-            mentions: None,
-            attachments: Vec::new(),
-            embeds: Vec::new(),
-            sticker_ids: Vec::new(),
+        let body = pending_body(post)?;
+        let author = {
+            let cache = self
+                .shared
+                .cache
+                .lock()
+                .map_err(|_| failure("closed", "the client is closed"))?;
+            let data = cache
+                .get(&c)
+                .ok_or_else(|| failure("unknown_community", community))?;
+            data.check_stickers(&body.sticker_ids)
+                .map_err(|e| super::convert::error(&e))?;
+            data.me
         };
         let prepared =
             Prepared::new(&body, Some(c), Some(ch)).map_err(|e| failure("protocol", e))?;
@@ -71,11 +151,11 @@ impl ZaunClient {
             pending,
             channel: ch,
             author,
-            content: content.to_owned(),
+            content: body.content.clone(),
             embeds: Vec::new(),
-            reply_to: None,
-            mentions: Mentions::default(),
-            stickers: Vec::new(),
+            reply_to: body.reply_to,
+            mentions: body.mentions.clone().unwrap_or_default(),
+            stickers: body.sticker_ids.clone(),
         };
         let created = u64::try_from(super::shared::wall_ms()).unwrap_or(0);
         self.shared.tell_driver(Request::Post {
@@ -91,7 +171,7 @@ impl ZaunClient {
     #[wasm_bindgen(unchecked_return_type = "OutboxEntry[]")]
     pub fn outbox(&self) -> JsValue {
         let Ok(driver) = self.shared.driver.try_borrow() else {
-            return to_js(&serde_json::Value::Array(Vec::new()));
+            return to_js(&Value::Array(Vec::new()));
         };
         let entries = driver
             .as_ref()

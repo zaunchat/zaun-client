@@ -13,7 +13,7 @@
 import * as ui from "./components.mjs";
 // DM: direct messages with bots.
 import { dmEvents, withDms } from "./dm.mjs";
-import { emojiMarkup, findEmoji, withExpressions } from "./expressions.mjs";
+import { emojiMarkup, findEmoji, stickerIdsFor, withExpressions } from "./expressions.mjs";
 import * as mention from "./mentions.mjs";
 import { registryApi } from "./registry.mjs";
 import { searchBody, utf16Ranges } from "./search.mjs";
@@ -931,12 +931,26 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     stopTyping() {
       return this.client.raw.stopTyping(this.community.id, this.id);
     }
-    /** Posts `content` through the outbox and returns its `pending` number at once. The post
+    /** Posts through the outbox and returns its `pending` number at once: text, or `{
+     * content, reply, mentions, allowedMentions, stickers }` as `send` takes them. The post
      * is stored before it leaves, waits while the community is not connected, survives a
      * restart, and is posted once; its outcome is the `messageSent` or `messageSendFailed`
-     * event with that number (`client.outbox()` shows where it is). */
-    sendPending(content) {
-      return now(() => this.client.raw.sendPending(this.community.id, this.id, content));
+     * event with that number (`client.outbox()` shows where it is). Files and embeds are
+     * refused: they go through `send`. */
+    sendPending(options) {
+      const o = messageOptions(options);
+      if (o.files?.length || o.embeds?.length) {
+        throw bad("the outbox carries text, a reply, mentions and stickers; send files and embeds with send()");
+      }
+      const content = o.content ?? "";
+      const body = { content };
+      const reply = o.reply ? (o.reply.id ?? o.reply) : null;
+      if (reply) body.reply_to = reply;
+      const mentions = mentionsBody(o, content, bad);
+      if (mentions) body.mentions = mentions;
+      const stickers = stickerIdsFor(this.community, o.stickers, bad);
+      if (stickers.length) body.sticker_ids = stickers;
+      return now(() => this.client.raw.sendPending(this.community.id, this.id, body));
     }
     /** typing: says this client views this channel, so others' typing here reaches it (the
      * host forwards typing only to viewers). One channel per community; `client.setViewing(
@@ -960,7 +974,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     /**
      * Posts a message: a string, an EmbedBuilder, or `{ content, embeds, files, reply,
-     * mentions, allowedMentions }` where each file is `{ name, data, contentType? }` (`data` a
+     * mentions, allowedMentions, stickers }` where each file is `{ name, data, contentType? }` (`data` a
      * Uint8Array, an ArrayBuffer or a Blob) or a Blob, and `reply` a Message. Embeds and files
      * are checked first; then each file and embed picture is uploaded once, and one message
      * names them all. Only `mentions` (`{ everyone, members, roles }`) and `allowedMentions`
@@ -970,6 +984,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       const o = messageOptions(options);
       const content = o.content ?? "";
       const mentions = mentionsBody(o, content, bad);
+      const stickers = stickerIdsFor(this.community, o.stickers, bad);
       const raw = this.client.raw;
       const c = this.community.id;
       const p = plan(o);
@@ -993,6 +1008,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       if (attachments.length) body.attachments = attachments;
       if (reply) body.reply_to = reply;
       if (mentions) body.mentions = mentions;
+      if (stickers.length) body.sticker_ids = stickers;
       const sent = await call(raw.sendMessageWith(c, this.id, body));
       // Its mentions are the ones asked for; the host may have dropped some (`messageCreate`
       // and history say which it kept).
@@ -1005,6 +1021,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         author: this.community.data?.me,
         reply_to: reply,
         mentions,
+        sticker_ids: stickers,
       });
     }
     /** Joins this voice channel; see VoiceConnection. `options`: `{ track, selfMute,

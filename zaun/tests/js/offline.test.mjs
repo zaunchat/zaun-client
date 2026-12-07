@@ -50,6 +50,15 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
   // once, and only a failed post can be retried or discarded.
   assert.deepEqual(client.outbox(), []);
   assert.throws(() => stranger.channel(CHANNEL).sendPending("hi"), code("unknown_community"));
+  assert.throws(
+    () => client.raw.sendPending(COMMUNITY, CHANNEL, { content: "x", attachments: ["A".repeat(22)] }),
+    (e) => e.code === "bad_argument" && /outbox/.test(e.detail),
+    "files never go through the outbox",
+  );
+  const rawCode = (c) => (e) => e.code === c;
+  assert.throws(() => client.raw.sendPending(COMMUNITY, CHANNEL, { reply_to: "nope" }), rawCode("bad_argument"));
+  assert.throws(() => client.raw.sendPending(COMMUNITY, CHANNEL, { reply_to: "A".repeat(22) }), rawCode("unknown_community"));
+  assert.throws(() => client.raw.expressionQuota(COMMUNITY), rawCode("unknown_community"));
   await assert.rejects(client.retryPost(5), (e) => e.code === "protocol");
   await assert.rejects(client.discardPost(5), (e) => e.code === "protocol");
   assert.equal(client.raw.syncStats().messages_out, 0);

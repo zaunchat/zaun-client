@@ -52,6 +52,41 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   fail with `HeaderKey`, start a ratchet re-sync (`Required`) and turn post-quantum off until
   the re-sync completed. Seen on bad networks: loss, delay and outages.
 
+### zaun-client 0.9.1 (unreleased: the `zaun` crate and its JS package, since zaun-v0.9.0)
+
+For zaun-host 0.7.0, as 0.9.0; no protocol change.
+
+#### Added
+
+- **Expression limits** (specification §8.16): `CommunityData::expression_limits` holds the
+  host's `session.welcome.expressions` (emoji and sticker counts, image bytes per
+  community), and `Community::expression_quota()` / `CommunityData::expression_quota()`
+  (`ExpressionQuota`) set the catalogue against them: the counts of each kind and the image
+  bytes, an image two expressions share counted once, as the host counts it. JS:
+  `community.expressionQuota` (`{ emojis, max_emojis, stickers, max_stickers, bytes,
+  max_bytes }` or `null`), raw `expressionQuota(community)`. The protocol crate's verified
+  welcome leaves `expressions` out, so the client reads it from the welcome frame itself
+  and takes it only once a welcome with the same `host_challenge` verified.
+- **Stickers on the normal send path**: JS `send({ stickers })` (ids or Expressions, as Rust's
+  `MessageOptions::sticker`) and `sendPending({ stickers })`. Up to 3, none twice, each a
+  sticker of the community's catalogue, checked before anything is uploaded or sent (Rust,
+  JS, and the raw `sendMessageWith`, `sendStickers` and `sendPending`). `sendStickers` is now
+  `send({ content, stickers })` and resolves with the Message.
+- **Types for the raw client**: `index.d.ts` exports `UploadOptions`, `ExpressionQuota`,
+  `PendingPostBody`, `PresenceStatus`, `TypingMode`, `TypingNow`, `VoiceEventName` and
+  `ZaunEvent`.
+
+#### Changed
+
+- **The outbox carries replies, mentions and stickers**, not only text: JS
+  `channel.sendPending` takes `{ content, reply, mentions, allowedMentions, stickers }` as
+  `send` does (raw `sendPending` takes text or `{ content, reply_to, mentions, sticker_ids }`),
+  and `OutboxEntry` (Rust and JS) shows `reply_to`, `mentions` and `stickers`, after a restart
+  too. Files and embeds stay out of the outbox (their bytes are uploaded first, and the
+  outbox keeps none): `sendPending` refuses them with `bad_argument`, and Rust's
+  `send_pending` posts them without it, as before. A post stored by 0.9.0 still goes as
+  stored; only its reply, mentions and stickers are not shown.
+
 ### zaun-client 0.9.0 (zaun-v0.9.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
 Built on zaun-community with relay-only attachments, the review hook, custom emoji and

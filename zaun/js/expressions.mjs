@@ -17,6 +17,24 @@ export function findEmoji(text) {
   return out;
 }
 
+/** Most stickers on one message (specification §8.5). */
+export const STICKERS_PER_MESSAGE = 3;
+
+/** The ids of `stickers` (ids or Expressions) for `message.send`, checked against
+ * `community`'s catalogue as the host checks them: at most 3, none twice, each one of its
+ * stickers. `bad` makes the error. */
+export function stickerIdsFor(community, stickers, bad) {
+  const ids = (stickers ?? []).map((s) => (typeof s === "string" ? s : s?.expression_id));
+  if (ids.length > STICKERS_PER_MESSAGE) throw bad(`sticker_ids: at most ${STICKERS_PER_MESSAGE} stickers`);
+  ids.forEach((id, i) => {
+    if (ids.indexOf(id) !== i) throw bad(`sticker_ids: ${id} twice`);
+    const e = community.data?.expressions?.[id];
+    if (!e) throw bad(`sticker_ids: ${id} is not a sticker of this community`);
+    if (e.kind?.t !== "sticker") throw bad(`sticker_ids: ${id} is an emoji, not a sticker`);
+  });
+  return ids;
+}
+
 /** Patches the classes of one `create()` API; `call` turns a raw promise into the API's. */
 export function withExpressions({ Community, Channel, Message, call }) {
   const urls = new Map();
@@ -34,6 +52,18 @@ export function withExpressions({ Community, Channel, Message, call }) {
       },
     });
   }
+  Object.defineProperty(Community.prototype, "expressionQuota", {
+    /** The catalogue against the host's limits, from its welcome: `{ emojis, max_emojis,
+     * stickers, max_stickers, bytes, max_bytes }` (an image two expressions share counts
+     * once), or null before the welcome or on a host that keeps none. */
+    get() {
+      try {
+        return raw(this).expressionQuota(this.id) ?? null;
+      } catch {
+        return null;
+      }
+    },
+  });
   /** One expression, or null (deleted, or not this community's). */
   Community.prototype.expression = function (id) {
     return this.data?.expressions?.[id] ?? null;
@@ -99,10 +129,10 @@ export function withExpressions({ Community, Channel, Message, call }) {
     urls.clear();
   };
 
-  /** Posts up to 3 stickers (ids or Expressions), with optional text. */
+  /** Posts up to 3 stickers (ids or Expressions), with optional text: `send({ content,
+   * stickers })`. */
   Channel.prototype.sendStickers = function (stickers, content = "") {
-    const ids = stickers.map((s) => (typeof s === "string" ? s : s.expression_id));
-    return call(raw(this).sendStickers(this.community.id, this.id, content, ids));
+    return this.send({ content, stickers });
   };
   Object.defineProperty(Message.prototype, "stickers", {
     /** Each sticker as the catalogue has it; null for a deleted one (show a placeholder). */

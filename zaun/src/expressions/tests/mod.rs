@@ -3,6 +3,7 @@
 
 mod catalogue;
 mod images;
+mod quota;
 mod render;
 
 use zaun_community_protocol::command::object::{Expression, ExpressionKind};

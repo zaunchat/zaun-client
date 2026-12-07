@@ -1,8 +1,35 @@
 // zaun-client's JavaScript API (see api.mjs). Ids are base64url strings; data objects use the
 // protocol's snake_case names.
 
-import type { OutboxEntry, RawAttachmentReader, RawClient, SimplexClient } from "../pkg/web/zaun_client.js";
-export { OutboxEntry, RawAttachmentReader, RawClient, SimplexClient };
+import type {
+  ExpressionQuota,
+  OutboxEntry,
+  PendingPostBody,
+  PresenceStatus,
+  RawAttachmentReader,
+  RawClient,
+  SimplexClient,
+  TypingMode,
+  TypingNow,
+  UploadOptions,
+  VoiceEventName,
+  ZaunEvent,
+} from "../pkg/web/zaun_client.js";
+// The types the raw client's methods take and answer, for an application that calls `raw`.
+export {
+  ExpressionQuota,
+  OutboxEntry,
+  PendingPostBody,
+  PresenceStatus,
+  RawAttachmentReader,
+  RawClient,
+  SimplexClient,
+  TypingMode,
+  TypingNow,
+  UploadOptions,
+  VoiceEventName,
+  ZaunEvent,
+};
 
 /** presence: what a member is doing (specification §10.5). */
 export interface Activity {
@@ -215,6 +242,9 @@ export class Community {
   readonly expressions: Expression[];
   readonly emojis: Expression[];
   readonly stickers: Expression[];
+  /** The catalogue against the host's limits, from its welcome (an image two expressions
+   * share counts once); `null` before the welcome, or on a host that keeps none. */
+  readonly expressionQuota: ExpressionQuota | null;
   /** One expression, or null (deleted, or not this community's). */
   expression(id: string): Expression | null;
   /** Checks and strips an image as the host will (resize first: a canvas at 128 or 320 px). */
@@ -823,7 +853,20 @@ export type MessageOptions =
        * (`false`, even for an administrator) they are relay-only: on the file servers until
        * `community.relayTtlSeconds` runs out, the host holding only their descriptions. */
       keep?: boolean;
+      /** Up to 3 of the community's stickers (ids or Expressions), none twice; checked
+       * against `community.stickers` before anything leaves. A message of stickers needs no
+       * text. */
+      stickers?: (Expression | string)[];
     };
+
+/** What `sendPending` takes: `send`'s options without files and embeds. */
+export interface PendingMessageOptions {
+  content?: string;
+  reply?: Message | string;
+  mentions?: MentionsInput;
+  allowedMentions?: AllowedMentions;
+  stickers?: (Expression | string)[];
+}
 
 /** Who a post notifies: ids, or the Member and Role objects. The host drops `everyone`, and
  * roles that are not mentionable, without `MENTION_EVERYONE`, and members not in the
@@ -899,8 +942,9 @@ export type MessageEditOptions =
     };
 
 export class Channel {
-  /** Posts up to 3 of the community's stickers, with optional text. */
-  sendStickers(stickers: Array<Expression | string>, content?: string): Promise<unknown>;
+  /** Posts up to 3 of the community's stickers, with optional text (`send({ content,
+   * stickers })`). */
+  sendStickers(stickers: Array<Expression | string>, content?: string): Promise<Message>;
   readonly client: Client;
   readonly community: Community;
   readonly id: string;
@@ -928,10 +972,12 @@ export class Channel {
   startTyping(): boolean;
   /** Says this member stopped typing (the draft emptied, the composer blurred). */
   stopTyping(): boolean;
-  /** Posts `content` through the outbox and returns its `pending` number at once: stored
-   * before it leaves, sent once whatever the network or a restart does; the outcome is the
-   * `messageSent` / `messageSendFailed` event with that number. */
-  sendPending(content: string): number;
+  /** Posts through the outbox and returns its `pending` number at once: text, or a reply,
+   * mentions and stickers as `send` takes them. Stored before it leaves, sent once whatever
+   * the network or a restart does; the outcome is the `messageSent` / `messageSendFailed`
+   * event with that number. Files and embeds are refused (`bad_argument`): post them with
+   * `send`. */
+  sendPending(options: string | PendingMessageOptions): number;
   /** typing: says this client views this channel, so others' typing here reaches it (one
    * channel per community; `client.setViewing(community, null)` clears it). `false` when the
    * ids are not valid. */

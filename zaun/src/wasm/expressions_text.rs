@@ -34,6 +34,17 @@ export type TextPiece =
   | { t: "text"; text: string }
   | { t: "emoji"; expression: Expression }
   | { t: "missing"; text: string };
+/** A community's custom emoji and stickers against its host's limits (`expressionQuota`):
+ * the counts and image bytes now (an image two expressions share counts once) beside the
+ * most the host takes. */
+export interface ExpressionQuota {
+  emojis: number;
+  max_emojis: number;
+  stickers: number;
+  max_stickers: number;
+  bytes: number;
+  max_bytes: number;
+}
 /** An image checked and stripped of metadata, ready for `createEmoji` / `createSticker`. */
 export interface PreparedImage {
   bytes: Uint8Array; mime: string; sha3_256: string; width: number; height: number;
@@ -61,6 +72,22 @@ impl ZaunClient {
             .get(&c)
             .ok_or_else(|| error(&Error::UnknownCommunity))?;
         Ok(plain(&render(text, data)))
+    }
+
+    /// The catalogue against the host's limits (from its welcome), or `null` before the
+    /// welcome or when the host keeps no custom emoji or stickers.
+    #[wasm_bindgen(js_name = expressionQuota, unchecked_return_type = "ExpressionQuota | null")]
+    pub fn expression_quota(&self, community: &str) -> Result<JsValue, JsValue> {
+        let c = community_id(community)?;
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .map_err(|_| error(&Error::Closed))?;
+        let data = cache
+            .get(&c)
+            .ok_or_else(|| error(&Error::UnknownCommunity))?;
+        Ok(data.expression_quota().map_or(JsValue::NULL, |q| plain(&q)))
     }
 
     /// Whether `text` is only emoji and whitespace (27 at most): show it large.

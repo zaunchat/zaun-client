@@ -372,8 +372,10 @@ impl ZaunClient {
         message: JsValue,
     ) -> js_sys::Promise {
         let body = from_js(&message);
-        let checked = id::<CommunityId>(community, "community")
-            .and_then(|c| self.embeds_for(c, &body["embeds"]));
+        let checked = id::<CommunityId>(community, "community").and_then(|c| {
+            self.embeds_for(c, &body["embeds"])?;
+            self.stickers_for(c, &body["sticker_ids"])
+        });
         match checked {
             Ok(_) => self.in_channel(
                 community,

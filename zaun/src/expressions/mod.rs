@@ -12,6 +12,7 @@ mod assemble;
 mod catalogue;
 mod images;
 mod prepare;
+mod quota;
 pub mod render;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ mod tests;
 pub use assemble::Pieces;
 pub use images::{IMAGE_CACHE_BYTES, ImageCache};
 pub use prepare::{Prepared, prepare};
+pub use quota::{ExpressionQuota, STICKERS_PER_MESSAGE};
 pub use render::{Piece, jumbo, render};
 pub use zaun_community_protocol::command::object::{Expression, ExpressionKind};
 pub use zaun_community_protocol::expression::{EmojiRef, emoji_name_from, emoji_name_ok, find};

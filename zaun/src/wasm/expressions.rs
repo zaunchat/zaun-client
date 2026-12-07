@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use zaun_community_protocol::command::object::ExpressionKind;
-use zaun_community_protocol::ids::{ChannelId, CommunityId};
+use zaun_community_protocol::ids::{ChannelId, CommunityId, ExpressionId};
 
 use super::client::ZaunClient;
 use super::convert::{error, failure};
@@ -144,6 +144,8 @@ impl ZaunClient {
                 .map_err(|_| failure("bad_argument", "channel is not a valid id"))?;
             Ok((c, ch))
         });
+        let ids = Value::from(stickers.clone());
+        let target = target.and_then(|(c, ch)| self.stickers_for(c, &ids).map(|()| (c, ch)));
         match target {
             Ok((c, ch)) => super::client::named(
                 &self.shared,
@@ -158,6 +160,29 @@ impl ZaunClient {
 }
 
 impl ZaunClient {
+    /// `stickers` (`null`: none) checked against `community`'s catalogue: at most 3, none
+    /// twice, each one of its stickers.
+    pub(super) fn stickers_for(
+        &self,
+        community: CommunityId,
+        stickers: &Value,
+    ) -> Result<(), JsValue> {
+        let ids: Vec<ExpressionId> = match stickers {
+            Value::Null => return Ok(()),
+            v => serde_json::from_value(v.clone())
+                .map_err(|e| failure("bad_argument", format!("sticker_ids: {e}")))?,
+        };
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .map_err(|_| error(&crate::error::Error::Closed))?;
+        let data = cache
+            .get(&community)
+            .ok_or_else(|| error(&crate::error::Error::UnknownCommunity))?;
+        data.check_stickers(&ids).map_err(|e| error(&e))
+    }
+
     fn in_community_named(&self, community: &str, name: &str, body: Value) -> js_sys::Promise {
         match community_id(community) {
             Ok(c) => super::client::named(&self.shared, c, None, name, body),

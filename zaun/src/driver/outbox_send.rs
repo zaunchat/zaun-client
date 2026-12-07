@@ -24,6 +24,9 @@ impl Driver {
             community,
             channel: post.channel,
             content: post.content,
+            reply_to: post.reply_to,
+            mentions: post.mentions,
+            stickers: post.stickers,
             created_at: created,
             state: OutboxState::Sending {
                 retry_at: None,
@@ -34,9 +37,6 @@ impl Driver {
             entry,
             author: post.author,
             embeds: post.embeds,
-            reply_to: post.reply_to,
-            mentions: post.mentions,
-            stickers: post.stickers,
             text: prepared.text.to_string(),
         });
         self.outbox_save(community);
@@ -117,10 +117,10 @@ impl Driver {
                 components: Vec::new(),
                 flags: 0,
                 interaction: None,
-                reply_to: item.reply_to,
-                mentions: item.mentions,
+                reply_to: item.entry.reply_to,
+                mentions: item.entry.mentions,
                 attachments: Vec::new(),
-                stickers: item.stickers,
+                stickers: item.entry.stickers,
                 timestamp: sent.timestamp,
                 is_dm,
             },

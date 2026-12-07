@@ -52,6 +52,7 @@ mod unread;
 mod viewing;
 #[cfg(test)]
 mod viewing_tests;
+mod welcome_peek;
 
 pub(crate) use outbox::Shared as OutboxView;
 pub(crate) use relay::relay_name;

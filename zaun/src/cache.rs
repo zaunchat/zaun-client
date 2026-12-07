@@ -74,6 +74,10 @@ pub struct CommunityData {
     /// The host's `ice_policy` (who sees a participant's IP address), from the same welcome:
     /// ask the user with [`consent_text`](crate::consent_text) before the first join.
     pub voice_policy: Option<zaun_community_protocol::command::object::IcePolicy>,
+    /// The host's limits on custom emoji and stickers (counts and image bytes per community),
+    /// from its last welcome (`session.welcome.expressions`); `None` before one, or when the
+    /// host named none. See [`CommunityData::expression_quota`].
+    pub expression_limits: Option<zaun_community_protocol::command::session::HostExpressions>,
     /// The community's custom emoji and stickers (specification §8.16), by id: the
     /// `expressions` snapshot part, then each `expression.*` event. Bounded by the host's
     /// counts; an entry leaves with `expression.deleted`.
@@ -110,6 +114,7 @@ impl CommunityData {
             unread: BTreeMap::new(),
             voice_mesh_max: None,
             voice_policy: None,
+            expression_limits: None,
             expressions: BTreeMap::new(),
             expressions_rev: None,
             expressions_next: None,

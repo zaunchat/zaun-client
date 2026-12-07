@@ -196,3 +196,90 @@ fn a_community_left_takes_its_posts_and_their_file_with_it() {
         "the post's text is not left on disk"
     );
 }
+
+/// A reply with mentions and a sticker, posted through the outbox as `pending`.
+fn rich_post(d: &mut Driver, pending: u64) -> (Prepared, message::Send) {
+    use zaun_community_protocol::ids::{ExpressionId, MessageId, RoleId};
+
+    let body = message::Send {
+        components: Vec::new(),
+        flags: None,
+        content: "look".into(),
+        reply_to: Some(MessageId::from_bytes([3; 16])),
+        mentions: Some(Mentions {
+            everyone: false,
+            members: vec![MemberId::from_bytes([4; 16])],
+            roles: vec![RoleId::from_bytes([5; 16])],
+        }),
+        attachments: vec![],
+        embeds: Vec::new(),
+        sticker_ids: vec![ExpressionId::from_bytes([6; 16])],
+    };
+    let p = Prepared::new(&body, Some(COMMUNITY), Some(CHANNEL)).unwrap();
+    d.on_request(Request::Post {
+        prepared: Box::new(p.clone()),
+        post: PendingPost {
+            pending,
+            channel: CHANNEL,
+            author: MemberId::from_bytes([9; 16]),
+            content: body.content.clone(),
+            embeds: Vec::new(),
+            reply_to: body.reply_to,
+            mentions: body.mentions.clone().unwrap_or_default(),
+            stickers: body.sticker_ids.clone(),
+        },
+        created: 1_000,
+    });
+    (p, body)
+}
+
+#[test]
+fn a_reply_with_mentions_and_stickers_shows_them_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let client = offline_client(&dir.path().join("client"));
+    let (mut d, _) = driver(&client, &store);
+    member_here(&mut d, &store, STALE);
+    let (_, body) = rich_post(&mut d, 13);
+    drop(d);
+    let (mut again, _) = driver(&client, &store);
+    again.restore();
+    let shown = again.outbox_view.lock().unwrap()[0].clone();
+    assert_eq!(
+        (shown.reply_to, Some(shown.mentions), shown.stickers),
+        (body.reply_to, body.mentions, body.sticker_ids)
+    );
+}
+
+#[test]
+fn a_reply_with_mentions_and_stickers_carries_them_in_its_sent_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let client = offline_client(&dir.path().join("client"));
+    let (mut d, events) = driver(&client, &store);
+    member_here(&mut d, &store, STALE);
+    let (p, body) = rich_post(&mut d, 14);
+    d.links
+        .get_mut(&STALE)
+        .unwrap()
+        .waiters
+        .insert(p.request_id, Waiter::Outbox(14));
+    let ok = serde_json::json!({ "message_id": "AQEBAQEBAQEBAQEBAQEBAQ", "sequence": 4, "timestamp": 5 });
+    d.on_session(
+        STALE,
+        ClientEvent::Response(Response {
+            request_id: p.request_id,
+            kind: "message.send",
+            result: Ok(serde_json::value::to_raw_value(&ok).unwrap()),
+        }),
+    );
+    let sent = events.try_iter().find_map(|e| match e {
+        Event::Sent { message, .. } => Some(message),
+        _ => None,
+    });
+    let sent = sent.expect("sent");
+    assert_eq!(
+        (sent.reply_to, Some(sent.mentions), sent.stickers),
+        (body.reply_to, body.mentions, body.sticker_ids)
+    );
+}

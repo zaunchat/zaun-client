@@ -69,6 +69,22 @@ pub(crate) fn plan(o: &MessageOptions) -> Result<Plan<'_>> {
     Ok(Plan { sources, shapes })
 }
 
+/// Whether the community takes the post's embeds (a host that keeps them) and stickers (its
+/// own, at most three, none twice).
+fn allowed(
+    community: Option<&crate::cache::CommunityData>,
+    plan: &Plan<'_>,
+    o: &MessageOptions,
+) -> Result<()> {
+    embed::allowed(community, &plan.shapes)?;
+    if o.stickers.is_empty() {
+        return Ok(());
+    }
+    community
+        .ok_or(Error::UnknownCommunity)?
+        .check_stickers(&o.stickers)
+}
+
 /// The embeds with their pictures' ids: `ids[i]` is `sources[i]`'s.
 fn resolve(
     embeds: &[EmbedBuilder],
@@ -128,7 +144,7 @@ impl Client {
         o: &MessageOptions,
     ) -> Result<(message::Sent, Vec<Embed>)> {
         let plan = plan(o)?;
-        self.with_cache(|cache| embed::allowed(cache.get(&community), &plan.shapes))?;
+        self.with_cache(|cache| allowed(cache.get(&community), &plan, o))?;
         let mut ids = Vec::with_capacity(plan.sources.len());
         for source in &plan.sources {
             let options = o.upload_options(source);
@@ -161,7 +177,7 @@ impl Client {
         mut post: crate::driver::PendingPost,
     ) -> Result<()> {
         let plan = plan(&o)?;
-        self.with_cache(|cache| embed::allowed(cache.get(&community), &plan.shapes))?;
+        self.with_cache(|cache| allowed(cache.get(&community), &plan, &o))?;
         if plan.sources.is_empty() {
             let embeds = resolve(&o.embeds, &[], &[])?;
             let body: message::Send = serde_json::from_value(body_of(&o, &embeds, &[])?)

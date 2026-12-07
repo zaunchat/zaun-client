@@ -348,6 +348,8 @@ pub(crate) struct Link {
     /// Since when the connection lacks post-quantum both ways: nothing is sent or taken on it
     /// meanwhile (`changed`).
     pub(crate) pq_off_since: Option<u64>,
+    /// The welcome frame's expression limits, which the verified welcome leaves out.
+    pub(crate) welcome_peek: super::welcome_peek::WelcomePeek,
 }
 
 impl Link {
@@ -370,6 +372,7 @@ impl Link {
             resync: super::resync::Resync::default(),
             early: super::unread::Early::default(),
             pq_off_since: None,
+            welcome_peek: super::welcome_peek::WelcomePeek::default(),
         }
     }
 
