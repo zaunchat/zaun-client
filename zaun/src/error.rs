@@ -1,6 +1,7 @@
 //! What can go wrong. Messages never carry invitation secrets, keys or message content.
 
 use zaun_community_protocol::envelope::ErrorBody;
+use zaun_community_protocol::error_code::ErrorCode;
 
 /// A `zaun-client` failure.
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +14,18 @@ pub enum Error {
     #[error("simplex: {0}")]
     #[cfg(target_arch = "wasm32")]
     Simplex(#[from] crate::sx::SimplexClosed),
+    /// A review bot of the community refused this post or edit (`BLOCKED`, specification
+    /// §8.13 "Review"): nothing was published, to anyone. Show `reason`, the bot's own words,
+    /// as the send's failure. It is final: the host answers a resend of the same request the
+    /// same way, so it is never retried.
+    #[error("a review bot refused {kind}: {reason}")]
+    Blocked {
+        /// The command (`message.send` or `message.edit`).
+        kind: &'static str,
+        /// Why, as the bot gave it (at most 200 characters; `review unavailable` when the
+        /// community refuses what its review bots could not judge).
+        reason: String,
+    },
     /// The host refused the command with this protocol error.
     #[error("the host refused {kind}: {code}")]
     Refused {
@@ -82,6 +95,15 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Turns a refused or undecodable response into an [`Error`].
 pub(crate) fn refused(kind: &'static str, e: Option<ErrorBody>) -> Error {
     match e {
+        Some(body) if body.code == ErrorCode::Blocked => Error::Blocked {
+            kind,
+            reason: body
+                .extras
+                .reason
+                .as_ref()
+                .map(|r| r.as_str().to_owned())
+                .unwrap_or_default(),
+        },
         Some(body) => Error::Refused {
             kind,
             code: serde_json::to_value(body.code)
@@ -123,5 +145,36 @@ mod tests {
             assert_eq!(code, "RATE_LIMITED");
             assert_eq!(body.extras.category, Some(want));
         }
+    }
+
+    #[test]
+    fn a_blocked_send_is_a_typed_failure_with_the_bots_reason() {
+        let body: ErrorBody = serde_json::from_value(serde_json::json!({
+            "code": "BLOCKED",
+            "message": "blocked by review",
+            "reason": "no bad words here",
+        }))
+        .unwrap();
+        // Final, never retried: a recorded error is not transient (§7.3).
+        assert!(body.is_recorded());
+        let Error::Blocked { kind, reason } = refused("message.send", Some(body)) else {
+            panic!("not blocked");
+        };
+        assert_eq!(
+            (kind, reason.as_str()),
+            ("message.send", "no bad words here")
+        );
+    }
+
+    #[test]
+    fn a_blocked_reason_that_spells_a_code_reads_back_as_text() {
+        let body: ErrorBody = serde_json::from_value(serde_json::json!({
+            "code": "BLOCKED", "message": "blocked by review", "reason": "lockdown",
+        }))
+        .unwrap();
+        let Error::Blocked { reason, .. } = refused("message.edit", Some(body)) else {
+            panic!("not blocked");
+        };
+        assert_eq!(reason, "lockdown");
     }
 }

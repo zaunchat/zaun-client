@@ -20,6 +20,12 @@ impl<A: AgentPort> Engine<A> {
         let (source, size) = self.files.store.source(&self.files.dir, path)?;
         let now = self.clock.wall_ms();
         if let Some(rec) = self.shared_upload(name)? {
+            if rec.adopted {
+                return Err(fail(
+                    Code::RequestFailed,
+                    "an adopted upload is not made here",
+                ));
+            }
             let same = rec.source == source && rec.size == size;
             match &rec.phase {
                 Phase::Uploading if same && self.files.runs(rec.id) => return Ok(()),
@@ -44,6 +50,7 @@ impl<A: AgentPort> Engine<A> {
             phase: Phase::Uploading,
             waiting: Vec::new(),
             made_ms: now,
+            adopted: false,
         };
         self.save_shared(name, &rec)?;
         let key = FileKey::shared(id);

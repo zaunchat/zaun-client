@@ -5,7 +5,7 @@ use std::path::Path;
 use super::error::Result;
 use super::handle::Client;
 use super::sending::SendHandle;
-use crate::types::model::ChatRef;
+use crate::types::model::{ChatRef, SenderDescription};
 use crate::types::{FileKind, Request};
 
 impl Client {
@@ -34,6 +34,36 @@ impl Client {
     /// Takes upload `name` off the file servers and forgets it.
     pub fn delete_upload(&self, name: &str) -> Result<()> {
         self.request(Request::DeleteUpload {
+            name: name.to_owned(),
+        })
+    }
+
+    /// Takes over, as upload `name`, a file another client put on the servers, from its
+    /// `sender` description (`Request::AdoptUpload`): [`send_uploaded`](Self::send_uploaded)
+    /// then sends it as `file_name` of `size` bytes, adding recipients on the servers, and
+    /// [`delete_upload`](Self::delete_upload) deletes it. Usable until `expires` (epoch
+    /// seconds) less two hours; told as `Event::Upload`.
+    pub fn adopt_upload(
+        &self,
+        name: &str,
+        sender: SenderDescription,
+        file_name: &str,
+        size: u64,
+        expires: Option<i64>,
+    ) -> Result<()> {
+        self.request(Request::AdoptUpload {
+            name: name.to_owned(),
+            sender,
+            file_name: file_name.to_owned(),
+            size,
+            expires,
+        })
+    }
+
+    /// Forgets upload `name` without taking it off the servers (`Request::ReleaseUpload`); a
+    /// ready one's sender description arrives as `Event::Upload` (`Released`).
+    pub fn release_upload(&self, name: &str) -> Result<()> {
+        self.request(Request::ReleaseUpload {
             name: name.to_owned(),
         })
     }

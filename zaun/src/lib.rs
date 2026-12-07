@@ -38,6 +38,8 @@
 
 mod api;
 #[cfg(not(target_arch = "wasm32"))]
+mod attachment;
+#[cfg(not(target_arch = "wasm32"))]
 mod bots;
 mod budget;
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,6 +76,7 @@ mod store;
 mod sx;
 mod typing;
 pub mod ui;
+mod upload;
 /// Voice: natively a str0m mesh over UDP; in WebAssembly the same rules (`voice/web.rs`)
 /// over the browser's WebRTC, driven from `wasm/voice.rs`.
 #[cfg_attr(target_arch = "wasm32", path = "voice/web.rs")]
@@ -122,6 +125,7 @@ pub use presence::Presence;
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};
+pub use upload::UploadOptions;
 pub use voice::consent::{consent_text, consented};
 #[cfg(not(target_arch = "wasm32"))]
 pub use voice::{
@@ -133,4 +137,6 @@ pub use voice::{
 pub use zaun_community_protocol as protocol;
 /// A message's rich embed as the protocol has it ([`Message::embeds`]); build one to send with
 /// [`EmbedBuilder`].
-pub use zaun_community_protocol::command::object::{Embed, EmbedAuthor, EmbedField, EmbedFooter};
+pub use zaun_community_protocol::command::object::{
+    Availability, Embed, EmbedAuthor, EmbedField, EmbedFooter, MediaHints,
+};

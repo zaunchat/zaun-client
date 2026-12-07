@@ -10,7 +10,7 @@ use super::convert::{closed, error};
 use super::shared::Shared;
 use crate::roster::Note;
 use crate::store::StoreError;
-use crate::types::model::{ChatMessage, ChatRef, Friend};
+use crate::types::model::{ChatMessage, ChatRef, Friend, UploadState};
 use crate::types::{Event, Request};
 
 /// What a layer hears, in the order it happened, after the JS handlers of the same run.
@@ -32,6 +32,11 @@ pub enum Heard {
         json: serde_json::Map<String, serde_json::Value>,
     },
     Offline(bool),
+    /// What became of a file put up once (`Request::UploadFile`, `ReleaseUpload`).
+    Upload {
+        name: String,
+        state: UploadState,
+    },
     /// The engine stopped.
     Exited,
 }
@@ -61,9 +66,13 @@ impl Heard {
         })
     }
 
-    pub(super) const fn of_event(e: &Event) -> Option<Self> {
+    pub(super) fn of_event(e: &Event) -> Option<Self> {
         match e {
             Event::Exited { .. } => Some(Self::Exited),
+            Event::Upload { name, state } => Some(Self::Upload {
+                name: name.clone(),
+                state: state.clone(),
+            }),
             _ => None,
         }
     }

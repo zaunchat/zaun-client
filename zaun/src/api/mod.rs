@@ -22,5 +22,7 @@ mod presence;
 mod structure;
 #[cfg(not(target_arch = "wasm32"))]
 mod typing;
+#[cfg(not(target_arch = "wasm32"))]
+mod upload;
 
 pub use moves::HandOff;

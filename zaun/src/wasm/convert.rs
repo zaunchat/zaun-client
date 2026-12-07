@@ -41,6 +41,14 @@ pub(super) fn error(e: &Error) -> JsValue {
                 "body": body,
             }));
         }
+        Error::Blocked { kind, reason } => {
+            return to_js(&json!({
+                "code": "BLOCKED",
+                "command": kind,
+                "detail": e.to_string(),
+                "reason": reason,
+            }));
+        }
         Error::Simplex(_) => "simplex",
         Error::BadLink => "bad_link",
         Error::UnknownCommunity => "unknown_community",
@@ -138,6 +146,16 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
         Event::ChannelResync { community, channel } => (
             "resync",
             json!({ "community": community, "channel": channel }),
+        ),
+        Event::DownloadProgress {
+            community,
+            attachment,
+            received,
+            total,
+        } => (
+            "downloadProgress",
+            json!({ "community": community, "attachment": attachment,
+                    "received": received, "total": total }),
         ),
         // `send_pending` is native only: in JS `send` already returns a promise.
         Event::Sent {

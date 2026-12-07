@@ -23,6 +23,7 @@ mod runner;
 mod send;
 mod shared;
 mod shared_add;
+mod shared_adopt;
 mod shared_drop;
 mod shared_send;
 mod shared_upload;
@@ -51,6 +52,7 @@ pub use queued::queue;
 #[cfg(feature = "wasm")]
 pub use runner::FileRunner;
 pub use send::FileMeta;
+pub(crate) use shared_adopt::Adopt;
 pub use store::{DiskFiles, FileStore};
 #[cfg(feature = "wasm")]
 pub use stream::FileStream;

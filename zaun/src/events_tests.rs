@@ -64,3 +64,51 @@ fn an_edit_event_carries_the_new_mentions_and_none_when_they_stayed() {
     assert_eq!(seen, vec![Some(ada), None]);
     client.close();
 }
+
+#[test]
+fn an_attachment_update_from_either_stream_is_its_own_event_and_progress_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = offline_client(dir.path());
+    let id = zaun_community_protocol::ids::AttachmentId::from_bytes([4; 16]);
+    let body = json!({ "attachment_id": id.to_b64(), "name": "a.png", "size": 3,
+                       "mime": "image/png", "sha3_256": "A".repeat(43),
+                       "availability": "stored", "width": 2, "height": 2 });
+    let Ok(Parsed::Known(event)) = Catalogue::parse("attachment.updated", &body.to_string()) else {
+        panic!("attachment.updated did not parse");
+    };
+    for channel in [Some(CHANNEL), None] {
+        let inner = Inner::Update {
+            community: COMMUNITY,
+            channel,
+            actor: None,
+            event: Box::new(event.clone()),
+        };
+        match client.wrap(inner) {
+            Event::AttachmentUpdate {
+                channel: seen,
+                attachment,
+                ..
+            } => {
+                assert_eq!(seen.map(|c| c.id()), channel);
+                assert_eq!(attachment.attachment_id, id);
+                assert_eq!(attachment.media.width, Some(2));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let progress = Inner::DownloadProgress {
+        community: COMMUNITY,
+        attachment: id,
+        received: 30,
+        total: 100,
+    };
+    assert!(matches!(
+        client.wrap(progress),
+        Event::DownloadProgress {
+            received: 30,
+            total: 100,
+            ..
+        }
+    ));
+    client.close();
+}

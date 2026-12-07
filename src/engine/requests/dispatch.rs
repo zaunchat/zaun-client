@@ -80,6 +80,22 @@ impl<A: AgentPort> Engine<A> {
                 self.send_uploaded(chat, &name, kind, meta)
             }
             Request::DeleteUpload { name } => self.delete_upload(&name),
+            Request::AdoptUpload {
+                name,
+                sender,
+                file_name,
+                size,
+                expires,
+            } => {
+                let adopt = crate::engine::files::Adopt {
+                    sender,
+                    file_name,
+                    size,
+                    expires,
+                };
+                self.adopt_upload(&name, adopt)
+            }
+            Request::ReleaseUpload { name } => self.release_upload(&name),
             Request::ReceiveFile { chat, item } => self.receive_file(chat, item),
             Request::StreamFile { chat, item } => self.stream_file(chat, item),
             Request::CancelFile { chat, item } => self.cancel_file(chat, item),

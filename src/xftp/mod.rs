@@ -84,7 +84,7 @@ pub use file_decrypt::decrypt_chunks;
 pub use file_encrypt::encrypt_bytes;
 #[cfg(feature = "native")]
 pub use file_encrypt::{EncryptParams, encrypt_file};
-pub use file_header::FileHeader;
+pub use file_header::{FileHeader, MAX_HEADER_LEN};
 pub use handshake::{
     Negotiated, Patience, TlsFacts, accept_ack, accept_server_hello, client_handshake,
     handshake_body, verify_identity,

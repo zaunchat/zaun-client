@@ -1,6 +1,7 @@
 //! Files over XFTP (codec: a_sent_picture_…, a_small_received_picture_…, a_large_picture_…,
 //! a_video_and_a_file_…, sending_says_what_the_file_is_…, locating_a_file_…; streams).
 
+mod adopt;
 mod cancel;
 mod fake;
 mod limits;

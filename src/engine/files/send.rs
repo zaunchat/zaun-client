@@ -48,7 +48,7 @@ impl<A: AgentPort> Engine<A> {
         self.room_for_transfer()?;
         let (source, size) = self.files.store.source(&self.files.dir, path)?;
         let name = file_name(&source)?;
-        let (item, sent) = self.offer_file(chat, &source, &name, size, kind, meta)?;
+        let (item, sent) = self.offer_file(chat, Some(&source), &name, size, kind, meta)?;
         let members = match chat {
             ChatRef::Direct(_) => None,
             ChatRef::Group(g) => {
@@ -66,7 +66,7 @@ impl<A: AgentPort> Engine<A> {
     pub(super) fn offer_file(
         &mut self,
         chat: ChatRef,
-        source: &Path,
+        source: Option<&Path>,
         name: &str,
         size: u64,
         kind: FileKind,
@@ -92,7 +92,7 @@ impl<A: AgentPort> Engine<A> {
             preview: preview.map(<[u8]>::to_vec),
             duration,
             caption: text.to_owned(),
-            local: Some(source.to_path_buf()),
+            local: source.map(Path::to_path_buf),
             state: FileState::Sending { percent: 0 },
         };
         let mut item = ItemRecord::new(MessageAuthor::Me, show(kind, media), self.clock.wall_ms());
@@ -104,7 +104,7 @@ impl<A: AgentPort> Engine<A> {
             self.put_index(&keys::sent(conn, *agent_id), m.id)?;
         }
         self.emit(Event::Messages(vec![m.clone()]));
-        let mut rec = FileRecord::new(Way::Sent, kind, Some(source.to_path_buf()));
+        let mut rec = FileRecord::new(Way::Sent, kind, source.map(Path::to_path_buf));
         rec.active = true;
         self.save_file(chat, m.id, &rec)?;
         self.tag_file(FileKey::of(chat, m.id), &sent);

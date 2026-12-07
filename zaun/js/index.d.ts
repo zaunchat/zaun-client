@@ -68,11 +68,15 @@ export interface BanResult {
 
 export class ZaunError extends Error {
   /** Lowercase for a local failure (`timeout`, `closed`, `bad_link`, `unsupported`, …), or
-   * the host's own code (`FORBIDDEN`, `RATE_LIMITED`, …). */
+   * the host's own code (`FORBIDDEN`, `RATE_LIMITED`, `BLOCKED`, …). */
   code: string;
   /** The command the host refused. */
   command?: string;
   body?: unknown;
+  /** `BLOCKED`: a review bot refused this post or edit, and nobody received it. Show this
+   * reason (the bot's words, at most 200 characters) as the send's failure; do not retry: the
+   * same request gets the same answer. */
+  reason?: string;
 }
 
 export class Collection<K, V> extends Map<K, V> {
@@ -92,7 +96,7 @@ export type PermissionFlag =
   | "EmbedLinks" | "AddReactions" | "MentionEveryone" | "CreateThreads" | "ManageThreads"
   | "SendMessagesInThreads" | "BypassSlowmode" | "Connect" | "Speak" | "Stream" | "Video"
   | "MuteMembers" | "DeafenMembers" | "MoveMembers" | "ManageReports" | "ManageSafety"
-  | "UseApplicationCommands";
+  | "UseApplicationCommands" | "KeepFiles";
 export type PermissionResolvable = bigint | string | Permissions | PermissionResolvable[];
 
 export class Permissions {
@@ -113,6 +117,12 @@ export class Community {
   /** The host's voice `ice_policy` from its welcome: ask with `voiceConsentText` before the
    * first join. `null` while the welcome named no voice (not yet, or voice is off there). */
   readonly voicePolicy: IcePolicy | null;
+  /** How long a relay-only file stays fetchable, seconds, from the host's welcome
+   * (`attachments.relay_ttl_s`); `null` before one. */
+  readonly relayTtlSeconds: number | null;
+  /** Whether the host keeps files at all (`attachments.keep` of its welcome): without it
+   * `send({ keep: true })` and `Attachment.keep()` are refused (`no_storage`). */
+  readonly keepsFiles: boolean;
   readonly me: Member | null;
   readonly channels: Collection<string, Channel> & {
     create(name: string, options?: { type?: "text" | "announcement" | "voice" | "category"; parent?: Channel | string }): Promise<Channel>;
@@ -163,7 +173,8 @@ export class Community {
   readonly bots: Collection<string, BotCard>;
   fetchBots(): Promise<BotCard[]>;
   bot(botId: string): Promise<BotCard>;
-  /** Owner only: installs the `.zbot` uploaded as attachment `pkg`. */
+  /** Owner only: installs the `.zbot` uploaded as attachment `pkg`, uploaded kept
+   * (`raw.upload(…, { keep: true })`): a relay-only package is refused (`CONFLICT`). */
   /** presence: every member not offline. */
   readonly presences: Array<Presence & { member: Member }>;
   /** Sets this member's custom status here; no text and no emoji clears it. */
@@ -211,6 +222,9 @@ export interface BotCapabilities {
   /** Open direct messages with members and take theirs; without it a bot cannot write into a
    * DM. */
   dms?: boolean;
+  /** Read members' posts and edits before anyone receives them, and allow, block (the sender
+   * gets `BLOCKED` and the reason) or report each. Moderators and the owner are reviewed too. */
+  review?: boolean;
   storage_bytes?: number;
   network?: string[];
   /** Exact `host:port` addresses next to the host it may reach (≤ 8); only the operator's
@@ -536,11 +550,49 @@ export interface DmChannelData {
   [field: string]: unknown;
 }
 
-export interface FileToSend {
+export interface FileToSend extends MediaHintsInput {
   name: string;
   data: Uint8Array | ArrayBuffer | Blob;
   /** Guessed from the name when not given. */
   contentType?: string;
+}
+
+/** Media hints a file goes up with, for readers' placeholders: never checked against the
+ * bytes (a relay-only file never reaches the host), so readers use the decoded file's own
+ * size once it loads. This package decodes no media: the app computes them, the ThumbHash
+ * included (with a ThumbHash library, from the decoded picture or a video's poster). */
+export interface MediaHintsInput {
+  /** Pixels, 1 to 16384, with `height`. */
+  width?: number;
+  /** Pixels, 1 to 16384, with `width`. */
+  height?: number;
+  /** A video's or a sound's length, ms. */
+  durationMs?: number;
+  /** A ThumbHash, 1 to 64 bytes (or its base64url text). */
+  preview?: Uint8Array | string;
+}
+
+/** `availability` of an attachment: `stored` (kept on the host for good), `relay` (on the
+ * file servers until `expires_at`), `expired`, `removed` or `failed`. */
+export type Availability = "stored" | "relay" | "expired" | "removed" | "failed";
+
+/** An attachment as the protocol has it (`Attachment.data`, `attachmentUpdate`). */
+export interface AttachmentData {
+  attachment_id: string;
+  name: string;
+  size: number;
+  mime: string;
+  sha3_256: string;
+  availability: Availability;
+  /** A relay-only attachment's end, ms since the epoch; absent for a kept one. */
+  expires_at?: number;
+  /** Why it failed, or why keeping it failed (`relay` with a failure, the keeper only). */
+  failure?: "file_server" | "transfer" | "mismatch" | "not_received";
+  width?: number;
+  height?: number;
+  duration_ms?: number;
+  /** A ThumbHash, base64url. */
+  preview?: string;
 }
 
 /** An embed's picture: a file to upload with the message (PNG, JPEG, GIF or WebP), a
@@ -630,6 +682,10 @@ export type MessageOptions =
       /** discord.js's: lets the mentions the content shows notify, all of a kind (`parse`) or
        * these ids only (`users`, `roles`). */
       allowedMentions?: AllowedMentions;
+      /** Keep the files and pictures on the host for good (`KEEP_FILES`). By default
+       * (`false`, even for an administrator) they are relay-only: on the file servers until
+       * `community.relayTtlSeconds` runs out, the host holding only their descriptions. */
+      keep?: boolean;
     };
 
 /** Who a post notifies: ids, or the Member and Role objects. The host drops `everyone`, and
@@ -772,6 +828,22 @@ export class Attachment {
   readonly name: string;
   readonly size: number;
   readonly contentType: string;
+  /** The protocol's record; `keep()` and `Message.applyAttachmentUpdate` replace it. */
+  data: AttachmentData;
+  readonly availability: Availability;
+  /** A relay-only attachment's end; `null` for a kept one. */
+  readonly expiresAt: Date | null;
+  /** Hints only, for a placeholder: use the decoded file's own size once it loads. */
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly durationMs: number | null;
+  /** The ThumbHash's bytes, to decode with a ThumbHash library; a hint only. */
+  readonly preview: Uint8Array | null;
+  /** Whether it expired at `now` (ms or a Date; this moment by default). */
+  isExpired(now?: number | Date): boolean;
+  /** Keeps this relay-only attachment on the host for good (`KEEP_FILES`) and takes the
+   * host's record (`relay` while the host fetches it); `attachmentUpdate` follows. */
+  keep(): Promise<this>;
   /** The bytes, checked against the attachment's size and SHA3-256. */
   download(): Promise<Uint8Array>;
   /** The file to read while it downloads, once its first chunk is here and the file's length
@@ -816,6 +888,9 @@ export class Message {
   readonly editedAt: Date | null;
   readonly replyTo: string | null;
   readonly attachments: Collection<string, Attachment>;
+  /** Takes an attachment's new record (`attachmentUpdate`'s) when it is one of this
+   * message's: a kept one is `stored` and no longer expires. Answers whether it was. */
+  applyAttachmentUpdate(data: AttachmentData): boolean;
   /** Its embeds; on a partial message `null` when the event did not say (an edit that left
    * them as they were). */
   embeds: Embed[] | null;
@@ -1020,6 +1095,14 @@ export interface ClientEvents {
   interactionReply: [reply: { community: Community; channel: Channel | null; interaction: string; op: "created" | "updated" | "deleted"; message: Message | null; data: any }];
   modalOpen: [modal: { community: Community; channel: Channel | null; interaction: string; customId: string; title: string; components: ComponentData[] }];
   autocomplete: [suggestions: { community: Community; channel: Channel | null; interaction: string; choices: { name: string; value: string | number }[] }];
+  /** An attachment changed: kept for good (`stored`, told to everyone who reads the channel),
+   * keeping it failed (still `relay`, with `failure`, the keeper only), or a kept upload's
+   * verdict (the uploader only). Messages shown with it take it with
+   * `message.applyAttachmentUpdate(update.data)`. */
+  attachmentUpdate: [update: { community: Community; channel: Channel | null; data: AttachmentData }];
+  /** Part of an attachment this client is downloading arrived: `received` of `total` bytes
+   * (each change of its percentage). The file is still checked once whole. */
+  downloadProgress: [progress: { community: Community; attachment: string; received: number; total: number }];
   interactionFail: [failure: { community: Community; channel: Channel | null; interaction: string; reason: "timeout" | "bot_error" | "bot_unavailable" }];
 }
 

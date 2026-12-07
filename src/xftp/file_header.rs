@@ -4,6 +4,10 @@ use crate::encoding::{Decode, DecodeError, Decoder, Encode, EncodeError};
 /// Longest name `Text`'s one-byte length prefix can carry.
 const MAX_NAME: usize = 255;
 
+/// The most bytes a header adds in front of a file's content: its name and its extension
+/// slot, each at most 255 bytes behind a length byte, and the slot's tag.
+pub const MAX_HEADER_LEN: u64 = 1 + 255 + 1 + 1 + 255;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
     pub file_name: String,

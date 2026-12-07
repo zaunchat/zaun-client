@@ -408,6 +408,46 @@ fn an_attachment_is_uploaded_posted_and_downloaded_through_a_real_host() {
     assert_eq!(saved, out.join("photo.png"));
     assert_eq!(std::fs::read(&saved).unwrap(), bytes);
     eprintln!("300 KiB: upload and post {upload_ms} ms, download {download_ms} ms");
+    // Relay-only by default: the host holds its description until the servers drop it.
+    assert_eq!(a.availability(), zaun_client::Availability::Relay);
+    assert!(a.expires_at().is_some() && !a.is_expired());
+
+    // A kept post: the bytes go to the host, which keeps them for good.
+    let kept = general
+        .send(
+            zaun_client::MessageOptions::new()
+                .content("kept")
+                .file_bytes("kept.txt", b"kept for good".to_vec())
+                .keep_files(true),
+        )
+        .unwrap();
+    let km = wait(&member, 30, "the kept post", |e| match e {
+        Event::MessageCreate(m) if m.id() == kept.id() => Some(m),
+        _ => None,
+    });
+    let k = &km.attachments()[0];
+    assert_eq!(
+        (k.availability(), k.expires_at()),
+        (zaun_client::Availability::Stored, None)
+    );
+    let saved = k.download(dir.path().join("kept")).unwrap();
+    assert_eq!(std::fs::read(saved).unwrap(), b"kept for good");
+
+    // Keeping the relay-only photo later (the owner has KEEP_FILES): readers hear it stored.
+    let mine = community.channel(general.id()).messages(None, 10).unwrap();
+    let photo = mine.iter().find(|h| h.id() == sent.id()).unwrap();
+    let keeping = photo.attachments()[0].keep().unwrap();
+    assert_eq!(keeping.attachment_id, a.id());
+    let stored = wait(&member, 60, "the kept photo", |e| match e {
+        Event::AttachmentUpdate { attachment, .. } if attachment.attachment_id == a.id() => {
+            Some(attachment)
+        }
+        _ => None,
+    });
+    assert_eq!(stored.availability, zaun_client::Availability::Stored);
+    let mut shown = m.clone();
+    assert!(shown.apply_attachment(&stored));
+    assert_eq!(shown.attachments()[0].expires_at(), None);
 
     // History carries it too; deleting the message removes it at the host.
     let history = theirs.channel(general.id()).messages(None, 10).unwrap();

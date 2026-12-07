@@ -2,8 +2,13 @@
 
 use std::path::PathBuf;
 
+use simplex_client::types::model::UploadState;
 use simplex_client::{ChatMessage, ChatRef, FileState, MessageBody};
 pub(crate) use zaun_community_protocol::framing::app_data::{DATA_TAG, FALLBACK_TEXT, data, frame};
+
+/// What every relay upload's name starts with: only those uploads reach the driver, so one
+/// the application makes through the SimpleX client is never touched.
+pub(crate) const RELAY_PREFIX: &str = "zaun-relay/";
 
 /// A SimpleX event as the driver sees it. Ids are SimpleX friend ids.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +36,10 @@ pub(crate) enum Wire {
         item: i64,
         path: PathBuf,
     },
+    /// Part of a file this client is receiving arrived.
+    FileProgress { friend: i64, item: i64, percent: u8 },
+    /// What became of relay upload `name`.
+    Upload { name: String, state: UploadState },
     /// A file this client was receiving failed or was cancelled.
     FileFailed { friend: i64, item: i64 },
     /// A file this client sent finished uploading (`ok`), or failed.
@@ -63,6 +72,7 @@ pub(crate) fn classify(event: simplex_client::Event) -> Wire {
         SxEvent::MessageUpdate(m) => file_update(m.info()),
         SxEvent::Offline(offline) => Wire::Offline(offline),
         SxEvent::Raw(simplex_client::types::Event::Exited { .. }) => Wire::Exited,
+        SxEvent::Raw(simplex_client::types::Event::Upload { name, state }) => upload(name, state),
         _ => Wire::Ignored,
     }
 }
@@ -85,7 +95,17 @@ pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
         Heard::MessageUpdate(m) => file_update(&m),
         Heard::Offline(offline) => Wire::Offline(offline),
         Heard::Exited => Wire::Exited,
+        Heard::Upload { name, state } => upload(name, state),
         Heard::Data { .. } | Heard::Ready => Wire::Ignored,
+    }
+}
+
+/// A relay upload's news; any other upload's is the application's own.
+fn upload(name: String, state: UploadState) -> Wire {
+    if name.starts_with(RELAY_PREFIX) {
+        Wire::Upload { name, state }
+    } else {
+        Wire::Ignored
     }
 }
 
@@ -136,6 +156,15 @@ fn file_update(info: &ChatMessage) -> Wire {
             path: path.clone(),
         },
         (FileState::Failed | FileState::Cancelled, false) => Wire::FileFailed { friend, item },
+        (FileState::Receiving { percent }, false) => Wire::FileProgress {
+            friend,
+            item,
+            percent: *percent,
+        },
         _ => Wire::Ignored,
     }
 }
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod tests;

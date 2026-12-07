@@ -8,7 +8,7 @@ use crate::types::kind::FileKind;
 use crate::types::model::bytes;
 use crate::types::model::{
     CallRequest, ChatPrefs, ChatProfile, ChatRef, GroupPrefs, LinkInfo, MemberRole, Picture,
-    StreamRequest,
+    SenderDescription, StreamRequest,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +82,26 @@ pub enum Request {
     /// Takes upload `name` off the file servers and forgets it; messages still waiting for it
     /// fail.
     DeleteUpload {
+        name: String,
+    },
+    /// Takes over a file another client put on the servers, from its `sender` description,
+    /// as upload `name`: `SendUploaded` then sends it as `file_name` of `size` bytes (the
+    /// size before encryption) without any upload here, adding recipients as needed, and
+    /// `DeleteUpload` takes it off the servers. Every server it names must be one of the
+    /// client's own. It is usable until `expires` (epoch seconds) less two hours. An upload of
+    /// that name with the same description is kept; another one is replaced (and deleted from
+    /// the servers). Told as `Event::Upload` (`Ready`).
+    AdoptUpload {
+        name: String,
+        sender: SenderDescription,
+        file_name: String,
+        size: u64,
+        expires: Option<i64>,
+    },
+    /// Forgets upload `name` here without taking it off the servers. A ready upload is told
+    /// as `Event::Upload` (`Released`) with its sender description, for another client to
+    /// adopt; any other is forgotten silently.
+    ReleaseUpload {
         name: String,
     },
     ReceiveFile {
