@@ -42,10 +42,18 @@ fn serve<A: AgentPort>(
             }
             continue;
         };
+        let i = op.index();
+        if Some(i) == out {
+            // `has_out` above means there is one; the selected send must be completed.
+            let Some(e) = engine.pop_out() else { continue };
+            if op.send(events, e).is_err() {
+                return;
+            }
+            continue;
+        }
         // The commands this turn makes share a write: a reply that waits behind another's
         // unacknowledged one (a relay without TCP_NODELAY) costs a round trip.
         engine.begin_turn();
-        let i = op.index();
         if Some(i) == req {
             match op.recv(requests) {
                 Ok(r) => engine.on_request(r),
@@ -66,16 +74,6 @@ fn serve<A: AgentPort>(
             // The engine holds a sender, so the channel never closes while it runs.
             if let Ok(d) = op.recv(&jobs) {
                 engine.on_job(d);
-            }
-        } else if Some(i) == out {
-            // `has_out` above means there is one; the selected send must be completed.
-            let Some(e) = engine.pop_out() else {
-                let _ = engine.end_turn();
-                continue;
-            };
-            if op.send(events, e).is_err() {
-                let _ = engine.end_turn();
-                return;
             }
         }
         if !engine.end_turn() {

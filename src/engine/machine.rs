@@ -51,6 +51,8 @@ pub struct Engine<A: AgentPort> {
     /// At most this many of those stay per friend; set at start.
     pub(crate) received_cap: Option<u32>,
     out: VecDeque<Event>,
+    /// How many events were waiting when the turn began (`turn.rs`).
+    pub(crate) turn_out: usize,
 }
 
 impl<A: AgentPort> Engine<A> {
@@ -71,6 +73,7 @@ impl<A: AgentPort> Engine<A> {
             keep_received: true,
             received_cap: None,
             out: VecDeque::new(),
+            turn_out: 0,
         }
     }
 
@@ -87,6 +90,11 @@ impl<A: AgentPort> Engine<A> {
     #[must_use]
     pub fn out_len(&self) -> usize {
         self.out.len()
+    }
+
+    /// Drops the events put out after the first `keep`.
+    pub(crate) fn drop_out_after(&mut self, keep: usize) {
+        self.out.truncate(keep);
     }
 
     /// The first of the user's own messages put out after the first `start` events.

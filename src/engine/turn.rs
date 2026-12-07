@@ -6,6 +6,7 @@ use super::machine::Engine;
 impl<A: AgentPort> Engine<A> {
     /// Holds the turn's commands and opens its store group.
     pub fn begin_turn(&mut self) {
+        self.turn_out = self.out_len();
         self.agent.cork();
         if let Err(e) = self.store.begin_group() {
             // Each write then commits on its own, as it would without groups.
@@ -16,7 +17,8 @@ impl<A: AgentPort> Engine<A> {
     /// Commits the turn's writes, then sends its commands, so no command leaves before the
     /// state it moved on (a ratchet step, a queued message) is stored. False when the commit
     /// failed: what the turn changed in memory is then ahead of the store, so its commands
-    /// are dropped and the engine must stop; a restart goes on from the store.
+    /// and the events it put out are dropped, and the engine must stop; a restart goes on
+    /// from the store.
     #[must_use]
     pub fn end_turn(&mut self) -> bool {
         match self.store.end_group() {
@@ -28,6 +30,7 @@ impl<A: AgentPort> Engine<A> {
                 self.log
                     .line(format_args!("store commit failed, stopping: {e}"));
                 self.agent.discard();
+                self.drop_out_after(self.turn_out);
                 false
             }
         }
