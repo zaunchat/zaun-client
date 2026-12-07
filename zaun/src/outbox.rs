@@ -1,0 +1,53 @@
+//! Posts on their way (the outbox): each is stored before it leaves and stays until the host
+//! accepts it, so a lost connection, a restart of the app or of the host loses none and sends
+//! none twice: every send carries the same `request_id`, which the host's idempotency record
+//! answers (specification §7.3).
+
+use serde::{Deserialize, Serialize};
+use zaun_community_protocol::ids::{ChannelId, CommunityId};
+
+/// A post in the outbox, as the application shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboxEntry {
+    /// The number [`MessageSent`](crate::event::Event::Sent) and the failure name it by.
+    pub pending: u64,
+    /// Where it goes.
+    pub community: CommunityId,
+    /// Its channel.
+    pub channel: ChannelId,
+    /// Its text.
+    pub content: String,
+    /// When it was posted here, ms since the Unix epoch.
+    pub created_at: u64,
+    /// Where it is.
+    pub state: OutboxState,
+}
+
+/// Where a post in the outbox is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OutboxState {
+    /// On its way; sent again until the host answers. After a refusal for now (`RATE_LIMITED`,
+    /// `BUSY`, `SLOWMODE_ACTIVE`) `error` names it and `retry_at` (ms since the epoch) says
+    /// when it goes again.
+    Sending {
+        /// When it is sent again after a refusal for now.
+        retry_at: Option<u64>,
+        /// The code of that refusal.
+        error: Option<String>,
+    },
+    /// The host refused it for good, or nobody answered for a day (after which the host may
+    /// have forgotten it). It stays until the application retries it (as a new post) or
+    /// discards it.
+    Failed {
+        /// Why.
+        error: String,
+    },
+}
+
+/// A JS-safe random number for a new post (below 2⁵³), unique across restarts.
+pub(crate) fn new_pending() -> u64 {
+    let mut bytes = [0u8; 8];
+    let _ = zaun_community_protocol::ids::fill_random(&mut bytes);
+    (u64::from_le_bytes(bytes) & ((1 << 53) - 1)).max(1)
+}

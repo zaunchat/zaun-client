@@ -136,16 +136,32 @@ pub(crate) enum Request {
         hash: KeyHash,
         reply: Sender<Result<Seen>>,
     },
-    /// A post whose outcome is reported as an event (`Channel::send_pending`).
+    /// A post for the outbox, its outcome reported as an event (`Channel::send_pending`).
     Post {
-        community: CommunityId,
-        send: SendFn,
+        prepared: Box<zaun_community_protocol::client::Prepared>,
         post: PendingPost,
+        created: u64,
+    },
+    /// Send failed post `pending` again, as a new post.
+    RetryPost {
+        pending: u64,
+        reply: Sender<Result<()>>,
+    },
+    /// Drop failed post `pending`.
+    DiscardPost {
+        pending: u64,
+        reply: Sender<Result<()>>,
     },
     /// Reports an event (the outcome of a post that uploaded files first).
     Emit(crate::event::Event),
     /// typing: tell the host this member is typing in `channel` (a signal, no answer).
     Typing {
+        community: CommunityId,
+        channel: ChannelId,
+    },
+    /// typing: tell the host this member stopped typing in `channel` (the draft emptied, the
+    /// composer lost focus).
+    StopTyping {
         community: CommunityId,
         channel: ChannelId,
     },
@@ -162,22 +178,6 @@ pub(crate) enum Request {
     },
     /// Save and stop.
     Stop,
-}
-
-impl PendingPost {
-    /// An emptied one, left behind once its outcome is reported.
-    pub(crate) fn taken() -> Self {
-        Self {
-            pending: 0,
-            channel: ChannelId::from_bytes([0; 16]),
-            author: MemberId::from_bytes([0; 16]),
-            content: String::new(),
-            embeds: Vec::new(),
-            reply_to: None,
-            mentions: zaun_community_protocol::command::object::Mentions::default(),
-            stickers: Vec::new(),
-        }
-    }
 }
 
 /// What a pending post's outcome event needs besides the host's answer.
@@ -290,6 +290,8 @@ pub(crate) enum Waiter {
     },
     /// `community.descriptor.publish` of a root rotation (recovery).
     Recover(Box<super::recover::Recovering>),
+    /// A post of the outbox, by its `pending` number.
+    Outbox(u64),
 }
 
 /// What a join or a creation needs to sign its registration again, once, over a newer
@@ -343,6 +345,9 @@ pub(crate) struct Link {
     pub(crate) resync: super::resync::Resync,
     /// Channel events reported ahead of their cursor (tiered push), reported once.
     pub(crate) early: super::unread::Early,
+    /// Since when the connection lacks post-quantum both ways: nothing is sent or taken on it
+    /// meanwhile (`changed`).
+    pub(crate) pq_off_since: Option<u64>,
 }
 
 impl Link {
@@ -364,6 +369,7 @@ impl Link {
             unbound: false,
             resync: super::resync::Resync::default(),
             early: super::unread::Early::default(),
+            pq_off_since: None,
         }
     }
 

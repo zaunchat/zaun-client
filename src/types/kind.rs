@@ -15,6 +15,7 @@ pub enum RequestKind {
     MarkRead,
     History,
     Refresh,
+    Reconnect,
     Group,
     RemoveFriend,
     SendFile,

@@ -59,6 +59,7 @@ impl Driver {
                 self.resume_move(&saved, moving);
                 continue;
             }
+            self.outbox_load(saved.community_id);
             let Some(ready) = crate::sx::friend_ready(&self.sx, saved.friend) else {
                 self.emit(Event::Disconnected(saved.community_id));
                 continue;

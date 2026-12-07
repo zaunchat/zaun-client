@@ -5,6 +5,7 @@ mod conn_version;
 mod enqueue;
 mod message;
 mod outcome;
+mod rcv_hashes;
 mod receipts;
 mod receive;
 mod retry;

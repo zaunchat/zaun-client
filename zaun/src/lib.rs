@@ -67,6 +67,7 @@ mod message_mentions;
 mod named;
 #[cfg(not(target_arch = "wasm32"))]
 mod objects;
+mod outbox;
 mod owner;
 mod perms;
 mod pins;
@@ -76,6 +77,7 @@ pub mod registry;
 pub mod search;
 mod store;
 mod sx;
+mod sync_stats;
 mod typing;
 pub mod ui;
 mod upload;
@@ -122,10 +124,12 @@ pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
 pub use objects::{
     Attachment, Channel, Community, Member, Message, PartialMessage, PendingMessage, Role,
 };
+pub use outbox::{OutboxEntry, OutboxState};
 pub use owner::RecoveryStatus;
 pub use presence::Presence;
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
+pub use sync_stats::SyncStats;
 pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};
 pub use upload::UploadOptions;
 pub use voice::consent::{consent_text, consented};

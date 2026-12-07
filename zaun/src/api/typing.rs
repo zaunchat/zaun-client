@@ -45,6 +45,20 @@ impl Channel {
         Ok(true)
     }
 
+    /// Tells the host this member stopped typing here: call it when the draft becomes empty or
+    /// the composer loses focus (sending the message ends it on its own). Others stop seeing
+    /// this member type at once instead of after the host's 6 s. Sends nothing unless
+    /// [`start_typing`](Self::start_typing) went lately.
+    ///
+    /// # Errors
+    /// [`Error::Closed`](crate::Error::Closed) when the client stopped.
+    pub fn stop_typing(&self) -> Result<()> {
+        self.community.client.tell(Request::StopTyping {
+            community: self.community.id,
+            channel: self.id,
+        })
+    }
+
     /// Says this client views this channel, so its typing reaches here
     /// ([`Client::set_viewing`]).
     ///

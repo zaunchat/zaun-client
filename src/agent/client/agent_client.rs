@@ -164,6 +164,12 @@ impl AgentClient {
         self.servers.discard();
     }
 
+    /// The network changed: every SMP connection dials again now (`reconnectAllServers`).
+    pub fn reconnect_all(&self) {
+        #[cfg(feature = "native")]
+        self.servers.reconnect_all();
+    }
+
     /// Closes every SMP connection; the state stays in the store.
     pub fn close(&mut self) {
         self.servers.close_all();

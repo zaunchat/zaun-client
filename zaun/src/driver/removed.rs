@@ -81,6 +81,7 @@ impl Driver {
             let _ = self.sx.remove_friend(friend);
         }
         self.moves.remove(&community);
+        self.outbox_forget(community);
         if let Ok(mut cache) = self.cache.lock() {
             known |= cache.remove(&community).is_some();
         }

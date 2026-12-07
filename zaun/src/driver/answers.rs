@@ -47,6 +47,9 @@ impl Driver {
             }
             ClientEvent::Response(r) => self.answered(friend, r),
             ClientEvent::GaveUp { request_id, kind } => {
+                if let Some(pending) = self.outbox_waiter(friend, &request_id) {
+                    return self.outbox_fail(pending, "no answer from the host for a day".into());
+                }
                 if kind == "session.hello"
                     && let Some(c) = self.move_on(friend)
                 {
@@ -66,7 +69,17 @@ impl Driver {
             ClientEvent::ResyncRequired { stream, channel_id } => {
                 self.resync_required(friend, stream, channel_id);
             }
-            ClientEvent::Retrying { .. } | ClientEvent::Gap(_) => {}
+            ClientEvent::Retrying {
+                request_id,
+                error,
+                retry_at_ms,
+                ..
+            } => {
+                if let Some(pending) = self.outbox_pending(friend, &request_id) {
+                    self.outbox_retrying(pending, &error, retry_at_ms);
+                }
+            }
+            ClientEvent::Gap(_) => {}
             ClientEvent::ProtocolError(ProtocolError::UncorrelatedError(e)) => {
                 self.uncorrelated(friend, &e);
             }
@@ -109,9 +122,18 @@ impl Driver {
         }
         // The welcome's incarnation is saved with the cursors (§6.3); a new one dropped them.
         link.dirty = true;
+        let community = link.community;
         self.keep_pair(friend);
         self.describe(friend);
+        // typing: a new session (maybe a host whose clock is behind) starts its lists afresh.
+        if let (Some(c), Ok(mut cache)) = (community, self.cache.lock())
+            && let Some(data) = cache.get_mut(&c)
+        {
+            data.forget_typing();
+        }
         self.presence_out.welcomed(friend);
+        // Posts stored while away (or before a restart) go now, behind the catch-up.
+        self.outbox_flush();
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
@@ -257,6 +279,7 @@ impl Driver {
             return;
         };
         match waiter {
+            Waiter::Outbox(pending) => self.outbox_answered(pending, &r),
             Waiter::User(tx) => {
                 // The host tells the leaver nothing: a successful leave ends it here.
                 let left = r.kind == <community::Leave as Body>::NAME && r.result.is_ok();

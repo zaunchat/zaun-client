@@ -12,6 +12,11 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 #### Added
 
+- **`Client::reconnect()` (`Request::Reconnect`)**: the network changed, so every relay
+  connection is dropped and dialled again now, and a back-off (which grows to 180 s) ends at
+  once; queues are subscribed again as after any reconnect (upstream `reconnectAllServers`).
+  Native only; in WebAssembly it does nothing yet.
+
 - **`Request::ReleaseUpload { name }`** forgets an upload made with `UploadFile` without
   taking it off the file servers. A ready one is told as `Event::Upload` with the new
   `UploadState::Released { sender, expires }`: `sender` is a `SenderDescription`, the
@@ -33,12 +38,27 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   of an upload. A released upload's keys never reach JS: its raw event is not handed to
   JS handlers.
 
+#### Changed
+
+- **Reconnect waits are spread** at random over the upper half of their back-off, so the
+  clients of a relay that comes back do not all dial it in the same moment.
+
+#### Fixed
+
+- **A stale copy of a message no longer breaks the ratchet.** A connection keeps the hashes of
+  the last 128 encrypted messages it decrypted (`encrypted_rcv_message_hashes`); a copy that
+  arrives again after the ratchet moved on (a SEND a relay read late from a dropped connection,
+  a redelivery) is acked as received, as upstream's `checkRcvMsgHashExists` does. It used to
+  fail with `HeaderKey`, start a ratchet re-sync (`Required`) and turn post-quantum off until
+  the re-sync completed. Seen on bad networks: loss, delay and outages.
+
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
 Built on zaun-community with relay-only attachments, the review hook, custom emoji and
-stickers, and message search (TEMP: a local checkout, until it is pushed) and zaun-registry
-c131171. Needs a zaun-host with relay-only attachments (`attachment.upload` with `file`,
-`attachment.keep`, `session.welcome.attachments.relay_ttl_s` and `keep`).
+stickers, message search, and resilient sync with ordered typing lists (TEMP: a local
+checkout, until it is pushed) and zaun-registry c131171. Needs a zaun-host with relay-only
+attachments (`attachment.upload` with `file`, `attachment.keep`,
+`session.welcome.attachments.relay_ttl_s` and `keep`) and `typing_seq`.
 
 #### Changed
 
@@ -135,6 +155,55 @@ c131171. Needs a zaun-host with relay-only attachments (`attachment.upload` with
   `hasMore`, `next()`; highlights in UTF-16 units), and `parseSearch(text)` with UTF-16
   spans. A search too heavy for the host's budget rejects with `QUERY_TIMEOUT`.
 - No local search over cached messages: this client keeps no message history.
+- **`Client::sync_stats()`** counts the sync traffic: SimpleX messages and frames sent, frames
+  received, and the sessions' own resends, acks, catch-up requests and gaps.
+- **A bad-network soak** (`scripts/flaky-net.sh`, `zaun/tests/live_soak.rs`): two members post
+  through a real host and a local relay in a private network namespace while `tc netem`
+  drops, delays, reorders and cuts the link, the member's app restarts mid-send and the host
+  restarts; every post must arrive once, in order per channel.
+
+#### Fixed
+
+- **Posts are kept until the host has them (the outbox).** `Channel::send_pending` stores a
+  text post (with its own request id and exact bytes) before it leaves. One made while the
+  community is not connected (starting up, reconnecting, the host restarting) waits instead
+  of failing at once; one in flight when the app is killed is sent again after the restart
+  with the same request id, so the host's idempotency record answers it and it is posted
+  once. `Client::outbox()` lists the posts on their way (with the time of their next try
+  after a refusal for now) and the failed ones; `Client::retry_post` sends a failed one again
+  as a new post, `Client::discard_post` drops it. Pending numbers are now random and stay
+  unique across restarts.
+- **Reconnects catch up, and a restarted host is noticed** (zaun-community `feat/client-sync`).
+  Every hello of a bound session now pipelines `sync.resume`: what the host stored while the
+  client was away, or sent before the welcome, used to stay unread in a quiet channel until a
+  later post opened a gap. Once a channel is viewed only it is read at once; the others show
+  unread from their heads. A restarted host tells its clients (`HELLO_REQUIRED`), and an ack
+  refused that way says hello again: an idle client of a restarted host used to hear nothing
+  until the user sent something.
+- **No retry storms.** Resends wait while no relay is reachable (`Event::Offline`), go one
+  initial delay after the network is back, at most 8 at once, with jittered backoff; typing
+  signals go at most once per channel per 3 s.
+- **JS: `channel.sendPending(content)`, `client.outbox()`, `client.retryPost(pending)`,
+  `client.discardPost(pending)`** give JS the same outbox, and `client.raw.syncStats()` the
+  sync counts.
+- **`Client::network_changed()`** dials every relay again at once (call it from the
+  platform's connectivity callback) instead of after a back-off of up to three minutes.
+- **Typing indicators follow the host's list** (zaun-community `feat/client-sync`). Each
+  `signal.typing` is now the channel's whole list with a `typing_seq`: it replaces the one
+  shown, an older one is ignored, an empty one ends it (`Event::TypingStop` natively; in JS
+  `typingStart` with `count` 0), and a member's post clears it from the list at once.
+  `Channel::stop_typing` (JS `channel.stopTyping()`) says this member stopped (draft emptied,
+  composer blurred); the host forwards it at once. Before, a member who stopped kept showing
+  as typing for up to 6 s, and a late signal could show it typing after its message.
+- **A connection that loses post-quantum for a moment is kept, and carries nothing
+  meanwhile.** After a ratchet re-sync a community connection is no longer closed at once: it
+  sends and takes no frame until the KEM is on both ways again (the agents' `EREADY` exchange
+  brings it back), its queued frames wait (the newest 256) and resends pause; then all of it
+  goes. It is closed if post-quantum is not back within 60 s. The host does the same.
+- **Calls right after `Client::start` see the saved communities.** `start` now returns once
+  the driver has restored them; before, a call made at once could fail with
+  `unknown community`.
+
 
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 

@@ -61,6 +61,7 @@ pub fn kind_of(r: &Request) -> RequestKind {
         Request::MarkRead(_) => K::MarkRead,
         Request::History { .. } => K::History,
         Request::Refresh => K::Refresh,
+        Request::Reconnect => K::Reconnect,
         Request::TestChatRelay(_) => K::RelayTest,
         Request::SetGroupPicture { .. }
         | Request::NewGroup(_)

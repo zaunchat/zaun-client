@@ -153,6 +153,10 @@ impl<A: AgentPort> Engine<A> {
                 count,
                 tag,
             } => self.history(chat, before, count, tag),
+            Request::Reconnect => {
+                self.agent.reconnect_all();
+                Ok(())
+            }
             Request::Refresh => {
                 self.state.chats_dirty = true;
                 self.state.changed.all = true;

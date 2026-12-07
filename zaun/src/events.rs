@@ -241,14 +241,22 @@ pub enum Event {
         /// The attachment as the host has it now.
         attachment: Box<zaun_community_protocol::command::object::Attachment>,
     },
-    /// Someone else is typing in a channel (typing): members by id in a `named` channel, only
-    /// how many in an `anonymous` one. It shows for [`TYPING_SHOWN_MS`](crate::TYPING_SHOWN_MS)
-    /// unless repeated; [`Channel::typing`](crate::Channel::typing) gives the current state.
+    /// Who else is typing in a channel (typing): the host's whole list, which replaces the one
+    /// before (members by id in a `named` channel, only how many in an `anonymous` one). It
+    /// shows until the next list, or [`TYPING_SHOWN_MS`](crate::TYPING_SHOWN_MS) without one;
+    /// a list older than the one shown is never reported. [`Channel::typing`](crate::Channel::typing)
+    /// gives the current state.
     TypingStart {
         /// The channel.
         channel: Channel,
         /// Who, or how many.
         typing: crate::TypingNow,
+    },
+    /// Nobody else types in the channel any more (typing): the host's list is empty, after a
+    /// stop, an expiry or a post.
+    TypingStop {
+        /// The channel.
+        channel: Channel,
     },
     /// Any other community event, as the protocol has it.
     Raw {
@@ -587,7 +595,9 @@ impl Client {
                     channel: community.channel(t.channel_id),
                     typing,
                 },
-                None => Event::Warning("an empty typing signal".to_owned()),
+                None => Event::TypingStop {
+                    channel: community.channel(t.channel_id),
+                },
             },
             (other, channel) => Event::Raw {
                 community,

@@ -1020,6 +1020,8 @@ impl ZaunClient {
             cache: std::sync::Arc::clone(&cache),
             pins: std::sync::Arc::clone(&pins),
             voice: std::sync::Arc::clone(&routes),
+            stats: crate::sync_stats::Shared::default(),
+            outbox: crate::driver::OutboxView::default(),
         };
         let port = Sx(sx.handle(), Rc::default());
         let store = Store::new(port.clone());

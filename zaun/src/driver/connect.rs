@@ -177,38 +177,19 @@ impl Driver {
                 let _ = reply.send(self.pin(community, member, hash));
             }
             Request::Typing { community, channel } => self.typing(community, channel),
+            Request::StopTyping { community, channel } => self.stop_typing(community, channel),
             Request::Viewing { community, channel } => self.set_viewing(community, channel),
             Request::Presence { status, activity } => self.set_presence(status, activity),
             Request::Post {
-                community,
-                send,
+                prepared,
                 post,
-            } => {
-                let now = self.now();
-                let sent = match self
-                    .links
-                    .values_mut()
-                    .find(|l| l.community == Some(community))
-                {
-                    None => Err(Error::UnknownCommunity),
-                    Some(link) => match send(&mut link.session, now) {
-                        Ok(id) => {
-                            let (tx, rx) = crossbeam_channel::bounded(1);
-                            link.waiters.insert(id, Waiter::User(tx));
-                            Ok(rx)
-                        }
-                        Err(e) => Err(Error::Protocol(e.to_string())),
-                    },
-                };
-                match sent {
-                    Ok(rx) => self.posts.push((rx, community, post)),
-                    Err(e) => self.emit(crate::event::Event::SendFailed {
-                        pending: post.pending,
-                        community,
-                        channel: post.channel,
-                        error: e.to_string(),
-                    }),
-                }
+                created,
+            } => self.outbox_add(&prepared, post, created),
+            Request::RetryPost { pending, reply } => {
+                let _ = reply.send(self.outbox_retry(pending));
+            }
+            Request::DiscardPost { pending, reply } => {
+                let _ = reply.send(self.outbox_discard(pending));
             }
             Request::Emit(e) => self.emit(e),
             Request::Stop => {}
@@ -318,15 +299,24 @@ impl Driver {
         }
     }
 
-    /// A connection that loses post-quantum protection is closed, as the host closes it.
-    /// A saved connection that becomes ready after a restart says hello then.
+    /// A connection that loses post-quantum protection (a ratchet re-sync) is kept but carries
+    /// nothing until the KEM is on in both directions again (ADR-0017): its frames wait in the
+    /// session's queue (at most [`PQ_HELD_TEXTS`]), resends pause, and frames from it are
+    /// dropped. The agents' content-free `EREADY` exchange brings it back; if it is not back
+    /// within [`PQ_WAIT_MS`] the connection is closed (`pq.rs`). A saved connection that
+    /// becomes ready after a restart says hello then.
     pub(crate) fn changed(&mut self, friend: i64, pq: bool) {
-        if !self.links.contains_key(&friend) {
+        let now = self.now();
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
+        if !pq {
+            link.pq_off_since.get_or_insert(now);
+            link.session.set_transport(false, now);
             return;
         }
-        if !pq {
-            let _ = self.sx.remove_friend(friend);
-            return self.closed(friend);
+        if link.pq_off_since.take().is_some() {
+            link.session.set_transport(true, now);
         }
         if let Some(mut link) = self.links.remove(&friend) {
             if *link.session.state() == SessionState::Idle {
@@ -352,6 +342,7 @@ impl Driver {
         }
         fail_waiters(link.waiters, || Error::Closed);
         if let Some(community) = link.community {
+            self.outbox_closed(community);
             crate::voice::end(&self.voice, community);
             self.emit(crate::event::Event::Disconnected(community));
         }
@@ -393,6 +384,11 @@ impl Driver {
     }
 }
 
+/// How long a connection that lost post-quantum waits for it before it is closed.
+pub(crate) const PQ_WAIT_MS: u64 = 60_000;
+/// Texts held for a connection waiting for post-quantum, at most; the oldest go first.
+pub(crate) const PQ_HELD_TEXTS: usize = 256;
+
 pub(crate) fn fail(purpose: Purpose, error: Error) {
     match purpose {
         Purpose::Join { reply, .. } | Purpose::Create { reply, .. } => {
@@ -420,7 +416,11 @@ pub(crate) fn fail_waiters(
             Waiter::Recover(r) => {
                 let _ = r.reply.send(Err(error()));
             }
-            Waiter::Snapshot(_) | Waiter::Apps(_) | Waiter::Presences | Waiter::Reauth(_) => {}
+            Waiter::Snapshot(_)
+            | Waiter::Apps(_)
+            | Waiter::Presences
+            | Waiter::Reauth(_)
+            | Waiter::Outbox(_) => {}
         }
     }
 }

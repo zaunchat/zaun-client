@@ -45,6 +45,7 @@ impl AgentClient {
         rec.chain.rcv_id = header.snd_msg_id;
         rec.chain.rcv_hash.clone_from(&hash);
         let mut b = Batch::default();
+        Self::note_received(store, &mut b, id, enc)?;
         let handled = match message {
             AMessage::AMsg(body) => {
                 rec.last_id += 1;
@@ -79,8 +80,9 @@ impl AgentClient {
     }
 
     /// A failure stores the record's ratchet-sync state but not the ratchet (`agentRatchetDecrypt'`).
-    /// `None` is acked without a word: a message processed before whose ACK was lost
-    /// (`A_DUPLICATE`), or one that failed before. Any other failure is acked and reported, and a
+    /// `None` is acked without a word: a message decrypted before (its hash is kept,
+    /// `checkRcvMsgHashExists`) or processed before whose ACK was lost (`A_DUPLICATE`), or one
+    /// that failed before. Any other failure is acked and reported, and a
     /// crypto error moves the ratchet-sync state (`A_CRYPTO`).
     fn decrypt(
         &mut self,
@@ -93,6 +95,11 @@ impl AgentClient {
             Ok(p) => return Ok(Some(p)),
             Err(e) => e,
         };
+        // A copy of a message decrypted before: received already, so no error and no re-sync
+        // (`checkRcvMsgHashExists`).
+        if Self::received_before(store, rec.id, enc)? {
+            return Ok(None);
+        }
         let mut rec = rec.clone();
         let failure = rec.decrypt_failed(enc, &e);
         let conn = rec.id;

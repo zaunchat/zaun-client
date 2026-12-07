@@ -68,6 +68,7 @@ impl SmpConnection {
             session: Mutex::new(None),
             up: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            woken: AtomicBool::new(false),
             closer: Mutex::new(None),
             last_rx: AtomicU64::new(0),
             events,
@@ -164,6 +165,16 @@ impl SmpConnection {
     #[must_use]
     pub fn server(&self) -> &Arc<SmpServer> {
         &self.shared.server
+    }
+
+    /// The network changed: drops the session (it may be bound to an interface that is gone)
+    /// and dials again now, or ends the wait of a back-off. Its queues are subscribed again
+    /// when it comes up, as after any reconnect.
+    pub fn reconnect_now(&self) {
+        self.shared
+            .woken
+            .store(true, std::sync::atomic::Ordering::Release);
+        let _ = self.ctl_tx.try_send(Ctl::Wake); // a full queue: the writer checks `woken` after
     }
 
     /// Stops the threads, fails what is waiting and closes the socket. Safe to call twice.

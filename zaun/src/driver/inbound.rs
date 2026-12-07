@@ -32,6 +32,7 @@ impl Driver {
         let now = self.now();
         // DM: `dm.created` for a DM the cache did not know, and `dm.closed`, become events.
         let mut dm_event = None;
+        let mut stale = false;
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
@@ -52,7 +53,11 @@ impl Driver {
             c.apply(&event);
             // typing: who is typing, per channel (named or anonymous, §10.5).
             if let Catalogue::SignalTyping(t) = &event {
-                c.saw_typing(t, now);
+                stale = !c.saw_typing(t, now);
+            }
+            // typing: a post ends its author's typing (the host's next list says so too).
+            if let (Catalogue::MessageCreated(m), Some(ch)) = (&event, envelope.channel_id) {
+                c.posted(ch, m.author_id);
             }
             // presence: who is online, and doing what (§10.5).
             if let Catalogue::SignalPresence(p) = &event {
@@ -66,6 +71,10 @@ impl Driver {
                 | Catalogue::ExpressionDeleted(_)
         ) {
             self.save_expressions(community);
+        }
+        // typing: a list older than the one shown says nothing.
+        if stale {
+            return;
         }
         // Unread: the event's channel, or the channels a digest names.
         let touched: Vec<ChannelId> = match &event {

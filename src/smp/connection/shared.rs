@@ -29,6 +29,8 @@ pub struct Shared {
     pub session: Mutex<Option<SessionInfo>>,
     pub up: AtomicBool,
     pub closed: AtomicBool,
+    /// `reconnect_now` asked for a new session at once.
+    pub woken: AtomicBool,
     pub closer: Mutex<Option<Arc<dyn Closer>>>,
     /// Clock time of the last block received.
     pub last_rx: AtomicU64,

@@ -35,6 +35,7 @@ mod rotation_support;
 mod rotation_upgrade;
 mod rotation_v7;
 mod send_lane;
+mod stale_copy;
 mod support;
 mod version_upgrade;
 mod ws;

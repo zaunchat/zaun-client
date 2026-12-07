@@ -341,6 +341,10 @@ pub enum Request {
         tag: u64,
     },
     Refresh,
+    /// The network changed (another interface, back from sleep): every relay connection is
+    /// dropped and dialled again now, without waiting out its back-off
+    /// (`reconnectAllServers`).
+    Reconnect,
     NewGroup(String),
     /// A channel with this name on the chat relays `SetChatRelays` gave (`APINewPublicGroup`).
     NewChannel(String),

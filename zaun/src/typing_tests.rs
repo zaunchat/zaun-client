@@ -36,7 +36,60 @@ fn signal(member_ids: Vec<MemberId>, count: Option<u32>) -> TypingSignal {
         channel_id: CH,
         member_ids,
         count,
+        typing_seq: 0,
     }
+}
+
+fn list(member_ids: Vec<MemberId>, seq: u64) -> TypingSignal {
+    TypingSignal {
+        typing_seq: seq,
+        ..signal(member_ids, None)
+    }
+}
+
+const BOB: MemberId = MemberId::from_bytes([2; 16]);
+
+#[test]
+fn a_list_replaces_the_one_before_and_an_older_one_is_ignored() {
+    let mut c = data();
+    assert!(c.saw_typing(&list(vec![ADA, BOB], 10), 1_000));
+    assert!(
+        c.saw_typing(&list(vec![BOB], 12), 1_100),
+        "replaced, not merged"
+    );
+    let named = |c: &CommunityData| match c.typing_in(&CH, 1_200) {
+        Some(TypingNow::Named { member_ids }) => member_ids.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(named(&c), [BOB]);
+    // A late list (it was sent before the one shown) changes nothing.
+    assert!(!c.saw_typing(&list(vec![ADA, BOB], 11), 1_200));
+    assert!(
+        !c.saw_typing(&list(vec![ADA], 12), 1_200),
+        "the same seq is not newer"
+    );
+    assert_eq!(named(&c), [BOB]);
+    // The empty list clears it.
+    assert!(c.saw_typing(&list(Vec::new(), 13), 1_300));
+    assert!(c.typing_in(&CH, 1_300).is_none());
+    // A new session starts afresh: a lower seq from it is taken.
+    c.forget_typing();
+    assert!(c.saw_typing(&list(vec![ADA], 5), 1_400));
+}
+
+#[test]
+fn a_post_clears_its_author_from_a_named_list() {
+    let mut c = data();
+    c.saw_typing(&list(vec![ADA, BOB], 10), 1_000);
+    c.posted(CH, ADA);
+    assert_eq!(
+        c.typing_in(&CH, 1_000),
+        Some(&TypingNow::Named {
+            member_ids: vec![BOB]
+        })
+    );
+    c.posted(CH, BOB);
+    assert!(c.typing_in(&CH, 1_000).is_none());
 }
 
 #[test]

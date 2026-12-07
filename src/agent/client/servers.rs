@@ -190,6 +190,13 @@ impl Servers {
         }
     }
 
+    /// The network changed: every connection dials again now.
+    pub(crate) fn reconnect_all(&self) {
+        for c in self.slots.values().chain(self.send_slots.values()) {
+            c.reconnect_now();
+        }
+    }
+
     /// Waits for every connection thread; for shutdown, not for the engine loop.
     pub(crate) fn close_all(&mut self) {
         for c in self.slots.values().chain(self.send_slots.values()) {

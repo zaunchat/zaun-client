@@ -39,7 +39,15 @@ pub fn run(sh: &Arc<Shared>, connector: &dyn Connector, ch: &Channels) {
                 !sh.is_closed() && sh.emit(SmpEventKind::ConnectFailed(e))
             }
         };
-        if !alive || !pause(sh, backoff.next_delay(), ch) {
+        // Woken (the network changed) during a session: dial again at once, from the
+        // shortest back-off.
+        let delay = if sh.woken.swap(false, Ordering::AcqRel) {
+            backoff.reset();
+            Duration::ZERO
+        } else {
+            crate::smp::flow::spread(backoff.next_delay())
+        };
+        if !alive || !pause(sh, delay, ch) {
             break;
         }
     }
@@ -125,8 +133,13 @@ fn pause(sh: &Shared, delay: Duration, ch: &Channels) -> bool {
                     sh.answer(&reply, Err(SmpError::NotConnected));
                 }
             },
-            recv(ch.ctl_rx) -> c => if matches!(c, Ok(Ctl::Close) | Err(_)) {
-                return false;
+            recv(ch.ctl_rx) -> c => match c {
+                Ok(Ctl::Wake) => {
+                    sh.woken.store(false, Ordering::Release);
+                    return !sh.is_closed();
+                }
+                Ok(Ctl::Close) | Err(_) => return false,
+                Ok(Ctl::ReaderDone { .. }) => {}
             },
             default(Duration::from_millis(left)) => {}
         }
