@@ -25,7 +25,8 @@ pub struct FileRunner {
     /// Waiting their turn; bounded by the engine, which starts at most `files::MAX_ACTIVE`.
     waiting: VecDeque<(FileJob, Sender<JobDone>)>,
     /// At most `WORKERS` transfers and `STREAMS` streams; a transfer leaves when it posts its
-    /// result, a stream when it is closed or fails.
+    /// result, a stream when it is closed or fails, or its checks are done and its reader let
+    /// it go.
     running: Vec<Job>,
     dialer: Box<dyn Dialer>,
     next_pipe: PipeId,
@@ -100,12 +101,13 @@ impl FileRunner {
         self.settle(now);
     }
 
-    /// The stream of `key`'s file while it is open.
+    /// The stream of `key`'s file while it is open, taken by a reader
+    /// ([`FileStream::take`]): it ends once its checks are done and the reader let it go.
     #[must_use]
     pub fn stream(&self, key: FileKey) -> Option<FileStream> {
         (self.running.iter().filter_map(Job::stream))
             .find(|(k, _)| *k == key)
-            .map(|(_, s)| s.clone())
+            .map(|(_, s)| s.take())
     }
 
     /// A stream starts at once, in a place of its own, so a long read never holds up transfers.

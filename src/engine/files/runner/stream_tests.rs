@@ -1,4 +1,4 @@
-//! Streams in the runner against the in-process XFTP server: the tail read first, the verdict told while the stream stays open, a close, a stream nobody holds.
+//! Streams in the runner against the in-process XFTP server: the tail read first, the verdict told while the stream stays open, a close, a stream its reader let go.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,10 +8,10 @@ use crate::engine::files::transfers::{DownloadReq, FileDone, FileKey, Transfers}
 use crate::xftp::description::FileDescription;
 use crate::xftp::tests::fake_server::Fake;
 
-const KEY: FileKey = FileKey { friend: 2, item: 9 };
+pub(super) const KEY: FileKey = FileKey { friend: 2, item: 9 };
 
-/// A rig with `content` uploaded and a stream of it opened.
-fn opened(content: &[u8]) -> Rig {
+/// A rig with `content` uploaded and a stream of it opened, and the file's description.
+pub(super) fn opened(content: &[u8]) -> (Rig, FileDescription) {
     let fake = Arc::new(Fake::new());
     let mut rig = Rig::new(&fake, 8 << 20);
     let (done, _) = rig.upload(&fake, content, Arc::default());
@@ -21,10 +21,11 @@ fn opened(content: &[u8]) -> Rig {
     else {
         panic!("{done:?}")
     };
+    let fd = FileDescription::parse_valid(&sent.description).unwrap();
     let req = DownloadReq {
         key: KEY,
         job: 3,
-        description: FileDescription::parse_valid(&sent.description).unwrap(),
+        description: fd.clone(),
         work_dir: PathBuf::new(),
         dest_dir: PathBuf::new(),
         max_size: u64::MAX,
@@ -32,11 +33,11 @@ fn opened(content: &[u8]) -> Rig {
     };
     rig.transfers.stream(req, rig.tx.clone());
     rig.runner.tick(0);
-    rig
+    (rig, fd)
 }
 
 /// Moves bytes until a job reports its end.
-fn until_done(rig: &mut Rig) -> FileDone {
+pub(super) fn until_done(rig: &mut Rig) -> FileDone {
     for _ in 0..5_000 {
         if let Some(done) = rig.turn(&mut Vec::new()) {
             return done;
@@ -48,7 +49,7 @@ fn until_done(rig: &mut Rig) -> FileDone {
 #[test]
 fn a_stream_reads_its_tail_first_and_tells_its_verdict_while_it_stays_open() {
     let content = crate::crypto::random_vec(1_500_000).unwrap();
-    let mut rig = opened(&content);
+    let (mut rig, _) = opened(&content);
     let s = rig.runner.stream(KEY).unwrap();
     s.expect(1_500_000, sha3_256(&content));
     let mut told = None;
@@ -82,9 +83,10 @@ fn a_stream_reads_its_tail_first_and_tells_its_verdict_while_it_stays_open() {
 }
 
 #[test]
-fn a_stream_nobody_holds_ends_once_its_checks_are_done() {
+fn a_stream_its_reader_let_go_ends_once_its_checks_are_done() {
     let content = crate::crypto::random_vec(300_000).unwrap();
-    let mut rig = opened(&content);
+    let (mut rig, _) = opened(&content);
+    drop(rig.runner.stream(KEY).unwrap());
     assert!(matches!(
         until_done(&mut rig),
         FileDone::Downloaded { result: Ok(_), .. }
@@ -99,7 +101,7 @@ fn a_stream_nobody_holds_ends_once_its_checks_are_done() {
 #[test]
 fn a_released_read_fetches_nothing_more_for_it() {
     let content = crate::crypto::random_vec(1_500_000).unwrap();
-    let mut rig = opened(&content);
+    let (mut rig, _) = opened(&content);
     let s = rig.runner.stream(KEY).unwrap();
     while s.read(0, 1).unwrap().is_none() {
         rig.turn(&mut Vec::new());

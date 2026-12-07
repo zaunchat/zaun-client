@@ -116,7 +116,14 @@ impl Driver {
         if let Some(u) = self.uploads.remove(&id) {
             self.discard(&u.staged);
         }
-        self.downloads.remove(&id);
+        let Some(d) = self.downloads.remove(&id) else {
+            return;
+        };
+        // Its reader gave up, and a stream the offer started waits for a reader until taken.
+        if let (Delivery::Stream(_), Some(item)) = (&d.to, d.item) {
+            let chat = ChatRef::Direct(d.friend);
+            let _ = self.sx.request(SxRequest::CancelFile { chat, item }); // closed: nothing runs
+        }
     }
 
     /// The host's verdict on an upload (`attachment.updated` on this member's stream).

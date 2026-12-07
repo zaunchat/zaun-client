@@ -181,7 +181,9 @@ impl Client {
     }
 
     /// The stream of the file of message `item` in `chat`, read while it downloads, once
-    /// `Request::StreamFile` opened it and until it is closed or fails.
+    /// `Request::StreamFile` opened it and until it is closed or fails. It waits for this
+    /// call however late it comes (after the last chunk too); once taken, it ends when its
+    /// checks are done and every handle is dropped, so a reader holds one until it is done.
     #[doc(hidden)]
     #[must_use]
     pub fn file_stream(&self, chat: ChatRef, item: i64) -> Option<crate::engine::FileStream> {

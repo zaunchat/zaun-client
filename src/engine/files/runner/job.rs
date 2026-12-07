@@ -143,9 +143,12 @@ impl Job {
             .send(JobDone::File(FileDone::Downloaded { key, job, result })); // the engine is gone
     }
 
-    /// A stream whose checks are done and that no reader holds any more: nothing will read it.
+    /// A stream whose checks are done and whose reader let it go: nothing will read it. One no
+    /// reader took yet stays: its reader may come only after the last chunk, as it does for a
+    /// file of one chunk, whose first chunk is also its last. Whoever opened it closes it on
+    /// giving up (zaun-client's `openAttachment` does).
     pub(super) fn abandoned(&self) -> bool {
-        matches!(&self.work, Work::Stream { stream, told: true } if stream.unread())
+        matches!(&self.work, Work::Stream { stream, told: true } if stream.let_go())
     }
 
     /// Whether the job has nothing more to fetch for now: a stream whose checks are done.

@@ -839,6 +839,8 @@ impl ZaunClient {
                 attachment: Box::new(a.clone()),
                 reply: tx,
             });
+            // Made before the command: dropped unsettled, it closes a stream the offer opened.
+            let poll = super::reader_open::opened(&shared, rx, a.clone());
             let body = command::attachment::Download { attachment_id: id };
             let checked = match shared.command(c, Some(ch), body).await {
                 Ok(h) if h.size == a.size && h.sha3_256 == a.sha3_256 => Ok(()),
@@ -849,7 +851,6 @@ impl ZaunClient {
             };
             let got = match checked {
                 Ok(()) => {
-                    let poll = super::reader_open::opened(&shared, rx, a);
                     let wait = shared.transfer_timeout_ms;
                     JsFuture::from(shared.watch(poll, wait, "the attachment's first chunk")).await
                 }

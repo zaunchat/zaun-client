@@ -51,6 +51,28 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   a redelivery) is acked as received, as upstream's `checkRcvMsgHashExists` does. It used to
   fail with `HeaderKey`, start a ratchet re-sync (`Required`) and turn post-quantum off until
   the re-sync completed. Seen on bad networks: loss, delay and outages.
+- **A file read while it downloads waits for its reader** (`FileRunner::stream`,
+  `Client::file_stream` in WebAssembly). A stream ended as soon as its whole-file checks were
+  done if no handle to it was held, and a reader can only take one by looking it up after the
+  runner started it. A file of one chunk (up to 64 KiB, or about 192–256 KiB, 768 KiB–1 MiB
+  or 3–4 MiB) has its first chunk as its last, so its checks finished, and its stream ended,
+  in the same step that fetched it, before any reader could look: the stream was never found. Files of more chunks lost the same race when every chunk arrived before the reader's
+  first look. A stream now waits until a reader took it (`FileStream::take`), however late;
+  from then on it ends once its checks are done and every handle is dropped.
+
+### zaun-client 0.9.2 (unreleased: the `zaun` crate and its JS package, since zaun-v0.9.1)
+
+#### Fixed
+
+- **`openAttachment` resolves for a file of one XFTP chunk.** It waited (until
+  `transferTimeout`, 600 s by default) for any attachment of exactly one chunk, such as
+  200 KB, 900 KB or a 4,082,990-byte video, while `downloadProgress` reached the total and
+  `download` of the same file worked. The file's stream ended before the reader could take
+  it (see simplex-client's "A file read while it downloads waits for its reader" above), so
+  the reader never found it. The wait now holds the stream once it has it, so a stream whose
+  checks finish between two polls is not dropped either, and when it ends without a reader (a
+  failure, a timeout, the host's refusal, the client closing) it closes the stream it opened; `Forget` of a streamed attachment cancels a
+  transfer the host's offer started that no reader took.
 
 ### zaun-client 0.9.1 (zaun-v0.9.1, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.0)
 

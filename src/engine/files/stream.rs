@@ -12,6 +12,8 @@ pub const STREAM_AHEAD: u64 = 8 << 20;
 struct Inner {
     machine: MemStream,
     cancel: Arc<AtomicBool>,
+    /// A reader took a handle (`take`); until then nobody has had a chance to.
+    taken: bool,
 }
 
 /// Cloned handles read the same stream. Closing it (or the client) stops its transfer.
@@ -20,7 +22,11 @@ pub struct FileStream(Arc<Mutex<Inner>>);
 
 impl FileStream {
     pub(crate) fn new(machine: MemStream, cancel: Arc<AtomicBool>) -> Self {
-        Self(Arc::new(Mutex::new(Inner { machine, cancel })))
+        Self(Arc::new(Mutex::new(Inner {
+            machine,
+            cancel,
+            taken: false,
+        })))
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -85,9 +91,17 @@ impl FileStream {
         g.machine.fail(&XftpError::Mismatch(what));
     }
 
-    /// Whether only the runner holds it: no reader is left.
-    pub(crate) fn unread(&self) -> bool {
-        Arc::strong_count(&self.0) == 1
+    /// A handle for a reader. From now on the stream ends once its checks are done and no
+    /// handle is left; before, it waits for its reader however late that comes.
+    pub(crate) fn take(&self) -> Self {
+        self.inner().taken = true;
+        self.clone()
+    }
+
+    /// Whether a reader took it and every handle is gone: only the runner holds it.
+    pub(crate) fn let_go(&self) -> bool {
+        let g = self.inner();
+        g.taken && Arc::strong_count(&self.0) == 1
     }
 
     /// Stops the transfer; reads after fail.
