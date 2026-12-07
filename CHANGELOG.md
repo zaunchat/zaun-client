@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 The root crate is simplex-client 0.7.0: see [0.7.0] below.
 
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
+
+Built on zaun-community `main` at 6d79d80, which now holds the bot registry (the `registry`
+branch was merged into it), and zaun-registry c131171. No change in behaviour.
+
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 
 Built on zaun-host 0.6.0 (zaun-community's `registry` branch at 6ea6858: 0.6.0 with the bot
