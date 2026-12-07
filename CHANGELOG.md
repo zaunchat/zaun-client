@@ -48,6 +48,9 @@ branch was merged into it), and zaun-registry c131171.
 - **No retry storms.** Resends wait while no relay is reachable (`Event::Offline`), go one
   initial delay after the network is back, at most 8 at once, with jittered backoff; typing
   signals go at most once per channel per 3 s.
+- **JS: `channel.sendPending(content)`, `client.outbox()`, `client.retryPost(pending)`,
+  `client.discardPost(pending)`** give JS the same outbox, and `client.raw.syncStats()` the
+  sync counts.
 - **`Client::network_changed()`** dials every relay again at once (call it from the
   platform's connectivity callback) instead of after a back-off of up to three minutes.
 - **Calls right after `Client::start` see the saved communities.** `start` now returns once

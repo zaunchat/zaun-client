@@ -6,7 +6,9 @@ mod pending;
 mod request;
 mod route;
 
-pub use backoff::{Backoff, spread};
+pub use backoff::Backoff;
+#[cfg(feature = "native")]
+pub use backoff::spread;
 pub use liveness::{Liveness, Verdict};
 pub use pending::{Entry, Pending};
 pub use request::{Answer, Request};

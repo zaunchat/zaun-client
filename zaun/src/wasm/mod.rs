@@ -5,6 +5,7 @@
 mod client;
 mod consent;
 mod convert;
+mod outbox;
 mod owner;
 mod presence;
 mod reader;

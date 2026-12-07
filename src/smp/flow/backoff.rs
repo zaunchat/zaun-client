@@ -30,6 +30,7 @@ impl Backoff {
 }
 
 /// `d` spread at random over `[d/2, d]`.
+#[cfg(feature = "native")]
 #[must_use]
 pub fn spread(d: Duration) -> Duration {
     let half = d / 2;
@@ -44,6 +45,7 @@ pub fn spread(d: Duration) -> Duration {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "native")]
     #[test]
     fn a_wait_is_spread_over_its_upper_half() {
         let d = Duration::from_secs(10);

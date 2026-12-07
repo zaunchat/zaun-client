@@ -1,8 +1,8 @@
 // zaun-client's JavaScript API (see api.mjs). Ids are base64url strings; data objects use the
 // protocol's snake_case names.
 
-import type { RawAttachmentReader, RawClient, SimplexClient } from "../pkg/web/zaun_client.js";
-export { RawAttachmentReader, RawClient, SimplexClient };
+import type { OutboxEntry, RawAttachmentReader, RawClient, SimplexClient } from "../pkg/web/zaun_client.js";
+export { OutboxEntry, RawAttachmentReader, RawClient, SimplexClient };
 
 /** presence: what a member is doing (specification §10.5). */
 export interface Activity {
@@ -731,6 +731,10 @@ export class Channel {
   readonly typing: { kind: "named"; member_ids: string[] } | { kind: "anonymous"; count: 1 | 2 | 3 } | null;
   /** Says this member is typing; `false` (nothing sent) where typing is `off`. */
   startTyping(): boolean;
+  /** Posts `content` through the outbox and returns its `pending` number at once: stored
+   * before it leaves, sent once whatever the network or a restart does; the outcome is the
+   * `messageSent` / `messageSendFailed` event with that number. */
+  sendPending(content: string): number;
   /** typing: says this client views this channel, so others' typing here reaches it (one
    * channel per community; `client.setViewing(community, null)` clears it). `false` when the
    * ids are not valid. */
@@ -1034,6 +1038,12 @@ export class Client {
    * the latest view (or none) is said again after each reconnection. `false` when an id is
    * not valid. */
   setViewing(community: Community | string, channel: Channel | string | null): boolean;
+  /** The posts on their way and the failed ones (`channel.sendPending`), oldest first. */
+  outbox(): OutboxEntry[];
+  /** Sends failed post `pending` again, as a new post. */
+  retryPost(pending: number): Promise<void>;
+  /** Drops failed post `pending` from the outbox. */
+  discardPost(pending: number): Promise<void>;
   readonly raw: RawClient;
   readonly simplex: SimplexClient;
   readonly communities: Collection<string, Community>;

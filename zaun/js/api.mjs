@@ -854,6 +854,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     startTyping() {
       return this.client.raw.startTyping(this.community.id, this.id);
     }
+    /** Posts `content` through the outbox and returns its `pending` number at once. The post
+     * is stored before it leaves, waits while the community is not connected, survives a
+     * restart, and is posted once; its outcome is the `messageSent` or `messageSendFailed`
+     * event with that number (`client.outbox()` shows where it is). */
+    sendPending(content) {
+      return this.client.raw.sendPending(this.community.id, this.id, content);
+    }
     /** typing: says this client views this channel, so others' typing here reaches it (the
      * host forwards typing only to viewers). One channel per community; `client.setViewing(
      * community, null)` clears it. */
@@ -1502,6 +1509,18 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       const c = typeof community === "string" ? community : community?.id;
       const ch = channel == null ? null : typeof channel === "string" ? channel : channel.id;
       return this.#raw.setViewing(c, ch);
+    }
+    /** The posts on their way and the failed ones (`channel.sendPending`), oldest first. */
+    outbox() {
+      return this.#raw.outbox();
+    }
+    /** Sends failed post `pending` again, as a new post. */
+    retryPost(pending) {
+      return call(this.#raw.retryPost(pending));
+    }
+    /** Drops failed post `pending` from the outbox. */
+    discardPost(pending) {
+      return call(this.#raw.discardPost(pending));
     }
     get raw() {
       return this.#raw;
