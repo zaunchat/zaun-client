@@ -16,8 +16,22 @@ impl ClientBuilder {
     /// connections, messages, groups and everything else but files (there is no XFTP
     /// server), with the real agent, engine and store and no network: relays are not
     /// checked, and no XFTP relay is used. The relays given before are replaced by `server`.
-    pub fn start_in_memory(mut self, server: &Arc<FakeSmp>) -> Result<Client> {
-        self.config.relays = vec![server.address().to_string()];
+    pub fn start_in_memory(self, server: &Arc<FakeSmp>) -> Result<Client> {
+        self.start_in_memory_with_file_servers(server, &[])
+    }
+
+    /// [`start_in_memory`](Self::start_in_memory) with the XFTP relays `file_servers` on the
+    /// list too, for the file requests that touch only the store (`AdoptUpload`,
+    /// `ReleaseUpload`); there is still no XFTP server, so any request that would reach one
+    /// fails. Give addresses nothing answers (`127.0.0.1`), never a real server's.
+    pub fn start_in_memory_with_file_servers(
+        mut self,
+        server: &Arc<FakeSmp>,
+        file_servers: &[String],
+    ) -> Result<Client> {
+        self.config.relays = std::iter::once(server.address().to_string())
+            .chain(file_servers.iter().cloned())
+            .collect();
         let server = Arc::clone(server);
         self.start_with(Box::new(SystemClock), move |config, log| {
             let (tx, rx) = unbounded();

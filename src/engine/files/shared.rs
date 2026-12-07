@@ -8,6 +8,8 @@ use crate::engine::agent_port::AgentPort;
 use crate::engine::error::Result;
 use crate::engine::machine::Engine;
 use crate::engine::records::{NS, decode};
+#[cfg(feature = "native")]
+use crate::store::Store;
 use crate::store::StoreError;
 
 /// Every record of a file put up once, for the start's sweep.
@@ -71,6 +73,32 @@ impl SharedUpload {
         });
         ends.saturating_sub(MARGIN_MS) > now_ms
     }
+}
+
+/// The names of the uploads `store` holds (made here or adopted), for a client that is not
+/// running.
+#[cfg(feature = "native")]
+pub(crate) fn stored_names(store: &mut Store) -> std::result::Result<Vec<String>, StoreError> {
+    Ok(store
+        .keys_with_prefix(NS, PREFIX)?
+        .into_iter()
+        .filter_map(|k| String::from_utf8(k[PREFIX.len()..].to_vec()).ok())
+        .collect())
+}
+
+/// Forgets upload `name` in `store` of a client that is not running, as `ReleaseUpload` does
+/// (nothing is deleted from the servers); whether it was there.
+#[cfg(feature = "native")]
+pub(crate) fn forget_stored(
+    store: &mut Store,
+    name: &str,
+) -> std::result::Result<bool, StoreError> {
+    let k = key(name);
+    if store.get(NS, &k)?.is_none() {
+        return Ok(false);
+    }
+    store.delete(NS, &k)?;
+    Ok(true)
 }
 
 impl<A: AgentPort> Engine<A> {

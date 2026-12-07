@@ -35,6 +35,9 @@ mod tagged;
 pub(crate) mod transfers;
 mod uploaded;
 
+#[cfg(feature = "native")]
+pub(crate) use shared::{forget_stored, stored_names};
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -23,6 +23,12 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   Every server it names must be one of the client's own. `Client::adopt_upload`.
 - **`SenderDescription`** is never printed (`Debug` shows no keys) and is wiped when
   dropped; `expose()` gives its YAML.
+- **A stopped client's uploads**: `ClientBuilder::stored_uploads` lists the uploads a store
+  holds and `ClientBuilder::release_stored_uploads` forgets some of them as `ReleaseUpload`
+  would, both straight from the store under the folder's lock, without starting the client
+  (no network, no events); for a host that purges a community while it is stopped.
+  `ClientBuilder::start_in_memory_with_file_servers` (feature `testing`) lists XFTP relays
+  beside the in-memory SMP server, for tests of the requests that touch only the store.
 - **WebAssembly: `Heard::Upload { name, state }`** tells a layer (zaun-client's) what became
   of an upload. A released upload's keys never reach JS: its raw event is not handed to
   JS handlers.

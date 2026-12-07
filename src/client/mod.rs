@@ -14,6 +14,7 @@ mod in_memory;
 mod local;
 mod messages;
 mod objects;
+mod offline;
 mod people;
 mod roster;
 mod sending;

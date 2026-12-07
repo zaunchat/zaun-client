@@ -117,7 +117,7 @@ where
 }
 
 /// An exclusive lock on the folder's lock file, released when the file is closed.
-fn lock(dir: &Path) -> Result<File> {
+pub(super) fn lock(dir: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)

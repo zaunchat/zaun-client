@@ -179,3 +179,26 @@ fn a_released_upload_hands_its_sender_description_on_and_stays_on_the_servers() 
         [UploadState::Ready { .. }]
     ));
 }
+
+#[test]
+fn a_stopped_clients_adopted_upload_is_released_from_its_store() {
+    let (mut t, fake) = setup();
+    fake.with(|s| s.description = known());
+    adopt(&mut t, "att", &sender_description(), 10);
+    adopt(&mut t, "other", &sender_description(), 10);
+    let T { e, dir, .. } = t;
+    drop(e);
+    let builder = || crate::Client::builder(&dir.0).key(KEY);
+    assert_eq!(builder().stored_uploads().unwrap().len(), 2);
+    let released = builder()
+        .release_stored_uploads(&["att", "never-made"])
+        .unwrap();
+    assert_eq!(released, ["att"]);
+    assert_eq!(builder().stored_uploads().unwrap(), ["other"]);
+    assert_eq!(fake.with(|s| s.deleted), 0, "left on the servers");
+    // Without a store there is nothing to release.
+    let empty = std::env::temp_dir().join("sxc-offline-release-no-store");
+    let none = crate::Client::builder(&empty).key(KEY);
+    assert!(none.release_stored_uploads(&["att"]).unwrap().is_empty());
+    assert!(!empty.exists());
+}
