@@ -222,6 +222,9 @@ export interface BotCapabilities {
   /** Open direct messages with members and take theirs; without it a bot cannot write into a
    * DM. */
   dms?: boolean;
+  /** Read members' posts and edits before anyone receives them, and allow, block (the sender
+   * gets `BLOCKED` and the reason) or report each. Moderators and the owner are reviewed too. */
+  review?: boolean;
   storage_bytes?: number;
   network?: string[];
   /** Exact `host:port` addresses next to the host it may reach (≤ 8); only the operator's
