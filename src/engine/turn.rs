@@ -3,11 +3,6 @@
 use super::agent_port::AgentPort;
 use super::machine::Engine;
 
-/// How many more requests and network events a turn takes, beyond the one it woke for, while
-/// they are waiting: one commit for many messages, and a bound on how long the turn's first
-/// command waits for the others.
-pub const TURN_MORE: usize = 16;
-
 impl<A: AgentPort> Engine<A> {
     /// Holds the turn's commands and opens its store group.
     pub fn begin_turn(&mut self) {

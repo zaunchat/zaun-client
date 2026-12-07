@@ -5,7 +5,6 @@ use crossbeam_channel::{Receiver, Select, Sender, never};
 
 use super::agent_port::AgentPort;
 use super::machine::{Engine, OUT_CAP};
-use super::turn::TURN_MORE;
 
 /// Runs until the requests end (their sender dropped) or the writer is gone, then hands what is left
 /// to the writer. The agent's network is closed; dropping the engine closes the store.
@@ -89,6 +88,11 @@ fn serve<A: AgentPort>(
         }
     }
 }
+
+/// How many more requests and network events a turn takes, beyond the one it woke for, while
+/// they are waiting: one commit for many messages, and a bound on how long the turn's first
+/// command waits for the others.
+const TURN_MORE: usize = 16;
 
 /// Takes the requests and network events already waiting into the turn, up to `TURN_MORE`
 /// of each, while the writer keeps up.
