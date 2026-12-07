@@ -8,6 +8,12 @@ mod dm;
 #[cfg(not(target_arch = "wasm32"))]
 mod dm_objects;
 #[cfg(not(target_arch = "wasm32"))]
+mod expression_fetch;
+#[cfg(not(target_arch = "wasm32"))]
+mod expression_upload;
+#[cfg(not(target_arch = "wasm32"))]
+mod expressions;
+#[cfg(not(target_arch = "wasm32"))]
 mod fingerprint;
 #[cfg(not(target_arch = "wasm32"))]
 mod members;

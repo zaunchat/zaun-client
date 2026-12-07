@@ -51,6 +51,26 @@ pub enum Event {
         /// Its member.
         member: Member,
     },
+    /// A custom emoji or sticker was created or changed ([`Community::expressions`] has it;
+    /// specification §8.16).
+    ExpressionUpdate {
+        /// The community.
+        community: Community,
+        /// The expression as it is now.
+        expression: Box<zaun_community_protocol::command::object::Expression>,
+        /// It is new.
+        created: bool,
+    },
+    /// A custom emoji or sticker was deleted: messages keep its id (`:name:` for an emoji, a
+    /// placeholder for a sticker).
+    ExpressionDelete {
+        /// The community.
+        community: Community,
+        /// The expression.
+        expression: zaun_community_protocol::ids::ExpressionId,
+        /// What it was.
+        kind: zaun_community_protocol::command::object::ExpressionKind,
+    },
     /// As a bot: someone used one of this bot's commands, components or modals.
     InteractionCreate(Box<Interaction>),
     /// A bot's ephemeral reply to this member.
@@ -293,6 +313,7 @@ impl Client {
                     reply_to: m.reply_to,
                     mentions: m.mentions,
                     attachments: m.attachments,
+                    stickers: m.stickers,
                     timestamp: m.timestamp,
                 })
             }
@@ -367,6 +388,7 @@ impl Client {
                         reply_to: m.reply_to,
                         mentions: m.mentions,
                         attachments: m.attachments,
+                        stickers: m.stickers,
                         timestamp: m.timestamp,
                     },
                 }
@@ -446,6 +468,21 @@ impl Client {
                 bot: u.bot_id,
             },
             (Catalogue::BotUpdated(card), _) => Event::BotUpdate { community, card },
+            (Catalogue::ExpressionCreated(c), _) => Event::ExpressionUpdate {
+                community,
+                expression: Box::new(c.expression),
+                created: true,
+            },
+            (Catalogue::ExpressionUpdated(c), _) => Event::ExpressionUpdate {
+                community,
+                expression: Box::new(c.expression),
+                created: false,
+            },
+            (Catalogue::ExpressionDeleted(d), _) => Event::ExpressionDelete {
+                community,
+                expression: d.expression_id,
+                kind: d.kind,
+            },
             (Catalogue::BotRemoved(r), _) => Event::BotRemove {
                 member: member(r.member_id),
                 community,

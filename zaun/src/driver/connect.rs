@@ -281,11 +281,14 @@ impl Driver {
                 SnapshotPart::Community,
                 SnapshotPart::Roles,
                 SnapshotPart::Channels,
+                SnapshotPart::Expressions,
             ] {
-                if let Ok(id) = link
-                    .session
-                    .send_behind_hello(&snapshot_body(part, None), now)
-                {
+                // The catalogue names the revision held, so an unchanged one is an empty page.
+                let mut body = snapshot_body(part, None);
+                if part == SnapshotPart::Expressions {
+                    body.rev = self.held_expressions_rev(link.community);
+                }
+                if let Ok(id) = link.session.send_behind_hello(&body, now) {
                     link.waiters.insert(id, Waiter::Snapshot(part));
                     link.loading += 1;
                 }

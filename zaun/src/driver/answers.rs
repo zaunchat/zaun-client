@@ -131,6 +131,7 @@ impl Driver {
                             SnapshotPart::Community,
                             SnapshotPart::Roles,
                             SnapshotPart::Channels,
+                            SnapshotPart::Expressions,
                         ] {
                             if request_part(link, inv.community_id, part, None, now) {
                                 link.loading += 1;
@@ -188,6 +189,7 @@ impl Driver {
                                     SnapshotPart::Community,
                                     SnapshotPart::Roles,
                                     SnapshotPart::Channels,
+                                    SnapshotPart::Expressions,
                                 ] {
                                     if request_part(link, g.community_id(), part, None, now) {
                                         link.loading += 1;
@@ -506,6 +508,7 @@ impl Driver {
             SnapshotPart::Community,
             SnapshotPart::Roles,
             SnapshotPart::Channels,
+            SnapshotPart::Expressions,
         ] {
             if request_part(link, community, part, None, now) {
                 link.loading += 1;
@@ -537,7 +540,7 @@ fn genesis_pair(g: &owner::Genesis, now: u64) -> Option<Box<ValidPair>> {
     validate_pair(&c, &d, &l, &[], None, now).ok().map(Box::new)
 }
 
-pub(crate) const fn snapshot_body(
+pub(crate) fn snapshot_body(
     part: SnapshotPart,
     after: Option<zaun_community_protocol::command::sync::PageCursor>,
 ) -> zaun_community_protocol::command::sync::Snapshot {
@@ -545,6 +548,7 @@ pub(crate) const fn snapshot_body(
         part,
         after,
         limit: None,
+        rev: None,
     }
 }
 

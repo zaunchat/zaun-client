@@ -5,6 +5,10 @@
 mod client;
 mod consent;
 mod convert;
+mod expressions;
+mod expressions_fetch;
+mod expressions_text;
+mod expressions_upload;
 mod owner;
 mod presence;
 mod reader;

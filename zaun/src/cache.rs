@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use zaun_community_protocol::command::object::{
-    ApplicationCommand, BotCard, Channel, CommunityProfile, Member, Role, VoiceParticipant,
+    ApplicationCommand, BotCard, Channel, CommunityProfile, Expression, Member, Role,
+    VoiceParticipant,
 };
 use zaun_community_protocol::command::session::HostAttachments;
 use zaun_community_protocol::command::sync::SnapshotItem;
@@ -70,6 +71,16 @@ pub struct CommunityData {
     /// The host's `ice_policy` (who sees a participant's IP address), from the same welcome:
     /// ask the user with [`consent_text`](crate::consent_text) before the first join.
     pub voice_policy: Option<zaun_community_protocol::command::object::IcePolicy>,
+    /// The community's custom emoji and stickers (specification §8.16), by id: the
+    /// `expressions` snapshot part, then each `expression.*` event. Bounded by the host's
+    /// counts; an entry leaves with `expression.deleted`.
+    pub expressions: BTreeMap<zaun_community_protocol::ids::ExpressionId, Expression>,
+    /// The catalogue revision `expressions` is at; `None` before the first page.
+    pub expressions_rev: Option<String>,
+    /// A catalogue arriving over several snapshot pages, swapped in at the last one.
+    #[serde(skip)]
+    pub(crate) expressions_next:
+        Option<BTreeMap<zaun_community_protocol::ids::ExpressionId, Expression>>,
 }
 
 impl CommunityData {
@@ -95,6 +106,9 @@ impl CommunityData {
             unread: BTreeMap::new(),
             voice_mesh_max: None,
             voice_policy: None,
+            expressions: BTreeMap::new(),
+            expressions_rev: None,
+            expressions_next: None,
         }
     }
 
@@ -213,6 +227,8 @@ impl CommunityData {
                 self.profile = Some(c.profile);
                 self.members.insert(c.member.member_id, c.member);
             }
+            // A catalogue page: the page as a whole is taken by `expressions_page`.
+            SnapshotItem::Expression(_) => {}
         }
         None
     }
@@ -323,6 +339,8 @@ impl CommunityData {
                 self.commands.retain(|_, c| c.bot_id != Some(r.bot_id));
             }
             Event::CommandUpdated(u) => self.set_commands(u.bot_id, &u.commands),
+            Event::ExpressionCreated(c) | Event::ExpressionUpdated(c) => self.expression_changed(c),
+            Event::ExpressionDeleted(d) => self.expression_deleted(d),
             Event::VoiceJoined(j) => self.voice_set(j.channel_id, &j.participant),
             Event::VoiceUpdated(u) => self.voice_set(u.channel_id, &u.participant),
             Event::VoiceLeft(l) => {

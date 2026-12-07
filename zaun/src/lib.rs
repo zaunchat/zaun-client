@@ -56,6 +56,7 @@ mod error;
 mod event;
 #[cfg(not(target_arch = "wasm32"))]
 mod events;
+pub mod expressions;
 pub mod files;
 pub mod mention;
 #[cfg(not(target_arch = "wasm32"))]

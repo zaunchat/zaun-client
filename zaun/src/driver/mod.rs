@@ -12,6 +12,7 @@ mod delegated;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod delegated_tests;
+mod expressions;
 mod files;
 mod inbound;
 mod moves;

@@ -1021,7 +1021,7 @@ async fn member_pages(
     }
 }
 
-fn named(
+pub(super) fn named(
     shared: &Rc<Shared>,
     community: CommunityId,
     channel: Option<ChannelId>,

@@ -488,7 +488,9 @@ impl Channel {
         let o = options.into();
         let (sent, embeds) = self.community.client.post(self.community.id, self.id, &o)?;
         let mentions = o.mentions.clone().unwrap_or_default();
-        Ok(self.sent(&sent, o.content, o.reply_to, mentions, embeds))
+        let mut message = self.sent(&sent, o.content, o.reply_to, mentions, embeds);
+        message.stickers = o.stickers;
+        Ok(message)
     }
 
     /// Posts like [`send`](Self::send) but returns at once with the message as it will look,
@@ -523,6 +525,7 @@ impl Channel {
             embeds: Vec::new(),
             reply_to: o.reply_to,
             mentions: o.mentions.clone().unwrap_or_default(),
+            stickers: o.stickers.clone(),
         };
         self.community
             .client
@@ -577,6 +580,7 @@ impl Channel {
                 reply_to: m.reply_to,
                 mentions: m.mentions,
                 attachments: m.attachments,
+                stickers: m.sticker_ids,
                 timestamp: m.created_at,
             })
             .collect())
@@ -657,6 +661,7 @@ impl Channel {
             reply_to,
             mentions,
             attachments: Vec::new(),
+            stickers: Vec::new(),
             timestamp: sent.timestamp,
         }
     }
@@ -944,6 +949,7 @@ pub struct Message {
     pub(crate) reply_to: Option<MessageId>,
     pub(crate) mentions: Mentions,
     pub(crate) attachments: Vec<AttachmentData>,
+    pub(crate) stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
     pub(crate) timestamp: u64,
 }
 
