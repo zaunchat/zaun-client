@@ -68,11 +68,15 @@ export interface BanResult {
 
 export class ZaunError extends Error {
   /** Lowercase for a local failure (`timeout`, `closed`, `bad_link`, `unsupported`, …), or
-   * the host's own code (`FORBIDDEN`, `RATE_LIMITED`, …). */
+   * the host's own code (`FORBIDDEN`, `RATE_LIMITED`, `BLOCKED`, …). */
   code: string;
   /** The command the host refused. */
   command?: string;
   body?: unknown;
+  /** `BLOCKED`: a review bot refused this post or edit, and nobody received it. Show this
+   * reason (the bot's words, at most 200 characters) as the send's failure; do not retry: the
+   * same request gets the same answer. */
+  reason?: string;
 }
 
 export class Collection<K, V> extends Map<K, V> {

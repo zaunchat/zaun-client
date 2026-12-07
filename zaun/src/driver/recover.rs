@@ -161,7 +161,7 @@ impl Driver {
             Ok(p) => p,
             Err(Some(e))
                 if e.code == ErrorCode::Conflict
-                    && e.extras.reason == Some(Reason::StaleRevision)
+                    && e.reason() == Some(Reason::StaleRevision)
                     && r.bump < BUMPS =>
             {
                 // The host holds a newer revision: the same rotation, a later revision.

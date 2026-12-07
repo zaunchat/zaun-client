@@ -83,13 +83,13 @@ members = [".", "zaun"]
 [patch."https://github.com/zaunchat/zaun-client"]
 simplex-client = { path = "." }
 
-# TEMP: local zaun-community with relay-only attachments; replaced by a pushed revision.
+# TEMP: local zaun-community with relay-only attachments and the review hook; replaced by a pushed revision.
 [patch."https://github.com/zaunchat/zaun-community"]
-zaun-community-protocol = { path = "../zaun-community-files/crates/zaun-community-protocol" }
-zaun-community-engine = { path = "../zaun-community-files/crates/zaun-community-engine" }
-zaun-host = { path = "../zaun-community-files/crates/zaun-host" }
-zaun-voice = { path = "../zaun-community-files/crates/zaun-voice" }
-zaun-bot-runtime = { path = "../zaun-community-files/crates/zaun-bot-runtime" }
+zaun-community-protocol = { path = "../zaun-community-review/crates/zaun-community-protocol" }
+zaun-community-engine = { path = "../zaun-community-review/crates/zaun-community-engine" }
+zaun-host = { path = "../zaun-community-review/crates/zaun-host" }
+zaun-voice = { path = "../zaun-community-review/crates/zaun-voice" }
+zaun-bot-runtime = { path = "../zaun-community-review/crates/zaun-bot-runtime" }
 
 # zaun-community and zaun-registry are pinned by commit in zaun/Cargo.toml. Every
 # zaun-community crate names the commit zaun-registry's own protocol dependency names, so the

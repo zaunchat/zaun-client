@@ -34,8 +34,9 @@ export type ZaunEvent =
 
 /** What a call rejects with: a lowercase `code` for a local failure (`timeout`, `closed`,
  * `bad_link`, `unknown_community`, `protocol`, …), or the host's own code (`FORBIDDEN`,
- * `RATE_LIMITED`, …) with the `command` it refused and the whole error `body`. */
-export type ZaunError = { code: string; detail: string; command?: string; body?: unknown };
+ * `RATE_LIMITED`, …) with the `command` it refused and the whole error `body`. `BLOCKED` (a
+ * review bot refused a post or edit) carries the bot's `reason` instead of a body. */
+export type ZaunError = { code: string; detail: string; command?: string; body?: unknown; reason?: string };
 "#;
 
 /// A Zaun client in this tab or process: one SimpleX client underneath and a post-quantum

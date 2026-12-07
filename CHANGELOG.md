@@ -29,10 +29,10 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
-Built on zaun-community with relay-only attachments (TEMP: a local checkout, until it is
-pushed) and zaun-registry c131171. Needs a zaun-host with relay-only attachments
-(`attachment.upload` with `file`, `attachment.keep`, `session.welcome.attachments.relay_ttl_s`
-and `keep`).
+Built on zaun-community with relay-only attachments and the review hook (TEMP: a local
+checkout, until it is pushed) and zaun-registry c131171. Needs a zaun-host with relay-only
+attachments (`attachment.upload` with `file`, `attachment.keep`,
+`session.welcome.attachments.relay_ttl_s` and `keep`).
 
 #### Changed
 
@@ -48,6 +48,14 @@ and `keep`).
   files and pictures, `Channel::send_files` and JS `upload`, even for an administrator.
 
 #### Added
+
+- **`Error::Blocked { kind, reason }`**: a review bot of the community refused a post or edit
+  (`BLOCKED`, specification §8.13 "Review"). Nobody received it; show `reason` (the bot's
+  words, at most 200 characters, or `review unavailable`) as the send's failure. It is final
+  and never retried: the host answers a resend the same way. JS: the call rejects with a
+  `ZaunError` whose `code` is `"BLOCKED"` and whose `reason` is the bot's.
+- A send to a channel a review bot reads is answered once the bot decided, a few
+  milliseconds later; there is no other state to show.
 
 - **Keeping files.** `MessageOptions::keep_files(true)`, `UploadOptions::keep(true)` and JS
   `send({ keep: true })` / `upload(…, { keep: true })` send the bytes to the host as before

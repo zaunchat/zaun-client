@@ -59,6 +59,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.code = e?.code ?? "unknown";
       if (e?.command) this.command = e.command;
       if (e?.body) this.body = e.body;
+      if (e?.reason !== undefined) this.reason = e.reason;
     }
   }
   const call = async (p) => {
