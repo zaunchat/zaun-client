@@ -6,12 +6,79 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-The root crate is simplex-client 0.7.0: see [0.7.0] below.
+The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for the rest.
+
+### simplex-client (unreleased: the root crate, since 0.7.0)
+
+#### Added
+
+- **`Request::ReleaseUpload { name }`** forgets an upload made with `UploadFile` without
+  taking it off the file servers. A ready one is told as `Event::Upload` with the new
+  `UploadState::Released { sender, expires }`: `sender` is a `SenderDescription`, the
+  upload's sender file description, whose keys add recipients and delete the file, so
+  whoever holds it now owns the upload. `Client::release_upload`.
+- **`Request::AdoptUpload { name, sender, file_name, size, expires }`** takes over a file
+  another client put up, from its sender description: `SendUploaded` then sends it (adding
+  recipients on the servers) and `DeleteUpload` deletes it, as for an upload made here.
+  Every server it names must be one of the client's own. `Client::adopt_upload`.
+- **`SenderDescription`** is never printed (`Debug` shows no keys) and is wiped when
+  dropped; `expose()` gives its YAML.
+- **WebAssembly: `Heard::Upload { name, state }`** tells a layer (zaun-client's) what became
+  of an upload. A released upload's keys never reach JS: its raw event is not handed to
+  JS handlers.
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
-Built on zaun-community `main` at 6d79d80, which now holds the bot registry (the `registry`
-branch was merged into it), and zaun-registry c131171. No change in behaviour.
+Built on zaun-community with relay-only attachments (TEMP: a local checkout, until it is
+pushed) and zaun-registry c131171. Needs a zaun-host with relay-only attachments
+(`attachment.upload` with `file`, `attachment.keep`, `session.welcome.attachments.relay_ttl_s`
+and `keep`).
+
+#### Changed
+
+- **Uploads are relay-only by default** (specification §8.5). The file goes up to the XFTP
+  servers once from this client, its upload is released here (`ReleaseUpload`), and the host
+  gets only its sender description in `attachment.upload { file: { description,
+  expires_at } }`: the host never holds the bytes, and readers fetch the file through the
+  host until the servers drop it (`expires_at`; the host's `relay_ttl_s`). The staged copy
+  is dropped once the upload is released, failed or given up. An upload the host refuses is
+  taken back from its description and deleted from the servers (best effort; a no-op in
+  WebAssembly). The driver's relay uploads leave its map once released or failed, when the
+  caller gives up, or at their deadline. This holds for `Channel::send` / JS `send` with
+  files and pictures, `Channel::send_files` and JS `upload`, even for an administrator.
+
+#### Added
+
+- **Keeping files.** `MessageOptions::keep_files(true)`, `UploadOptions::keep(true)` and JS
+  `send({ keep: true })` / `upload(…, { keep: true })` send the bytes to the host as before
+  (`keep: true`), which stores them for good; it needs `KEEP_FILES` (new bit 28, JS
+  `Permissions.Flags.KeepFiles`) and a host that keeps files (checked locally against the
+  welcome's `keep`; the host says `FORBIDDEN{reason: "no_storage"}`). A bot's package, and a
+  registry source's catalog and history, must be uploaded kept: `bot.install` and
+  `bot.update` refuse a relay-only one (`CONFLICT{invalid_state}`).
+- **Keeping a relay-only attachment**: `Attachment::keep` (JS `Attachment.keep()`, raw
+  `keepAttachment`) sends `attachment.keep`; `attachment.updated` then comes to every reader,
+  on the channel's stream or the member's (both are handled alike). It is a new event, Rust `Event::AttachmentUpdate` and JS
+  `attachmentUpdate` (also for a kept upload's verdict and a failed keep, the keeper only);
+  `Message::apply_attachment` / JS `message.applyAttachmentUpdate` takes the new record
+  (`stored`, no `expires_at`). There is no message cache to update: messages are values.
+- **Media hints on uploads**: `width` and `height`, `duration_ms` and a ThumbHash `preview`
+  (at most 64 bytes), sent in `attachment.upload` for readers' placeholders and checked for
+  bounds before anything goes up. Rust `UploadOptions` (with `Channel::upload`) and
+  `MessageOptions::file_with` / `file_bytes_with` / `hints`; JS per file
+  (`{ name, data, width, height, durationMs, preview }`) and raw `upload`'s new `options`.
+  This crate decodes no media: **the web app computes the ThumbHash** and passes it in.
+- **What an attachment says of itself**: Rust `Attachment::availability`, `expires_at`,
+  `is_expired` (by the client's clock) / `is_expired_at`, `width`, `height`, `duration_ms`,
+  `preview`; JS `availability`, `expiresAt`, `isExpired()`, `width`, `height`, `durationMs`,
+  `preview` (bytes), and TS `AttachmentData`, `Availability`, `MediaHintsInput`,
+  `UploadOptions`. Hints are only hints: readers use the decoded file's own size.
+- **The host's terms**: `CommunityData::attachments` carries `relay_ttl_s` and `keep`; JS
+  `community.relayTtlSeconds` and `community.keepsFiles`.
+- **Download progress**: Rust `Event::DownloadProgress { community, attachment, received,
+  total }` and JS `downloadProgress` (raw and high level), from the file's `Receiving
+  { percent }` (received = percent × size / 100), once per change, natively and in
+  WebAssembly. Downloads are still checked for size and SHA3-256 once whole.
 
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 
