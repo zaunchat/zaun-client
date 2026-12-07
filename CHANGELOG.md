@@ -8,10 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 The root crate is simplex-client 0.7.0: see [0.7.0] below.
 
-### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.7.0)
+### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 
-Built on the zaun-community spec-review round (`registry-spec-review`, after zaun-host
-0.5.0), and needs a host from that round: community ids, descriptors and root rotations
+Built on zaun-host 0.6.0 (zaun-community's `registry` branch at 6ea6858: 0.6.0 with the bot
+registry) and simplex-client 0.7.0, and needs zaun-host 0.6.0 or later: community ids, descriptors and root rotations
 changed (pre-rotation), welcomes carry an `incarnation`, and hosts push channel events in
 tiers. No compatibility with 0.7.0 communities: their ids no longer verify, and a
 `state.json` saved before (without the accepted state's `next_root_hash`) does not load.
