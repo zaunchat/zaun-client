@@ -53,8 +53,8 @@ mod viewing;
 #[cfg(test)]
 mod viewing_tests;
 
-pub(crate) use relay::relay_name;
 pub(crate) use outbox::Shared as OutboxView;
+pub(crate) use relay::relay_name;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use run::Driver;
 pub(crate) use run::Shares;
