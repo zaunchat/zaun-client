@@ -47,6 +47,11 @@ impl Community {
     /// Owner only: installs the `.zbot` package uploaded as `package` (an attachment not on
     /// a message). `grants` absent: everything the manifest asks for, within the host's ceiling.
     ///
+    /// The package must be kept on the host: upload it with
+    /// [`UploadOptions::keep`](crate::UploadOptions::keep) (`Channel::upload`); a relay-only
+    /// one is refused (`CONFLICT{invalid_state}`). The same holds for a registry source's
+    /// catalog and history ([`install_bot_from`](Self::install_bot_from)).
+    ///
     /// # Errors
     /// The host refused (not the owner, a bad package, over the ceiling) or did not answer.
     pub fn install_bot(

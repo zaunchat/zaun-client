@@ -129,6 +129,18 @@ pub enum Event {
         /// The channel.
         channel: ChannelId,
     },
+    /// Part of an attachment this client is downloading arrived: `received` of `total`
+    /// bytes. The file is checked once whole; this says only how far it got.
+    DownloadProgress {
+        /// The community.
+        community: CommunityId,
+        /// The attachment.
+        attachment: zaun_community_protocol::ids::AttachmentId,
+        /// Bytes received so far.
+        received: u64,
+        /// The attachment's size.
+        total: u64,
+    },
     /// A post made with `Channel::send_pending` that the host accepted.
     Sent {
         /// The pending post's number.

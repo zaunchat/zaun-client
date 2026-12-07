@@ -5,6 +5,7 @@
 mod client;
 mod consent;
 mod convert;
+mod keep;
 mod owner;
 mod presence;
 mod reader;
@@ -13,6 +14,8 @@ mod registry;
 mod shared;
 mod timer;
 mod typing;
+mod upload;
+mod upload_options;
 mod voice;
 
 pub use client::ZaunClient;

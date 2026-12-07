@@ -29,7 +29,8 @@ const TYPES: &str = r#"
  * protocol's snake_case field names. */
 export type ZaunEvent =
   | "ready" | "message" | "update" | "removed" | "moving" | "moved" | "moveRefused"
-  | "disconnected" | "offline" | "online" | "warning" | "resync" | "change";
+  | "disconnected" | "offline" | "online" | "warning" | "resync" | "change"
+  | "downloadProgress";
 
 /** What a call rejects with: a lowercase `code` for a local failure (`timeout`, `closed`,
  * `bad_link`, `unknown_community`, `protocol`, …), or the host's own code (`FORBIDDEN`,
@@ -45,7 +46,7 @@ pub struct ZaunClient {
     pub(super) shared: Rc<Shared>,
 }
 
-fn id<T: DeserializeOwned>(text: &str, what: &str) -> Result<T, JsValue> {
+pub(super) fn id<T: DeserializeOwned>(text: &str, what: &str) -> Result<T, JsValue> {
     serde_json::from_value(Value::String(text.to_owned()))
         .map_err(|_| failure("bad_argument", format!("{what} is not a valid id")))
 }
@@ -54,7 +55,7 @@ fn opt_id<T: DeserializeOwned>(text: Option<String>, what: &str) -> Result<Optio
     text.map(|t| id(&t, what)).transpose()
 }
 
-fn rejected(e: &JsValue) -> js_sys::Promise {
+pub(super) fn rejected(e: &JsValue) -> js_sys::Promise {
     js_sys::Promise::reject(e)
 }
 
@@ -707,72 +708,6 @@ impl ZaunClient {
             self.shared.timeout_ms,
             "the hand-off",
         )
-    }
-
-    /// Uploads `bytes` as an attachment named `name` (`mime` guessed from the name if not
-    /// given) for a post in `channel`, and resolves with its id once the host stored it; post
-    /// it with `sendWithAttachments`. The bytes go as a SimpleX file over this member's
-    /// post-quantum connection to the host, checked by size and SHA3-256 there.
-    #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
-    pub fn upload(
-        &self,
-        community: &str,
-        channel: &str,
-        bytes: Vec<u8>,
-        name: &str,
-        mime: Option<String>,
-    ) -> js_sys::Promise {
-        let target = id::<CommunityId>(community, "community")
-            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
-        let (c, ch) = match target {
-            Ok(t) => t,
-            Err(e) => return rejected(&e),
-        };
-        let shared = Rc::clone(&self.shared);
-        let name = crate::files::safe_name(name);
-        wasm_bindgen_futures::future_to_promise(async move {
-            let mime = mime.unwrap_or_else(|| crate::files::guess_mime(&name).to_owned());
-            let size = bytes.len() as u64;
-            let offer = (shared.cache.lock().ok())
-                .and_then(|cache| cache.get(&c).and_then(|x| x.attachments.clone()));
-            if let Some(offer) = offer {
-                crate::files::check_upload(&shared.upload_servers, &offer, size)
-                    .map_err(|e| error(&e))?;
-            }
-            let sha3_256 = zaun_community_protocol::crypto::content_hash(&bytes).to_vec();
-            let body = command::attachment::Upload {
-                name,
-                size,
-                mime,
-                sha3_256,
-                keep: true,
-                file: None,
-                media: command::object::MediaHints::default(),
-            };
-            let uploading = shared.command(c, Some(ch), body).await?;
-            let id = uploading.attachment_id;
-            let staged = shared.sx.files_put(&id.to_b64(), bytes)?;
-            let now = u64::try_from(super::shared::wall_ms()).unwrap_or(0);
-            let left = i64::try_from(uploading.expires_at.saturating_sub(now) + 30_000)
-                .unwrap_or(i64::MAX);
-            let wait = left.min(shared.transfer_timeout_ms);
-            let done = shared
-                .answer(
-                    |reply| Request::Upload {
-                        community: c,
-                        id,
-                        staged,
-                        reply,
-                    },
-                    wait,
-                    "the upload",
-                )
-                .await;
-            if done.is_err() {
-                shared.tell_driver(Request::Forget(id));
-            }
-            done.map(|id| id.to_b64().into())
-        })
     }
 
     /// Posts `content` with attachments uploaded before (their ids).

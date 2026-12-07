@@ -18,7 +18,7 @@ use crate::files;
 impl Driver {
     /// Drops a staged upload: a file on disk, or the bytes in the WebAssembly runtime's
     /// file memory.
-    fn discard(&self, staged: &Path) {
+    pub(super) fn discard(&self, staged: &Path) {
         #[cfg(not(target_arch = "wasm32"))]
         files::discard(staged);
         #[cfg(target_arch = "wasm32")]
@@ -103,6 +103,8 @@ impl Driver {
             attachment.attachment_id,
             DownloadWait {
                 friend,
+                community,
+                percent: None,
                 attachment,
                 to,
                 item: None,
@@ -162,7 +164,7 @@ impl Driver {
         }
     }
 
-    fn download_of(&self, friend: i64, item: i64) -> Option<AttachmentId> {
+    pub(super) fn download_of(&self, friend: i64, item: i64) -> Option<AttachmentId> {
         self.downloads
             .iter()
             .find(|(_, d)| d.friend == friend && d.item == Some(item))

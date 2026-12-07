@@ -540,7 +540,8 @@ impl Channel {
         let client = &self.community.client;
         let mut ids: Vec<AttachmentId> = Vec::new();
         for p in paths {
-            ids.push(client.upload(self.community.id, self.id, p)?);
+            let options = crate::UploadOptions::new();
+            ids.push(client.upload(self.community.id, self.id, p, &options)?);
         }
         let sent = client.send_with_attachments(self.community.id, self.id, content, &ids)?;
         Ok(self.sent(
@@ -550,6 +551,21 @@ impl Channel {
             Mentions::default(),
             Vec::new(),
         ))
+    }
+
+    /// Uploads the file at `path` for a post in this channel, as `options` say (relay-only
+    /// unless kept, with media hints), and returns its id once the host has it: post it with
+    /// [`MessageOptions`] naming [`Picture::Attachment`](crate::Picture::Attachment) of it, before it expires.
+    ///
+    /// # Errors
+    /// As [`send_files`](Self::send_files), or a hint out of bounds ([`Error::Protocol`]).
+    pub fn upload(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::UploadOptions,
+    ) -> Result<AttachmentId> {
+        let client = &self.community.client;
+        client.upload(self.community.id, self.id, path, options)
     }
 
     /// Up to `limit` messages before sequence `before` (the newest without it), oldest first.

@@ -33,12 +33,21 @@ pub(crate) fn upload_servers(relays: &[String]) -> Vec<XftpServer> {
     }
 }
 
-/// Refuses an upload the host would never receive: larger than it takes, or bound for a
-/// file server it does not download from. Each chunk goes to any of `ours`, so every one of
-/// them must be in the host's list (compared as file descriptions name them: no password).
-pub(crate) fn check_upload(ours: &[XftpServer], host: &HostAttachments, size: u64) -> Result<()> {
+/// Refuses an upload the host would never take: larger than it takes, to be kept by a host
+/// that keeps no files, or bound for a file server it does not download from. Each chunk goes
+/// to any of `ours`, so every one of them must be in the host's list (compared as file
+/// descriptions name them: no password).
+pub(crate) fn check_upload(
+    ours: &[XftpServer],
+    host: &HostAttachments,
+    size: u64,
+    keep: bool,
+) -> Result<()> {
     if size > host.max_bytes {
         return Err(Error::Transfer("the file is larger than the host takes"));
+    }
+    if keep && !host.keep {
+        return Err(Error::Transfer("the host keeps no files"));
     }
     let theirs: Vec<XftpServer> = host
         .file_servers
@@ -233,15 +242,15 @@ mod tests {
     #[test]
     fn an_upload_is_checked_against_the_hosts_servers_and_size() {
         let ours = upload_servers(&[XFTP_A.to_owned()]);
-        assert!(check_upload(&ours, &host(&[XFTP_A, XFTP_B]), 100).is_ok());
-        assert!(check_upload(&ours, &host(&[XFTP_A]), 101).is_err());
-        assert!(check_upload(&ours, &host(&[XFTP_B]), 1).is_err());
-        assert!(check_upload(&[], &host(&[XFTP_A]), 1).is_err());
+        assert!(check_upload(&ours, &host(&[XFTP_A, XFTP_B]), 100, false).is_ok());
+        assert!(check_upload(&ours, &host(&[XFTP_A]), 101, false).is_err());
+        assert!(check_upload(&ours, &host(&[XFTP_B]), 1, false).is_err());
+        assert!(check_upload(&[], &host(&[XFTP_A]), 1, false).is_err());
         // A password on our side is for creating files; the host compares without it.
         let with_auth =
             "xftp://LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI=:secret@a.example.org:5443";
         let ours = upload_servers(&[with_auth.to_owned()]);
-        assert!(check_upload(&ours, &host(&[XFTP_A]), 1).is_ok());
+        assert!(check_upload(&ours, &host(&[XFTP_A]), 1, false).is_ok());
         // The official servers on both sides: every preset is listed.
         let presets: Vec<String> = preset_servers().iter().map(ToString::to_string).collect();
         let theirs = HostAttachments {
@@ -250,9 +259,18 @@ mod tests {
             relay_ttl_s: 86_400,
             keep: true,
         };
-        assert!(check_upload(&upload_servers(&[]), &theirs, 1).is_ok());
+        assert!(check_upload(&upload_servers(&[]), &theirs, 1, false).is_ok());
+        // A kept upload needs a host that keeps files.
+        let ours = upload_servers(&[XFTP_A.to_owned()]);
+        assert!(check_upload(&ours, &host(&[XFTP_A]), 1, true).is_ok());
+        let no_storage = HostAttachments {
+            keep: false,
+            ..host(&[XFTP_A])
+        };
+        assert!(check_upload(&ours, &no_storage, 1, true).is_err());
+        assert!(check_upload(&ours, &no_storage, 1, false).is_ok());
         // Only some presets on the host's side: one of ours could be refused.
-        assert!(check_upload(&upload_servers(&[]), &host(&[XFTP_A]), 1).is_err());
+        assert!(check_upload(&upload_servers(&[]), &host(&[XFTP_A]), 1, false).is_err());
     }
 
     use zaun_community_protocol::command::object::Availability;

@@ -196,6 +196,31 @@ pub enum Event {
         /// Why (the host refused, an upload failed, or the connection gave up).
         error: String,
     },
+    /// Part of an attachment this client is downloading arrived (each change of its
+    /// percentage): `received` of `total` bytes. The download still checks the whole file.
+    DownloadProgress {
+        /// The community.
+        community: Community,
+        /// The attachment.
+        attachment: zaun_community_protocol::ids::AttachmentId,
+        /// Bytes received so far.
+        received: u64,
+        /// The attachment's size.
+        total: u64,
+    },
+    /// An attachment changed: kept for good on the host (`attachment.keep`, told to everyone
+    /// who reads the channel: `availability` stored, no `expires_at`), keeping it failed
+    /// (the keeper only: still `relay`, with `failure`), or a kept upload's verdict (the
+    /// uploader only). Messages shown with it take the new record
+    /// ([`Message::apply_attachment`]).
+    AttachmentUpdate {
+        /// The community.
+        community: Community,
+        /// The channel, when the update came on the channel's stream.
+        channel: Option<Channel>,
+        /// The attachment as the host has it now.
+        attachment: Box<zaun_community_protocol::command::object::Attachment>,
+    },
     /// Someone else is typing in a channel (typing): members by id in a `named` channel, only
     /// how many in an `anonymous` one. It shows for [`TYPING_SHOWN_MS`](crate::TYPING_SHOWN_MS)
     /// unless repeated; [`Channel::typing`](crate::Channel::typing) gives the current state.
@@ -371,6 +396,17 @@ impl Client {
                     },
                 }
             }
+            Inner::DownloadProgress {
+                community: c,
+                attachment,
+                received,
+                total,
+            } => Event::DownloadProgress {
+                community: community(c),
+                attachment,
+                received,
+                total,
+            },
             Inner::SendFailed {
                 pending,
                 community: c,
@@ -496,6 +532,11 @@ impl Client {
                 }),
                 mute: None,
             }),
+            (Catalogue::AttachmentUpdated(a), channel) => Event::AttachmentUpdate {
+                community,
+                channel,
+                attachment: Box::new(a),
+            },
             // The driver hands one member per update.
             (Catalogue::SignalPresence(p), _) => match p.presences.first() {
                 Some(one) => Event::PresenceUpdate {

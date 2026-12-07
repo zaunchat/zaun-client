@@ -29,6 +29,13 @@ pub struct MessageOptions {
     pub(crate) files: Vec<Picture>,
     pub(crate) reply_to: Option<MessageId>,
     pub(crate) mentions: Option<zaun_community_protocol::command::object::Mentions>,
+    /// Keep the files on the host for good (`KEEP_FILES`); relay-only when `false`.
+    pub(crate) keep: bool,
+    /// Media hints by file or picture; one named twice takes its first hints.
+    pub(crate) hints: Vec<(
+        Picture,
+        zaun_community_protocol::command::object::MediaHints,
+    )>,
 }
 
 impl MessageOptions {

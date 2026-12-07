@@ -128,10 +128,11 @@ impl Client {
         self.with_cache(|cache| embed::allowed(cache.get(&community), &plan.shapes))?;
         let mut ids = Vec::with_capacity(plan.sources.len());
         for source in &plan.sources {
+            let options = o.upload_options(source);
             ids.push(match source {
-                Picture::File(path) => self.upload(community, channel, path)?,
+                Picture::File(path) => self.upload(community, channel, path, &options)?,
                 Picture::Bytes { name, data } => {
-                    self.upload_bytes(community, channel, name, data)?
+                    self.upload_bytes(community, channel, (name, data), &options)?
                 }
                 Picture::Attachment(id) => *id,
             });

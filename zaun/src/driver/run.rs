@@ -43,6 +43,9 @@ pub(crate) struct Driver {
     pub(crate) pending: Option<Pending>,
     pub(crate) join_timeout_ms: u64,
     pub(crate) uploads: HashMap<AttachmentId, UploadWait>,
+    /// Relay uploads by upload name. Eviction: each leaves once released or failed, when the
+    /// caller gives up (`Request::ForgetRelay`), or at its deadline (`expire_relays`).
+    pub(crate) relays: HashMap<String, super::relay::RelayWait>,
     pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
     /// Communities following their owner to a new host.
     pub(crate) moves: HashMap<CommunityId, Move>,
@@ -89,6 +92,7 @@ impl Driver {
             pending: None,
             join_timeout_ms,
             uploads: HashMap::new(),
+            relays: HashMap::new(),
             downloads: HashMap::new(),
             moves: HashMap::new(),
             posts: Vec::new(),
@@ -107,6 +111,7 @@ impl Driver {
             || self.pending.is_some()
             || !self.moves.is_empty()
             || !self.uploads.is_empty()
+            || !self.relays.is_empty()
             || !self.downloads.is_empty()
     }
 }
@@ -196,6 +201,12 @@ impl Driver {
                 caption,
                 ok,
             } => self.file_sent(friend, &caption, ok),
+            Wire::Upload { name, state } => self.upload_told(&name, state),
+            Wire::FileProgress {
+                friend,
+                item,
+                percent,
+            } => self.file_progress(friend, item, percent),
             Wire::Exited | Wire::Ignored => {}
         }
     }
@@ -224,6 +235,7 @@ impl Driver {
             }
         }
         self.expire(now);
+        self.expire_relays(now);
         self.flush_presence(now);
         self.flush_viewing(now);
         self.try_moves();

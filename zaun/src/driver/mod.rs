@@ -19,10 +19,12 @@ mod pins;
 mod presence;
 #[cfg(test)]
 mod presence_tests;
+mod progress;
 mod recover;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod recover_tests;
+mod relay;
 mod removed;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +42,7 @@ mod viewing;
 #[cfg(test)]
 mod viewing_tests;
 
+pub(crate) use relay::relay_name;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use run::Driver;
 pub(crate) use run::Shares;

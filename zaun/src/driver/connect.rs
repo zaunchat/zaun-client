@@ -130,6 +130,18 @@ impl Driver {
                 attachment,
                 reply,
             } => self.expect(community, *attachment, Delivery::Stream(reply)),
+            Request::RelayUpload {
+                name,
+                staged,
+                deadline_ms,
+                reply,
+            } => self.relay_upload(name, staged, deadline_ms, reply),
+            Request::ForgetRelay(name) => self.forget_relay(&name),
+            Request::Reclaim(file) => self.reclaim(
+                simplex_client::types::model::SenderDescription::new(file.description.clone()),
+                file.expires_at
+                    .map(|ms| i64::try_from(ms / 1_000).unwrap_or(i64::MAX)),
+            ),
             Request::Forget(id) => self.forget(id),
             Request::Follow {
                 community,

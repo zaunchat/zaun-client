@@ -139,6 +139,16 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
             "resync",
             json!({ "community": community, "channel": channel }),
         ),
+        Event::DownloadProgress {
+            community,
+            attachment,
+            received,
+            total,
+        } => (
+            "downloadProgress",
+            json!({ "community": community, "attachment": attachment,
+                    "received": received, "total": total }),
+        ),
         // `send_pending` is native only: in JS `send` already returns a promise.
         Event::Sent {
             pending,

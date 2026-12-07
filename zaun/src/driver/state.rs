@@ -64,6 +64,19 @@ pub(crate) enum Request {
         staged: PathBuf,
         reply: Sender<Result<AttachmentId>>,
     },
+    /// Put the staged file on the file servers as relay upload `name`, release it here and
+    /// answer its sender description (the staged copy is dropped either way); given up at
+    /// `deadline_ms`.
+    RelayUpload {
+        name: String,
+        staged: PathBuf,
+        deadline_ms: u64,
+        reply: Sender<Result<zaun_community_protocol::command::attachment::SenderFile>>,
+    },
+    /// Stop waiting for relay upload `name` and take it off the servers (the caller gave up).
+    ForgetRelay(String),
+    /// Take a released upload the host refused back from its description and delete it.
+    Reclaim(zaun_community_protocol::command::attachment::SenderFile),
     /// Receive the file of `attachment` the host is about to send, into `dest`.
     Expect {
         community: CommunityId,
@@ -178,6 +191,10 @@ pub(crate) struct UploadWait {
 /// A download asked for, waiting for the host's file.
 pub(crate) struct DownloadWait {
     pub(crate) friend: i64,
+    /// The community, for its progress events.
+    pub(crate) community: CommunityId,
+    /// The last progress reported, percent; only a change is reported again.
+    pub(crate) percent: Option<u8>,
     pub(crate) attachment: Attachment,
     pub(crate) to: Delivery,
     /// The chat item, once the offer arrived and this client accepted it.
