@@ -12,7 +12,8 @@
 //! ```
 //!
 //! `ZAUN_SOAK_SECS` stretches or shrinks the schedule (default 360 s); `SOAK_REPORT` names a
-//! file the summary line is appended to.
+//! file the summary line is appended to; `ZAUN_SOAK_NO_NETWORK_CHANGED` leaves out the
+//! `network_changed` calls after outages.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(
     clippy::disallowed_methods,
@@ -120,7 +121,9 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
                 Step::Net(p) => {
                     net::apply(p);
                     // Back from an outage: what a platform's connectivity callback says.
-                    if tally.in_outage() && p != Profile::Outage {
+                    // `ZAUN_SOAK_NO_NETWORK_CHANGED` leaves it out, to compare.
+                    let told = std::env::var_os("ZAUN_SOAK_NO_NETWORK_CHANGED").is_none();
+                    if told && tally.in_outage() && p != Profile::Outage {
                         let _ = owner.network_changed();
                         if let Some(m) = &member {
                             let _ = m.network_changed();
