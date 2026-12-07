@@ -275,16 +275,19 @@ impl Driver {
         }
     }
 
-    /// A connection that loses post-quantum protection is closed, as the host closes it.
-    /// A saved connection that becomes ready after a restart says hello then.
+    /// A connection that loses post-quantum protection (a ratchet re-sync) has a grace of
+    /// [`PQ_GRACE_FRAMES`] frames, as at the host: the KEM is on both ways again once each side
+    /// got a message from the new ratchet. Past it the connection is closed. A saved
+    /// connection that becomes ready after a restart says hello then.
     pub(crate) fn changed(&mut self, friend: i64, pq: bool) {
-        if !self.links.contains_key(&friend) {
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
+        if !pq {
+            link.pq_grace.get_or_insert(PQ_GRACE_FRAMES);
             return;
         }
-        if !pq {
-            let _ = self.sx.remove_friend(friend);
-            return self.closed(friend);
-        }
+        link.pq_grace = None;
         if let Some(mut link) = self.links.remove(&friend) {
             if *link.session.state() == SessionState::Idle {
                 self.hello(&mut link);
@@ -350,6 +353,9 @@ impl Driver {
         }
     }
 }
+
+/// Frames a connection that lost post-quantum may still bring while its ratchet settles.
+pub(crate) const PQ_GRACE_FRAMES: u32 = 32;
 
 pub(crate) fn fail(purpose: Purpose, error: Error) {
     match purpose {

@@ -316,6 +316,8 @@ pub(crate) struct Link {
     pub(crate) resync: super::resync::Resync,
     /// Channel events reported ahead of their cursor (tiered push), reported once.
     pub(crate) early: super::unread::Early,
+    /// Frames left before a connection that lost post-quantum is closed (`changed`).
+    pub(crate) pq_grace: Option<u32>,
 }
 
 impl Link {
@@ -337,6 +339,7 @@ impl Link {
             unbound: false,
             resync: super::resync::Resync::default(),
             early: super::unread::Early::default(),
+            pq_grace: None,
         }
     }
 

@@ -224,6 +224,14 @@ impl Driver {
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
+        // Post-quantum lost and its grace used up: the connection goes (`changed`).
+        if let Some(left) = link.pq_grace.as_mut() {
+            if *left == 0 {
+                let _ = self.sx.remove_friend(friend);
+                return self.closed(friend);
+            }
+            *left -= 1;
+        }
         self.stats.received();
         let events = link.session.receive(text, now);
         for e in events {

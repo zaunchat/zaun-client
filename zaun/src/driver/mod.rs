@@ -22,6 +22,9 @@ mod outbox_send;
 mod outbox_tests;
 mod outbox_user;
 mod pins;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod pq_grace_tests;
 mod presence;
 #[cfg(test)]
 mod presence_tests;
