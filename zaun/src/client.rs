@@ -158,6 +158,16 @@ impl Client {
         rx.recv().map_err(|_| Error::Closed)?
     }
 
+    /// Tells the client the network changed (another interface, waking from sleep, back
+    /// online): every relay connection is dialled again now instead of after its back-off,
+    /// which grows to three minutes. Call it from the platform's connectivity callback.
+    ///
+    /// # Errors
+    /// The SimpleX client stopped.
+    pub fn network_changed(&self) -> Result<()> {
+        self.inner.simplex.reconnect().map_err(Error::Simplex)
+    }
+
     /// What this client sent and received on its community connections so far.
     #[must_use]
     pub fn sync_stats(&self) -> crate::SyncStats {
