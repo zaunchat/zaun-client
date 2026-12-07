@@ -48,10 +48,45 @@ fn client(dir: &Path, name: &str, smp: &str) -> Client {
         .name(name)
         .key("zaun-client-soak-test-only")
         .relay(smp)
-        .log(std::io::sink())
+        .log(log_sink(name))
         .all_channels(true)
         .start()
         .unwrap()
+}
+
+/// `$ZAUN_SOAK_LOG_DIR/<name>.<n>.log`, each line stamped with ms since the epoch, else nowhere.
+fn log_sink(name: &str) -> Box<dyn std::io::Write + Send> {
+    struct Stamped(std::fs::File, bool);
+    impl std::io::Write for Stamped {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            for line in buf.split_inclusive(|b| *b == b'\n') {
+                if self.1 {
+                    let ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis());
+                    write!(self.0, "{ms} ")?;
+                }
+                self.0.write_all(line)?;
+                self.1 = line.ends_with(b"\n");
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let Some(dir) = std::env::var_os("ZAUN_SOAK_LOG_DIR") else {
+        return Box::new(std::io::sink());
+    };
+    let mut n = 0;
+    let path = loop {
+        let p = Path::new(&dir).join(format!("{name}.{n}.log"));
+        if !p.exists() {
+            break p;
+        }
+        n += 1;
+    };
+    Box::new(Stamped(std::fs::File::create(path).unwrap(), true))
 }
 
 fn wait_ready(c: &Client, secs: u64) {
@@ -78,6 +113,9 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
         vec![smp.clone()],
     );
     config.creation = CreationPolicy::Open;
+    if std::env::var_os("ZAUN_SOAK_LOG_DIR").is_some() {
+        config.log_level = zaun_host::log::Level::Debug;
+    }
     let mut host = Some(Host::start(config.clone()).unwrap());
     let address = host.as_ref().unwrap().address().to_owned();
 
@@ -174,7 +212,11 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
     net::apply(Profile::Clean);
     tally.net(owner.now_ms(), Profile::Clean);
     let member = Some(member.unwrap_or_else(|| client(dir.path(), "member", &smp)));
-    let settle = owner.now_ms() + 240_000;
+    let settle_ms = std::env::var("ZAUN_SOAK_SETTLE_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .map_or(240_000, |s| s * 1000);
+    let settle = owner.now_ms() + settle_ms;
     while owner.now_ms() < settle && !tally.all_delivered() {
         drain(&mut tally, &owner, &member);
         std::thread::sleep(Duration::from_millis(20));

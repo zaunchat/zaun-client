@@ -65,6 +65,19 @@ pub fn plan(total_ms: u64) -> Vec<(u64, Step)> {
         (342, StartMember),
         (345, AllQuiet),
     ];
+    // `ZAUN_SOAK_PLAN=early`: only the network part of the first 100 s, three times over, with
+    // no restart of the app or the host (a short scenario for the ratchet re-sync hunt).
+    if std::env::var("ZAUN_SOAK_PLAN").is_ok_and(|p| p == "early") {
+        let early: Vec<(u64, Step)> = base
+            .iter()
+            .filter(|(s, step)| *s < 100 && matches!(step, Net(_)))
+            .copied()
+            .collect();
+        return (0..3)
+            .flat_map(|round| early.iter().map(move |(s, step)| (s + round * 100, *step)))
+            .map(|(s, step)| (s * total_ms / 300, step))
+            .collect();
+    }
     base.iter()
         .map(|(s, step)| (s * total_ms / 360, *step))
         .collect()
