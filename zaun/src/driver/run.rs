@@ -224,13 +224,9 @@ impl Driver {
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
-        // Post-quantum lost and its grace used up: the connection goes (`changed`).
-        if let Some(left) = link.pq_grace.as_mut() {
-            if *left == 0 {
-                let _ = self.sx.remove_friend(friend);
-                return self.closed(friend);
-            }
-            *left -= 1;
+        // Without post-quantum nothing is taken (`changed`): the host sends it again.
+        if link.pq_off_since.is_some() {
+            return;
         }
         self.stats.received();
         let events = link.session.receive(text, now);
@@ -256,16 +252,39 @@ impl Driver {
         });
         self.stats.sessions(total);
         self.expire(now);
+        self.pq_timeouts(now);
         self.flush_presence(now);
         self.flush_viewing(now);
         self.try_moves();
         self.save_all(false);
     }
 
+    /// Closes each connection whose post-quantum did not come back in time (`changed`).
+    fn pq_timeouts(&mut self, now: u64) {
+        let gone: Vec<i64> = self
+            .links
+            .values()
+            .filter(|l| {
+                l.pq_off_since
+                    .is_some_and(|t| now >= t.saturating_add(super::connect::PQ_WAIT_MS))
+            })
+            .map(|l| l.friend)
+            .collect();
+        for friend in gone {
+            let _ = self.sx.remove_friend(friend);
+            self.closed(friend);
+        }
+    }
+
     /// Sends every queued frame, in order per connection: a connection's frames go together,
     /// in as few SimpleX messages as they fit (specification §5.4).
     pub(crate) fn flush(&mut self) {
         for link in self.links.values_mut() {
+            // Without post-quantum nothing goes: the texts wait, the newest kept (`changed`).
+            if link.pq_off_since.is_some() {
+                link.session.hold_transmit(super::connect::PQ_HELD_TEXTS);
+                continue;
+            }
             let texts = link.session.drain_transmit();
             if texts.is_empty() {
                 continue;

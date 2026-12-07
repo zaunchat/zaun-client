@@ -69,9 +69,11 @@ branch was merged into it), and zaun-registry c131171.
   `Channel::stop_typing` (JS `channel.stopTyping()`) says this member stopped (draft emptied,
   composer blurred); the host forwards it at once. Before, a member who stopped kept showing
   as typing for up to 6 s, and a late signal could show it typing after its message.
-- **A connection that loses post-quantum for a moment is kept.** After a ratchet re-sync a
-  community connection is no longer closed at once: it keeps 32 frames of grace, as the host
-  now does, and is closed only if the KEM is not back both ways by then.
+- **A connection that loses post-quantum for a moment is kept, and carries nothing
+  meanwhile.** After a ratchet re-sync a community connection is no longer closed at once: it
+  sends and takes no frame until the KEM is on both ways again (the agents' `EREADY` exchange
+  brings it back), its queued frames wait (the newest 256) and resends pause; then all of it
+  goes. It is closed if post-quantum is not back within 60 s. The host does the same.
 - **Calls right after `Client::start` see the saved communities.** `start` now returns once
   the driver has restored them; before, a call made at once could fail with
   `unknown community`.

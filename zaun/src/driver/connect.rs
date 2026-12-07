@@ -275,19 +275,25 @@ impl Driver {
         }
     }
 
-    /// A connection that loses post-quantum protection (a ratchet re-sync) has a grace of
-    /// [`PQ_GRACE_FRAMES`] frames, as at the host: the KEM is on both ways again once each side
-    /// got a message from the new ratchet. Past it the connection is closed. A saved
-    /// connection that becomes ready after a restart says hello then.
+    /// A connection that loses post-quantum protection (a ratchet re-sync) is kept but carries
+    /// nothing until the KEM is on in both directions again (ADR-0017): its frames wait in the
+    /// session's queue (at most [`PQ_HELD_TEXTS`]), resends pause, and frames from it are
+    /// dropped. The agents' content-free `EREADY` exchange brings it back; if it is not back
+    /// within [`PQ_WAIT_MS`] the connection is closed (`pq.rs`). A saved connection that
+    /// becomes ready after a restart says hello then.
     pub(crate) fn changed(&mut self, friend: i64, pq: bool) {
+        let now = self.now();
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
         if !pq {
-            link.pq_grace.get_or_insert(PQ_GRACE_FRAMES);
+            link.pq_off_since.get_or_insert(now);
+            link.session.set_transport(false, now);
             return;
         }
-        link.pq_grace = None;
+        if link.pq_off_since.take().is_some() {
+            link.session.set_transport(true, now);
+        }
         if let Some(mut link) = self.links.remove(&friend) {
             if *link.session.state() == SessionState::Idle {
                 self.hello(&mut link);
@@ -354,8 +360,10 @@ impl Driver {
     }
 }
 
-/// Frames a connection that lost post-quantum may still bring while its ratchet settles.
-pub(crate) const PQ_GRACE_FRAMES: u32 = 32;
+/// How long a connection that lost post-quantum waits for it before it is closed.
+pub(crate) const PQ_WAIT_MS: u64 = 60_000;
+/// Texts held for a connection waiting for post-quantum, at most; the oldest go first.
+pub(crate) const PQ_HELD_TEXTS: usize = 256;
 
 pub(crate) fn fail(purpose: Purpose, error: Error) {
     match purpose {
