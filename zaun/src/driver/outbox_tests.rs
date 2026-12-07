@@ -167,3 +167,30 @@ fn a_post_unanswered_for_a_day_fails() {
     d.outbox_discard(11).unwrap();
     assert!(states(&d).is_empty());
 }
+
+#[test]
+fn a_community_left_takes_its_posts_and_their_file_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let client = offline_client(&dir.path().join("client"));
+    let (mut d, _) = driver(&client, &store);
+    member_here(&mut d, &store, STALE);
+    post(&mut d, 12);
+    d.removed(
+        COMMUNITY,
+        zaun_community_protocol::event::RemovalReason::Left,
+    );
+    assert!(states(&d).is_empty());
+    let (mut again, _) = driver(&client, &store);
+    again.restore();
+    assert!(
+        states(&again).is_empty(),
+        "nothing comes back after a restart"
+    );
+    assert!(
+        crate::store::Store::new(&store)
+            .get_private(&COMMUNITY, "outbox.json")
+            .is_none(),
+        "the post's text is not left on disk"
+    );
+}

@@ -136,6 +136,12 @@ impl Driver {
         }
     }
 
+    /// `community` is forgotten here: its posts go with it, unsaved (its directory goes too).
+    pub(crate) fn outbox_forget(&mut self, community: CommunityId) {
+        self.outbox.items.retain(|i| i.entry.community != community);
+        self.outbox_publish();
+    }
+
     /// `community`'s connection closed: its posts on their way cannot go.
     pub(crate) fn outbox_closed(&mut self, community: CommunityId) {
         let sending: Vec<u64> = self
