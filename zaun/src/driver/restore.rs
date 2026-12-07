@@ -69,8 +69,9 @@ impl Driver {
                 (hash, p.rotations.len())
             });
             let s = resumed_session(&saved, pair);
+            let mut c = CommunityData::new(saved.community_id, saved.member_id, owner);
+            self.load_expressions(&mut c);
             if let Ok(mut cache) = self.cache.lock() {
-                let c = CommunityData::new(saved.community_id, saved.member_id, owner);
                 cache.insert(saved.community_id, c);
             }
             let mut link = Link::new(saved.friend, s, Some(Purpose::Resume));

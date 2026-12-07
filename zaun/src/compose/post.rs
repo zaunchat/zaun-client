@@ -100,6 +100,9 @@ fn body_of(o: &MessageOptions, embeds: &[Embed], ids: &[AttachmentId]) -> Result
     if let Some(to) = o.reply_to {
         body["reply_to"] = to.to_b64().into();
     }
+    if !o.stickers.is_empty() {
+        body["sticker_ids"] = o.stickers.iter().map(|s| s.to_b64()).collect();
+    }
     if let Some(m) = &o.mentions {
         body["mentions"] =
             serde_json::to_value(m).map_err(|e| Error::Protocol(format!("mentions: {e}")))?;
@@ -193,6 +196,7 @@ impl Client {
                             reply_to: post.reply_to,
                             mentions: post.mentions,
                             attachments: Vec::new(),
+                            stickers: post.stickers,
                             timestamp: sent.timestamp,
                             // DM: whether the post went to a direct message.
                             is_dm: client

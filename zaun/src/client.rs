@@ -50,6 +50,8 @@ struct Inner {
     pub(crate) upload_servers: Vec<simplex_client::xftp::XftpServer>,
     /// Each community's voice session, which the driver hands the host's voice events.
     voice: crate::voice::Routes,
+    /// Custom emoji and sticker images by hash, bounded ([`crate::expressions::ImageCache`]).
+    images: Mutex<crate::expressions::ImageCache>,
 }
 
 impl Drop for Inner {
@@ -111,6 +113,7 @@ impl Client {
                 transfer_timeout: b.transfer_timeout,
                 upload_servers: crate::files::upload_servers(&b.relays),
                 voice,
+                images: Mutex::default(),
             }),
         })
     }
@@ -242,6 +245,14 @@ impl Client {
 
     pub(crate) fn inner_dir(&self) -> PathBuf {
         self.inner.dir.clone()
+    }
+
+    /// The image cache.
+    pub(crate) fn image_cache(&self) -> std::sync::MutexGuard<'_, crate::expressions::ImageCache> {
+        self.inner
+            .images
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn command_timeout(&self) -> Duration {

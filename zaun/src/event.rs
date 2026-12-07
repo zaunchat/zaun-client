@@ -35,6 +35,9 @@ pub struct Message {
     pub mentions: Mentions,
     /// Files on the message; an [`Attachment`](crate::Attachment) handle downloads one.
     pub attachments: Vec<Attachment>,
+    /// Stickers (specification §8.16), in order; an id the catalogue no longer has is a
+    /// deleted sticker, shown as a placeholder.
+    pub stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
     /// When the host accepted it, ms since the epoch.
     pub timestamp: u64,
     /// DM: it is in a direct message, not a community channel.

@@ -36,6 +36,8 @@ pub struct MessageOptions {
         Picture,
         zaun_community_protocol::command::object::MediaHints,
     )>,
+    /// Stickers of the community (specification §8.16), at most 3.
+    pub(crate) stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
 }
 
 impl MessageOptions {
@@ -49,6 +51,14 @@ impl MessageOptions {
     #[must_use]
     pub fn content(mut self, content: impl Into<String>) -> Self {
         self.content = content.into();
+        self
+    }
+
+    /// Adds one of the community's stickers (up to 3; specification §8.16). A message of
+    /// stickers needs no text.
+    #[must_use]
+    pub fn sticker(mut self, sticker: zaun_community_protocol::ids::ExpressionId) -> Self {
+        self.stickers.push(sticker);
         self
     }
 

@@ -88,6 +88,32 @@ attachments (`attachment.upload` with `file`, `attachment.keep`,
   { percent }` (received = percent × size / 100), once per change, natively and in
   WebAssembly. Downloads are still checked for size and SHA3-256 once whole.
 
+#### Added
+
+- **Custom emoji and stickers** (specification §8.16), uploaded to and kept by the community's
+  host. `Community::expressions`, `create_emoji`, `create_sticker`, `rename_expression`,
+  `update_expression` and `delete_expression` (`MANAGE_EMOJIS`); images are prepared first
+  (`expressions::prepare` strips EXIF, XMP and text chunks and checks the header as the host
+  will), and their pieces and the create go to the host together. `MessageOptions::sticker`
+  sends up to 3 stickers; `Message::sticker_ids` and `stickers` read them (a deleted one is
+  `None`). A custom emoji reacts as `<:name:id>`.
+- The catalogue is part of every session's snapshot and kept current by
+  `Event::ExpressionUpdate` and `Event::ExpressionDelete`; it is saved beside the community's
+  state (`expressions.json`), so a reconnect names its revision and an unchanged catalogue
+  costs an empty page.
+- `Community::expression_bytes` gives an image by hash from a bounded cache (32 MiB, least
+  recently used first) or fetches it inline from the host, checked by SHA3-256;
+  `prefetch_expressions` fills the cache when idle. `Community::render` and
+  `expressions::{render, jumbo}` show `<:name:id>` as the community's emoji, or `:name:` for
+  one it does not have.
+- JS: `community.expressions` / `emojis` / `stickers`, `createEmoji`, `createSticker`,
+  `renameExpression`, `updateExpression`, `deleteExpression`, `prepareExpressionImage`,
+  `expressionBytes`, `expressionUrl` (one blob URL per image), `prefetchExpressions`,
+  `renderText`, `isJumbo`, `emojiAutocomplete`, `channel.sendStickers`, `message.stickerIds`
+  / `stickers`, `message.reactWith`, `emojiMarkup`, `findEmoji`, and the events
+  `expressionCreate`, `expressionUpdate`, `expressionDelete`. The raw client adds
+  `cachedExpressionBytes` and `cacheExpressionBytes` for an app that keeps images itself.
+
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 
 Built on zaun-host 0.6.0 (zaun-community's `registry` branch at 6ea6858: 0.6.0 with the bot

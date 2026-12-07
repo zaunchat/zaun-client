@@ -108,9 +108,80 @@ export class Permissions {
   toArray(): PermissionFlag[];
 }
 
+/** A community's custom emoji or sticker (specification §8.16). */
+export interface Expression {
+  expression_id: string;
+  kind: { t: "emoji" | "sticker" };
+  name: string;
+  animated: boolean;
+  mime: "image/png" | "image/gif" | "image/webp";
+  /** SHA3-256 of the image, base64url: images are fetched and cached by it. */
+  sha3_256: string;
+  size: number;
+  width: number;
+  height: number;
+  /** Stickers only. */
+  description?: string;
+  /** Stickers only: a related Unicode emoji. */
+  tag?: string;
+  created_at: number;
+}
+/** A piece of rendered message text: `missing` is an emoji the catalogue lacks (`:name:`). */
+export type TextPiece =
+  | { t: "text"; text: string }
+  | { t: "emoji"; expression: Expression }
+  | { t: "missing"; text: string };
+/** An image checked and stripped of metadata, ready to upload. */
+export interface PreparedImage {
+  bytes: Uint8Array;
+  mime: string;
+  sha3_256: string;
+  width: number;
+  height: number;
+  animated: boolean;
+}
+/** `<:name:id>`, or `<a:name:id>` for an animated emoji (specification §8.16). */
+export function emojiMarkup(expression: Expression): string;
+/** Every `<:name:id>` in `text`. */
+export function findEmoji(
+  text: string,
+): Array<{ index: number; length: number; animated: boolean; name: string; id: string }>;
+
 export class Community {
   readonly client: Client;
   readonly id: string;
+  /** Custom emoji and stickers (specification §8.16), by name; `emojis` and `stickers` by kind. */
+  readonly expressions: Expression[];
+  readonly emojis: Expression[];
+  readonly stickers: Expression[];
+  /** One expression, or null (deleted, or not this community's). */
+  expression(id: string): Expression | null;
+  /** Checks and strips an image as the host will (resize first: a canvas at 128 or 320 px). */
+  prepareExpressionImage(kind: "emoji" | "sticker", bytes: Uint8Array, mime: string): PreparedImage;
+  /** `MANAGE_EMOJIS`: PNG, GIF or WebP, ≤ 128×128, ≤ 64 KiB; the name `[a-z0-9_]`, 2–32. */
+  createEmoji(name: string, bytes: Uint8Array, mime: string): Promise<Expression>;
+  /** `MANAGE_EMOJIS`: PNG/APNG, GIF or WebP, ≤ 320×320, ≤ 512 KiB. */
+  createSticker(options: {
+    name: string; description?: string | null; tag: string; bytes: Uint8Array; mime: string;
+  }): Promise<Expression>;
+  renameExpression(id: string, name: string): Promise<Expression>;
+  updateExpression(
+    id: string,
+    changes: { name?: string; description?: string | null; tag?: string },
+  ): Promise<Expression>;
+  deleteExpression(id: string): Promise<void>;
+  /** The image (cached by hash for good, fetched from the host on a miss). */
+  expressionBytes(expression: Expression | string): Promise<Uint8Array>;
+  /** A blob URL for the image, made once per image. */
+  expressionUrl(expression: Expression): Promise<string>;
+  /** The URL already made, at once, or null. */
+  cachedExpressionUrl(expression: Expression): string | null;
+  /** Fetches every image the cache lacks; resolves with how many arrived. */
+  prefetchExpressions(): Promise<number>;
+  renderText(text: string): TextPiece[];
+  isJumbo(text: string): boolean;
+  emojiAutocomplete(prefix: string, limit?: number): Expression[];
+  releaseExpressionUrls(): void;
   readonly name: string;
   readonly description: string | null;
   readonly isOwner: boolean;
@@ -762,6 +833,8 @@ export type MessageEditOptions =
     };
 
 export class Channel {
+  /** Posts up to 3 of the community's stickers, with optional text. */
+  sendStickers(stickers: Array<Expression | string>, content?: string): Promise<unknown>;
   readonly client: Client;
   readonly community: Community;
   readonly id: string;
@@ -922,6 +995,12 @@ export class Message {
   delete(): Promise<void>;
   react(emoji: string): Promise<void>;
   unreact(emoji: string): Promise<void>;
+  /** Reacts with a community emoji (`<:name:id>`) or a Unicode emoji. */
+  reactWith(emoji: Expression | string): Promise<void>;
+  /** Sticker ids, in order. */
+  readonly stickerIds: string[];
+  /** Each sticker from the catalogue; null for a deleted one (show a placeholder). */
+  readonly stickers: Array<Expression | null>;
 }
 
 export class Member {
@@ -1086,6 +1165,11 @@ export interface ClientEvents {
   commandsUpdate: [community: Community, botId: string];
   botUpdate: [community: Community, card: BotCard];
   botRemove: [community: Community, botId: string, member: Member];
+  /** A custom emoji or sticker was created or changed (`community.expressions` has it). */
+  expressionCreate: [community: Community, expression: Expression];
+  expressionUpdate: [community: Community, expression: Expression];
+  /** Deleted: messages keep its id (`:name:` text for an emoji, a sticker placeholder). */
+  expressionDelete: [community: Community, expressionId: string, kind: "emoji" | "sticker" | null];
   /** As a bot: someone used one of this bot's commands, components or modals. */
   interactionCreate: [interaction: Interaction];
   /** A bot's ephemeral reply: only this member sees it, nothing keeps it; key by `message.id`.

@@ -70,6 +70,7 @@ pub(super) fn error(e: &Error) -> JsValue {
         Error::Voice(_) => "voice",
         Error::Audio(_) => "audio",
         Error::Store(_) => "store",
+        Error::Image(_) => "bad_image",
         Error::Closed => "closed",
     };
     failure(code, e)
@@ -97,6 +98,7 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
                 "reply_to": m.reply_to,
                 "mentions": m.mentions,
                 "attachments": m.attachments,
+                "sticker_ids": m.stickers,
                 "timestamp": m.timestamp,
                 "is_dm": m.is_dm,
             }),

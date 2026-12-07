@@ -81,6 +81,10 @@ pub enum Error {
     /// refused, an option out of range. Names no path or URL.
     #[error("audio: {0}")]
     Audio(String),
+    /// A custom emoji or sticker image this client cannot send (specification §8.16): not
+    /// PNG, GIF or WebP, malformed, or too large or wide for its kind.
+    #[error("image: {0}")]
+    Image(String),
     /// The local store could not be read or written.
     #[error("store: {0}")]
     Store(String),

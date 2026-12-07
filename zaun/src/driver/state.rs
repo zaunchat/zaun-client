@@ -165,6 +165,7 @@ impl PendingPost {
             embeds: Vec::new(),
             reply_to: None,
             mentions: zaun_community_protocol::command::object::Mentions::default(),
+            stickers: Vec::new(),
         }
     }
 }
@@ -179,6 +180,8 @@ pub(crate) struct PendingPost {
     pub(crate) reply_to: Option<zaun_community_protocol::ids::MessageId>,
     /// As asked; the host may drop some.
     pub(crate) mentions: zaun_community_protocol::command::object::Mentions,
+    /// Stickers (specification §8.16), as asked.
+    pub(crate) stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
 }
 
 /// An upload sent, waiting for the host's verdict.

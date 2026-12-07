@@ -77,6 +77,8 @@ pub(super) struct Shared {
     >,
     /// The XFTP servers this client's uploads go to, from its relays.
     pub(super) upload_servers: Vec<simplex_client::xftp::XftpServer>,
+    /// Custom emoji and sticker images by hash, bounded ([`crate::expressions::ImageCache`]).
+    pub(super) images: RefCell<crate::expressions::ImageCache>,
     /// The saved communities were restored; the engine's `Ready` comes once per start.
     restored: Cell<bool>,
     busy: Cell<bool>,
@@ -114,6 +116,7 @@ impl Shared {
             join_timeout_ms,
             transfer_timeout_ms,
             upload_servers,
+            images: RefCell::default(),
             pins,
             routes,
             voices: RefCell::new(std::collections::BTreeMap::new()),

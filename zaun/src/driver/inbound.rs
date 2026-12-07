@@ -59,6 +59,14 @@ impl Driver {
                 c.saw_presence(p);
             }
         }
+        if matches!(
+            event,
+            Catalogue::ExpressionCreated(_)
+                | Catalogue::ExpressionUpdated(_)
+                | Catalogue::ExpressionDeleted(_)
+        ) {
+            self.save_expressions(community);
+        }
         // Unread: the event's channel, or the channels a digest names.
         let touched: Vec<ChannelId> = match &event {
             Catalogue::ChannelActivity(a) => a.channels.iter().map(|e| e.channel_id).collect(),
@@ -109,6 +117,7 @@ impl Driver {
                     reply_to: m.reply_to,
                     mentions: m.mentions,
                     attachments: m.attachments,
+                    stickers: m.sticker_ids,
                     timestamp: envelope.timestamp,
                     is_dm,
                 })
@@ -159,9 +168,12 @@ impl Driver {
         };
         link.resync.page(&page);
         let mut found = Vec::new();
+        let mut catalogue = false;
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
+            // Custom emoji and stickers (§8.16): the page as a whole, by revision.
+            catalogue = part == SnapshotPart::Expressions && c.expressions_page(&page);
             // DM: open DMs come as channel items of kind `dm`.
             found.extend(page.items.into_iter().filter_map(|item| c.absorb(item)));
         }
@@ -173,6 +185,9 @@ impl Driver {
             link.loading = link.loading.saturating_sub(1);
         }
         let ready = !more && link.loading == 0;
+        if catalogue {
+            self.save_expressions(community);
+        }
         for dm in found {
             self.emit(Event::DmCreated { community, dm });
         }

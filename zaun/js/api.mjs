@@ -13,6 +13,7 @@
 import * as ui from "./components.mjs";
 // DM: direct messages with bots.
 import { dmEvents, withDms } from "./dm.mjs";
+import { emojiMarkup, findEmoji, withExpressions } from "./expressions.mjs";
 import * as mention from "./mentions.mjs";
 import { registryApi } from "./registry.mjs";
 
@@ -698,6 +699,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.attachments = new Collection();
       for (const a of data.attachments ?? []) this.attachments.set(a.attachment_id, new Attachment(this, a));
       this.reactions = data.reactions ?? [];
+      /** Sticker ids, in order (`stickers` resolves them; a deleted one is null). */
+      this.stickerIds = data.sticker_ids ?? [];
       /** Known only by what an event said (no history is kept): its id, and for an edit its
        * new text and author. It still acts: reply, edit, delete, react. */
       this.partial = data.partial ?? false;
@@ -1512,6 +1515,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     "signal.typing": "typingStart",
     "signal.presence": "presenceUpdate",
     "attachment.updated": "attachmentUpdate",
+    "expression.created": "expressionCreate",
+    "expression.updated": "expressionUpdate",
+    "expression.deleted": "expressionDelete",
   };
 
   class Client {
@@ -1800,6 +1806,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
           return this.#emit(name, community, e.bot_id);
         case "botUpdate":
           return this.#emit(name, community, e);
+        case "expressionCreate":
+        case "expressionUpdate":
+          return this.#emit(name, community, e.expression);
+        case "expressionDelete":
+          return this.#emit(name, community, e.expression_id, e.kind?.t ?? null);
         case "botRemove":
           return this.#emit(name, community, e.bot_id, new Member(community, e.member_id));
         case "interactionCreate":
@@ -1837,6 +1848,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
 
   // DM: direct-message calls on Community, Member and Channel.
   withDms({ Community, Channel, Member, call });
+  withExpressions({ Community, Channel, Message, call });
   const { MessageMentions } = mention.mentionClasses({ Collection, Member, Role });
 
   /** The question to ask before joining voice under `policy` (`"relay"`, `"all"`,
@@ -1870,6 +1882,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     everyoneMention: mention.everyoneMention,
     parseMentions: mention.parseMentions,
     MentionLimits: mention.MentionLimits,
+    emojiMarkup,
+    findEmoji,
     RawClient: raw.RawClient,
     SimplexClient: raw.SimplexClient,
     ...registryApi(raw, ready, bytesOf),
