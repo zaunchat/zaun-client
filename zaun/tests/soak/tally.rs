@@ -79,6 +79,11 @@ impl Tally {
         }
     }
 
+    /// Whether the network is down now.
+    pub fn in_outage(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Whose turn to post it is: the owner's when even.
     pub fn turn(&self) -> usize {
         self.turn

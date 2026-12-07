@@ -119,6 +119,13 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
             match plan[step].1 {
                 Step::Net(p) => {
                     net::apply(p);
+                    // Back from an outage: what a platform's connectivity callback says.
+                    if tally.in_outage() && p != Profile::Outage {
+                        let _ = owner.network_changed();
+                        if let Some(m) = &member {
+                            let _ = m.network_changed();
+                        }
+                    }
                     tally.net(owner.now_ms(), p);
                 }
                 Step::RestartMember | Step::StopMember => {
