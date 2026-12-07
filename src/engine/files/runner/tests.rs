@@ -240,3 +240,35 @@ fn a_description_over_the_memory_limit_fails_without_a_connection() {
     assert!(e.contains("memory"), "{e}");
     assert_eq!(rig.wires.borrow().len(), dials);
 }
+
+#[test]
+fn a_file_put_up_once_in_memory_hands_back_its_sender_description() {
+    let fake = Arc::new(Fake::new());
+    let mut rig = Rig::new(&fake, 8 << 20);
+    let source = rig.mem.put("cat.png", vec![9; 70_000], false).unwrap();
+    let req = UploadReq {
+        key: FileKey::shared(3),
+        members: None,
+        job: 1,
+        source,
+        name: "cat.png".into(),
+        work_dir: PathBuf::new(),
+        servers: vec![fake.address.clone()],
+        cancel: Arc::default(),
+    };
+    rig.transfers.upload(req, rig.tx.clone());
+    let FileDone::SharedUploaded { result: Ok(up), .. } = rig.until_done().0 else {
+        panic!("a shared upload's result")
+    };
+    // What `ReleaseUpload` hands another client (the host) to adopt.
+    let sender = FileDescription::parse_valid(&up.sender).unwrap();
+    assert_eq!(sender.party, crate::xftp::description::Party::Sender);
+    assert!(
+        sender
+            .chunks
+            .iter()
+            .flat_map(|c| &c.replicas)
+            .all(|r| r.server == fake.address)
+    );
+    rig.runner.close();
+}

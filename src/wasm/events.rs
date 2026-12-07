@@ -7,12 +7,23 @@ use super::payload::Payload;
 use super::runtime::Core;
 use crate::roster::{Note, lift};
 use crate::types::Event;
-use crate::types::model::SendStatus;
+use crate::types::model::{SendStatus, UploadState};
 
 impl Core {
     pub(super) fn hear(&mut self, e: &Event, out: &mut Outcome) {
-        let raw = serde_json::to_value(e).unwrap_or(Value::Null);
-        out.calls.push(("raw", Payload::Json(raw)));
+        // A released upload's sender description is the keys to the file: only a layer
+        // (zaun-client, in this module) hears it, never JS.
+        let released = matches!(
+            e,
+            Event::Upload {
+                state: UploadState::Released { .. },
+                ..
+            }
+        );
+        if !released {
+            let raw = serde_json::to_value(e).unwrap_or(Value::Null);
+            out.calls.push(("raw", Payload::Json(raw)));
+        }
         if let Event::Ready(p) | Event::Profile(p) = e {
             self.profile = Some(p.clone());
         }
