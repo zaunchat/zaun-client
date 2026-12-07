@@ -60,6 +60,67 @@ export type IcePolicy = "relay" | "all" | "direct";
  * `null` for another value. */
 export function voiceConsentText(policy: IcePolicy): Promise<string | null>;
 
+/** What `has:` takes (specification §8.5). `sticker` matches nothing yet. */
+export type SearchHas = "link" | "embed" | "file" | "image" | "video" | "sound" | "sticker";
+/** The filter keys of the search bar's syntax. `pinned` parses but Zaun has no pins. */
+export type SearchKey =
+  | "from" | "mentions" | "has" | "before" | "after" | "during" | "in" | "pinned" | "authorType";
+/** A `message.search` body: every filter given must hold. Times are exclusive bounds, ms. */
+export interface SearchBody {
+  /** Whole words, `"phrases"`, `prefix*` (at least 2 letters before the `*`); ≤ 256. */
+  content?: string;
+  author_ids?: string[];
+  mentions?: string[];
+  has?: SearchHas[];
+  channel_ids?: string[];
+  author_type?: "member" | "bot";
+  before?: number;
+  after?: number;
+  sort?: "newest" | "oldest" | "relevance";
+  /** 1–25, default 25. */
+  limit?: number;
+  cursor?: string;
+}
+/** What a filter's value means; names are resolved by `community.search`. */
+export type SearchValue =
+  | { member_id: string } | { channel_id: string } | { name: string } | { has: SearchHas }
+  | { date: string } | { pinned: boolean } | { author_type: "member" | "bot" };
+/** One piece of a search bar's text; `start`/`end` in UTF-16 units, for filter chips. */
+export type SearchToken =
+  | { kind: "filter"; key: SearchKey; raw: string; value?: SearchValue; error?: "empty" | "invalid" | "unsupported"; start: number; end: number }
+  | { kind: "text"; text: string; start: number; end: number };
+/** A parsed search bar: its tokens, the free text, and what is being typed at its end (a
+ * key and the start of its value, or the start of a word that may become a key). */
+export interface ParsedSearch {
+  tokens: SearchToken[];
+  text: string;
+  typing: { key: SearchKey | null; partial: string } | null;
+}
+/** Parses a search bar's text (Discord's syntax). */
+export function parseSearch(input: string): Promise<ParsedSearch>;
+/** One match, with the readable messages just before and after it in its channel. */
+export interface SearchHit {
+  message: Message;
+  before: Message | null;
+  after: Message | null;
+  /** Where the words matched in `message.content`: UTF-16 `[start, end)` ranges. */
+  highlights: [number, number][];
+}
+/** A page of a search. */
+export class SearchResults {
+  readonly community: Community;
+  readonly hits: SearchHit[];
+  /** Matches in all, exact up to 1 000. */
+  readonly total: number;
+  /** More than `total` match. */
+  readonly totalCapped: boolean;
+  /** `"42"` or `"1000+"`. */
+  readonly totalLabel: string;
+  readonly hasMore: boolean;
+  /** The next page, or `null` after the last. */
+  next(): Promise<SearchResults | null>;
+}
+
 /** `member.ban` of several members: who was banned, and who was refused and why. */
 export interface BanResult {
   banned: { member_id: string; ban_id: string }[];
@@ -134,6 +195,11 @@ export class Community {
   channel(id: string): Channel;
   member(id: string): Member;
   role(id: string): Role;
+  /** Searches the messages this member may read: a search bar's text (`"from:ada has:link
+   * notes"`, names from the cache, days in this machine's time zone) or a body. Rejects with
+   * code `search` for a filter naming no one or that Zaun lacks (`pinned:`), or the host's
+   * `QUERY_TIMEOUT` and `RATE_LIMITED` (`category: "search"`). */
+  search(query: string | SearchBody, options?: Pick<SearchBody, "sort" | "limit" | "cursor">): Promise<SearchResults>;
   createInvite(options?: { maxUses?: number; expiresIn?: number }): Promise<string>;
   /** Leaves (the owner cannot). Once the host accepts, the community is forgotten here: its
    * state and member key leave the store, `communityDelete` follows with `{ t: "left" }`, and

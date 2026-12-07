@@ -11,7 +11,26 @@ The root crate is simplex-client 0.7.0: see [0.7.0] below.
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
 Built on zaun-community `main` at 6d79d80, which now holds the bot registry (the `registry`
-branch was merged into it), and zaun-registry c131171. No change in behaviour.
+branch was merged into it), and zaun-registry c131171.
+
+#### Added
+
+- **Message search, as Discord's** (needs a host with `message.search`). `Community::search`
+  takes a typed `SearchQuery` (words, `"phrases"`, `prefix*`, `from`, `mentions`, `has`,
+  `in_channel`, `author_type`, `before`/`after`/`during`, `sort`, `limit`) and answers
+  `SearchResults`: hits as `Message` objects with the readable message before and after each
+  and highlight ranges, the total (exact up to 1 000, then "1000+") and `next_page`.
+  `search::parse` reads a search bar's Discord syntax (`from:` `mentions:` `has:` `before:`
+  `after:` `during:` `in:` `pinned:` `authorType:` and free text) into typed filters with
+  their places in the text, the remaining text and what is being typed, for filter chips and
+  autocomplete; `ParsedSearch::to_query` resolves names from the cache and days in a time
+  zone, and `Community::search_text` does both. `pinned:` and `has:poll` parse but are refused
+  (`Error::Search`): the protocol has no pins or polls.
+- JS: `community.search(text | body, options)` resolving names from the cache and days in this
+  machine's time zone, `SearchResults` (`hits`, `total`, `totalCapped`, `totalLabel`,
+  `hasMore`, `next()`; highlights in UTF-16 units), and `parseSearch(text)` with UTF-16
+  spans. A search too heavy for the host's budget rejects with `QUERY_TIMEOUT`.
+- No local search over cached messages: this client keeps no message history.
 
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 
