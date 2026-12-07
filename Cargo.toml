@@ -83,6 +83,14 @@ members = [".", "zaun"]
 [patch."https://github.com/zaunchat/zaun-client"]
 simplex-client = { path = "." }
 
+# TEMP search
+[patch."https://github.com/zaunchat/zaun-community"]
+zaun-community-protocol = { path = "../zaun-community-search/crates/zaun-community-protocol" }
+zaun-community-engine = { path = "../zaun-community-search/crates/zaun-community-engine" }
+zaun-host = { path = "../zaun-community-search/crates/zaun-host" }
+zaun-voice = { path = "../zaun-community-search/crates/zaun-voice" }
+zaun-bot-runtime = { path = "../zaun-community-search/crates/zaun-bot-runtime" }
+
 # zaun-community and zaun-registry are pinned by commit in zaun/Cargo.toml. Every
 # zaun-community crate names the commit zaun-registry's own protocol dependency names, so the
 # graph holds one protocol crate.
