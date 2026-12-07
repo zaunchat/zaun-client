@@ -70,6 +70,7 @@ mod pins;
 pub mod presence;
 // Bot registries: catalog, history and package checks for apps.
 pub mod registry;
+pub mod search;
 mod store;
 mod sx;
 mod typing;

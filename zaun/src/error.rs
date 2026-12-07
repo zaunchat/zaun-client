@@ -74,6 +74,10 @@ pub enum Error {
     /// The client has stopped.
     #[error("the client has stopped")]
     Closed,
+    /// A search bar's text names nothing, or a filter in it is malformed or unsupported;
+    /// nothing was sent ([`crate::search::ResolveError`] says which and where).
+    #[error("search: {0}")]
+    Search(#[from] crate::search::ResolveError),
 }
 
 /// `Result` with [`Error`].
