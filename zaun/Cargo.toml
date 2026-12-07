@@ -1,6 +1,6 @@
 [package]
 name = "zaun-client"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A Zaun community client over SimpleX: join, post, moderate and cache communities, in the spirit of discord.js"
@@ -14,13 +14,13 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "6d79d808c7cd9e54b2349a055fb245f2bc587343" }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "d1d0b27fb378c4adacab5e291198bab4308c39d2" }
 # Bot registries (AGPL-3.0-only): catalog, history and package checks for `verifyCatalog`,
 # `verifyHistory` and `inspectPackage`. `zaun-registry-wasm` holds the reports the registry's
 # own browser verifier gives, so the app and the marketplace say the same thing. No `net`:
 # the client brings its own bytes.
-zaun-registry = { git = "https://github.com/zaunchat/zaun-registry", rev = "c131171f475318d63d80544134886d5f184636db", default-features = false }
-zaun-registry-wasm = { git = "https://github.com/zaunchat/zaun-registry", rev = "c131171f475318d63d80544134886d5f184636db" }
+zaun-registry = { git = "https://github.com/zaunchat/zaun-registry", rev = "6af54fe5a7576b7f70342d1b0cd8f68e742f0788", default-features = false }
+zaun-registry-wasm = { git = "https://github.com/zaunchat/zaun-registry", rev = "6af54fe5a7576b7f70342d1b0cd8f68e742f0788" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -47,8 +47,8 @@ js-sys = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = "3"
-zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "6d79d808c7cd9e54b2349a055fb245f2bc587343" }
-zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "6d79d808c7cd9e54b2349a055fb245f2bc587343" }
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "d1d0b27fb378c4adacab5e291198bab4308c39d2" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "d1d0b27fb378c4adacab5e291198bab4308c39d2" }
 
 [lints.rust]
 unsafe_code = "deny"

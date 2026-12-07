@@ -87,15 +87,6 @@ simplex-client = { path = "." }
 # zaun-community crate names the commit zaun-registry's own protocol dependency names, so the
 # graph holds one protocol crate.
 
-# TEMP: the local zaun-community integration worktree (relay-only attachments, the review hook,
-# custom emoji and stickers, search); replaced by a pushed revision.
-[patch."https://github.com/zaunchat/zaun-community"]
-zaun-community-protocol = { path = "../zaun-community-int/crates/zaun-community-protocol" }
-zaun-community-engine = { path = "../zaun-community-int/crates/zaun-community-engine" }
-zaun-host = { path = "../zaun-community-int/crates/zaun-host" }
-zaun-voice = { path = "../zaun-community-int/crates/zaun-voice" }
-zaun-bot-runtime = { path = "../zaun-community-int/crates/zaun-bot-runtime" }
-
 [lints.rust]
 unsafe_code = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }
