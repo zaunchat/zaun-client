@@ -1,7 +1,7 @@
 //! Store rules, each run on both backends: SQLite in a scratch folder, and memory saved by snapshot.
 mod atomic;
 mod changes;
-#[cfg(feature = "native")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 mod checkpoint;
 #[cfg(feature = "native")]
 mod disk;

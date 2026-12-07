@@ -10,12 +10,14 @@ use rusqlite::hooks::Wal;
 use super::db::BUSY_TIMEOUT;
 use crate::store::StoreError;
 
-/// SQLite's own autocheckpoint threshold: a checkpoint is asked for once the log holds this
-/// many pages.
-const CHECKPOINT_PAGES: i32 = 1000;
-/// Past this many pages the writer checkpoints itself, as SQLite does by default: the
-/// thread is not keeping up, and the log must not grow without end.
-const WRITER_CHECKPOINT_PAGES: i32 = 16 * CHECKPOINT_PAGES;
+/// The thread is asked to copy the log into the database file every this many pages.
+const ASK_PAGES: i32 = 250;
+/// Past this many pages the writer checkpoints too, between its transactions: the thread
+/// never finds the whole log copied while the writer adds to it, so only the writer can copy
+/// the last pages and let its next transaction start the log again. The log so stays near
+/// 16 MiB (twice that was seen while a pass of the thread ended); the thread has copied, and
+/// synced, all but its last pages by then.
+const WRITER_PAGES: i32 = 4000;
 
 /// The checkpoint thread. It ends once the writer's connection is closed, which drops the
 /// only sender; so the `Db` closes that connection first, then joins it here.
@@ -39,9 +41,11 @@ impl Checkpointer {
                 }
             })?;
         conn.wal_hook(Some(move |wal: &mut Wal, pages| {
-            let gone = pages >= CHECKPOINT_PAGES
+            // Past `WRITER_PAGES` the thread is not asked again, so that it finishes and the
+            // writer's checkpoint, which only one connection may run at a time, gets its turn.
+            let gone = (ASK_PAGES..WRITER_PAGES).contains(&pages)
                 && matches!(ask.try_send(()), Err(TrySendError::Disconnected(())));
-            if gone || pages >= WRITER_CHECKPOINT_PAGES {
+            if gone || pages >= WRITER_PAGES {
                 // An error here would fail the commit, which has happened all the same.
                 let _ = wal.checkpoint();
             }
