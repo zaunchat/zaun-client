@@ -859,7 +859,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * restart, and is posted once; its outcome is the `messageSent` or `messageSendFailed`
      * event with that number (`client.outbox()` shows where it is). */
     sendPending(content) {
-      return this.client.raw.sendPending(this.community.id, this.id, content);
+      return now(() => this.client.raw.sendPending(this.community.id, this.id, content));
     }
     /** typing: says this client views this channel, so others' typing here reaches it (the
      * host forwards typing only to viewers). One channel per community; `client.setViewing(

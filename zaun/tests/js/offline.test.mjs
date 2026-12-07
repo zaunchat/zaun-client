@@ -46,6 +46,13 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
     "a body that does not fit its command is refused before it is sent",
   );
   await assert.rejects(stranger.channel(CHANNEL).join(), code("voice"), "not a voice channel");
+  // The outbox: nothing on its way, a post for a community this client is not in is refused at
+  // once, and only a failed post can be retried or discarded.
+  assert.deepEqual(client.outbox(), []);
+  assert.throws(() => stranger.channel(CHANNEL).sendPending("hi"), code("unknown_community"));
+  await assert.rejects(client.retryPost(5), (e) => e.code === "protocol");
+  await assert.rejects(client.discardPost(5), (e) => e.code === "protocol");
+  assert.equal(client.raw.syncStats().messages_out, 0);
   await assert.rejects(
     client.raw.joinVoice(COMMUNITY, CHANNEL, {}),
     (e) => e.code === "unsupported",
