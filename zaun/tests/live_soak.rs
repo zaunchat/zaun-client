@@ -89,7 +89,7 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
         .create_channel("three", ChannelKind::Text)
         .unwrap();
     let link = community.create_invite(0, None).unwrap();
-    let mut member = client(dir.path(), "member", &smp);
+    let member = client(dir.path(), "member", &smp);
     let joined = member.join(&link, "Member").unwrap();
     wait_ready(&member, 60);
     let channels: Vec<_> = joined.channels().iter().map(|c| c.id()).collect();
@@ -104,7 +104,15 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
     let start = owner.now_ms();
     let mut next_post = start;
     let mut step = 0;
-    let mut member_stats_before = zaun_client::SyncStats::default();
+    let mut member_stats = zaun_client::SyncStats::default();
+    let mut member = Some(member);
+    let (mut member_quiet, mut all_quiet) = (false, false);
+    let drain = |tally: &mut Tally, owner: &Client, member: &Option<Client>| {
+        tally.drain(owner, Side::Owner);
+        if let Some(m) = member {
+            tally.drain(m, Side::Member);
+        }
+    };
     while owner.now_ms() < start + secs * 1000 {
         let t = owner.now_ms() - start;
         while step < plan.len() && plan[step].0 <= t {
@@ -113,12 +121,18 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
                     net::apply(p);
                     tally.net(owner.now_ms(), p);
                 }
-                Step::RestartMember => {
-                    member_stats_before = add(member_stats_before, member.sync_stats());
-                    member.close();
-                    drop(member);
-                    member = client(dir.path(), "member", &smp);
+                Step::RestartMember | Step::StopMember => {
+                    if let Some(m) = member.take() {
+                        member_stats = add(member_stats, m.sync_stats());
+                        m.close();
+                    }
+                    if plan[step].1 == Step::RestartMember {
+                        member = Some(client(dir.path(), "member", &smp));
+                    }
                 }
+                Step::StartMember => member = Some(client(dir.path(), "member", &smp)),
+                Step::MemberQuiet => member_quiet = true,
+                Step::AllQuiet => all_quiet = true,
                 Step::StopHost => {
                     if let Some(h) = host.take() {
                         h.stop();
@@ -130,30 +144,27 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
         }
         if owner.now_ms() >= next_post {
             next_post += 1_500;
-            let n = tally.asked();
-            let (who, c) = if n.is_multiple_of(2) {
-                (&owner, Side::Owner)
-            } else {
-                (&member, Side::Member)
-            };
-            tally.post(who, community.id(), c, owner.now_ms());
+            let owners_turn = tally.turn().is_multiple_of(2);
+            if !all_quiet && owners_turn {
+                tally.post(&owner, community.id(), Side::Owner, owner.now_ms());
+            } else if let Some(m) = member.as_ref().filter(|_| !all_quiet && !member_quiet) {
+                tally.post(m, community.id(), Side::Member, owner.now_ms());
+            }
+            tally.next_turn();
         }
-        tally.drain(&owner, Side::Owner);
-        tally.drain(&member, Side::Member);
+        drain(&mut tally, &owner, &member);
         std::thread::sleep(Duration::from_millis(20));
     }
     net::apply(Profile::Clean);
     tally.net(owner.now_ms(), Profile::Clean);
+    let member = Some(member.unwrap_or_else(|| client(dir.path(), "member", &smp)));
     let settle = owner.now_ms() + 240_000;
     while owner.now_ms() < settle && !tally.all_delivered() {
-        tally.drain(&owner, Side::Owner);
-        tally.drain(&member, Side::Member);
+        drain(&mut tally, &owner, &member);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let stats = [
-        owner.sync_stats(),
-        add(member_stats_before, member.sync_stats()),
-    ];
+    let Some(member) = member else { unreachable!() };
+    let stats = [owner.sync_stats(), add(member_stats, member.sync_stats())];
     let summary = tally.summary(&stats);
     println!("{summary}");
     if let Ok(path) = std::env::var("SOAK_REPORT") {

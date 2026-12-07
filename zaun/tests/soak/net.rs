@@ -21,6 +21,13 @@ pub enum Step {
     Net(Profile),
     /// The member's app is killed (mid-send) and started again.
     RestartMember,
+    /// The member's app is killed; it starts again at [`Step::StartMember`].
+    StopMember,
+    StartMember,
+    /// The member stops posting and only reads (idle).
+    MemberQuiet,
+    /// Nobody posts any more: what is missing now stays missing unless the clients repair it.
+    AllQuiet,
     StopHost,
     StartHost,
 }
@@ -29,7 +36,7 @@ pub enum Step {
 pub fn plan(total_ms: u64) -> Vec<(u64, Step)> {
     use Profile::*;
     use Step::*;
-    let base: [(u64, Step); 19] = [
+    let base: [(u64, Step); 25] = [
         (0, Net(Clean)),
         (20, Net(Loss)),
         (40, Net(Slow)),
@@ -49,6 +56,14 @@ pub fn plan(total_ms: u64) -> Vec<(u64, Step)> {
         (280, Net(Clean)),
         (300, Net(Outage)),
         (310, Net(Clean)),
+        // The tail: an idle member through a host restart, then its app down while the owner
+        // posts, then quiet, so nothing later repairs what the clients did not.
+        (310, MemberQuiet),
+        (315, StopHost),
+        (320, StartHost),
+        (335, StopMember),
+        (342, StartMember),
+        (345, AllQuiet),
     ];
     base.iter()
         .map(|(s, step)| (s * total_ms / 360, *step))

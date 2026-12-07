@@ -59,6 +59,7 @@ pub struct Tally {
     order: u64,
     outages: Vec<(u64, u64)>,
     open: Option<u64>,
+    turn: usize,
 }
 
 impl Tally {
@@ -74,11 +75,17 @@ impl Tally {
             order: 0,
             outages: Vec::new(),
             open: None,
+            turn: 0,
         }
     }
 
-    pub fn asked(&self) -> usize {
-        self.posts.len()
+    /// Whose turn to post it is: the owner's when even.
+    pub fn turn(&self) -> usize {
+        self.turn
+    }
+
+    pub fn next_turn(&mut self) {
+        self.turn += 1;
     }
 
     /// The network turned to `p` at `now`.
