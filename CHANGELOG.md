@@ -52,9 +52,10 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   fail with `HeaderKey`, start a ratchet re-sync (`Required`) and turn post-quantum off until
   the re-sync completed. Seen on bad networks: loss, delay and outages.
 
-### zaun-client 0.9.1 (unreleased: the `zaun` crate and its JS package, since zaun-v0.9.0)
+### zaun-client 0.9.1 (zaun-v0.9.1, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.0)
 
-For zaun-host 0.7.0, as 0.9.0; no protocol change.
+Built on zaun-host 0.7.1 (zaun-community main at 35f66b2) and zaun-registry 17ea824. Works with
+zaun-host 0.7.0 too, except a sticker without a related emoji, which needs 0.7.1.
 
 #### Added
 

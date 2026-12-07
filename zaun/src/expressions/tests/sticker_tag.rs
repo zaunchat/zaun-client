@@ -21,7 +21,6 @@ fn a_sticker_with_its_related_emoji_is_sent_as_ever() {
 }
 
 #[test]
-#[ignore = "enable after the re-pin to zaun-community 0.7.1, whose protocol takes a sticker without a tag"]
 fn a_sticker_without_a_related_emoji_is_sent() {
     assert!(sticker(None).validate().is_ok());
 }
