@@ -29,10 +29,10 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
-Built on zaun-community with relay-only attachments and the review hook (TEMP: a local
-checkout, until it is pushed) and zaun-registry c131171. Needs a zaun-host with relay-only
-attachments (`attachment.upload` with `file`, `attachment.keep`,
-`session.welcome.attachments.relay_ttl_s` and `keep`).
+Built on zaun-community with relay-only attachments, the review hook, custom emoji and
+stickers, and message search (TEMP: a local checkout, until it is pushed) and zaun-registry
+c131171. Needs a zaun-host with relay-only attachments (`attachment.upload` with `file`,
+`attachment.keep`, `session.welcome.attachments.relay_ttl_s` and `keep`).
 
 #### Changed
 
@@ -56,7 +56,6 @@ attachments (`attachment.upload` with `file`, `attachment.keep`,
   `ZaunError` whose `code` is `"BLOCKED"` and whose `reason` is the bot's.
 - A send to a channel a review bot reads is answered once the bot decided, a few
   milliseconds later; there is no other state to show.
-
 - **Keeping files.** `MessageOptions::keep_files(true)`, `UploadOptions::keep(true)` and JS
   `send({ keep: true })` / `upload(…, { keep: true })` send the bytes to the host as before
   (`keep: true`), which stores them for good; it needs `KEEP_FILES` (new bit 28, JS
@@ -88,8 +87,6 @@ attachments (`attachment.upload` with `file`, `attachment.keep`,
   { percent }` (received = percent × size / 100), once per change, natively and in
   WebAssembly. Downloads are still checked for size and SHA3-256 once whole.
 
-#### Added
-
 - **Custom emoji and stickers** (specification §8.16), uploaded to and kept by the community's
   host. `Community::expressions`, `create_emoji`, `create_sticker`, `rename_expression`,
   `update_expression` and `delete_expression` (`MANAGE_EMOJIS`); images are prepared first
@@ -113,6 +110,22 @@ attachments (`attachment.upload` with `file`, `attachment.keep`,
   / `stickers`, `message.reactWith`, `emojiMarkup`, `findEmoji`, and the events
   `expressionCreate`, `expressionUpdate`, `expressionDelete`. The raw client adds
   `cachedExpressionBytes` and `cacheExpressionBytes` for an app that keeps images itself.
+- **Message search, as Discord's** (needs a host with `message.search`). `Community::search`
+  takes a typed `SearchQuery` (words, `"phrases"`, `prefix*`, `from`, `mentions`, `has`,
+  `in_channel`, `author_type`, `before`/`after`/`during`, `sort`, `limit`) and answers
+  `SearchResults`: hits as `Message` objects with the readable message before and after each
+  and highlight ranges, the total (exact up to 1 000, then "1000+") and `next_page`.
+  `search::parse` reads a search bar's Discord syntax (`from:` `mentions:` `has:` `before:`
+  `after:` `during:` `in:` `pinned:` `authorType:` and free text) into typed filters with
+  their places in the text, the remaining text and what is being typed, for filter chips and
+  autocomplete; `ParsedSearch::to_query` resolves names from the cache and days in a time
+  zone, and `Community::search_text` does both. `pinned:` and `has:poll` parse but are refused
+  (`Error::Search`): the protocol has no pins or polls.
+- JS: `community.search(text | body, options)` resolving names from the cache and days in this
+  machine's time zone, `SearchResults` (`hits`, `total`, `totalCapped`, `totalLabel`,
+  `hasMore`, `next()`; highlights in UTF-16 units), and `parseSearch(text)` with UTF-16
+  spans. A search too heavy for the host's budget rejects with `QUERY_TIMEOUT`.
+- No local search over cached messages: this client keeps no message history.
 
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 

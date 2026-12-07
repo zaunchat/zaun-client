@@ -16,6 +16,7 @@ import { dmEvents, withDms } from "./dm.mjs";
 import { emojiMarkup, findEmoji, withExpressions } from "./expressions.mjs";
 import * as mention from "./mentions.mjs";
 import { registryApi } from "./registry.mjs";
+import { searchBody, utf16Ranges } from "./search.mjs";
 
 const { mentionsBody } = mention;
 
@@ -1081,6 +1082,40 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   }
   MemberManager.Plain = Collection;
 
+  /** A page of a search: `hits` (each `{ message, before, after, highlights }`, highlights
+   * as UTF-16 `[start, end)` ranges of `message.content`), `total` (exact up to 1 000),
+   * `totalCapped` and `next()`. */
+  class SearchResults {
+    #body;
+    #next;
+    constructor(community, body, page) {
+      this.community = community;
+      this.#body = body;
+      this.#next = page.next ?? null;
+      this.total = page.total;
+      this.totalCapped = page.total_capped;
+      const message = (m) => (m ? new Message(new Channel(community, m.channel_id), m) : null);
+      this.hits = page.hits.map((h) => ({
+        message: message(h.message),
+        before: message(h.before),
+        after: message(h.after),
+        highlights: utf16Ranges(h.message.content ?? "", h.highlights ?? []),
+      }));
+    }
+    /** `"42"`, or `"1000+"` past what the host counts. */
+    get totalLabel() {
+      return `${this.total}${this.totalCapped ? "+" : ""}`;
+    }
+    get hasMore() {
+      return this.#next != null;
+    }
+    /** The next page, or `null` after the last. */
+    async next() {
+      if (this.#next == null) return null;
+      return this.community.search({ ...this.#body, cursor: this.#next });
+    }
+  }
+
   class Community extends Base {
     constructor(client, id) {
       super(client);
@@ -1181,6 +1216,26 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * printed; the JSON for the new host's `zaun-host import --approval FILE`. */
     approveExport(manifestHash) {
       return this.client.raw.approveExport(this.id, manifestHash);
+    }
+    /** Searches this community's messages this member may read (`message.search`): `query` is
+     * a search bar's text (`"from:ada has:link notes"`; names from the cache, days in this
+     * machine's time zone) or a protocol body; `options` adds `sort`, `limit`, … Resolves with
+     * a `SearchResults`; rejects with code `search` for a filter that names no one or that
+     * Zaun lacks, or the host's `QUERY_TIMEOUT` / `RATE_LIMITED` (`category: "search"`). */
+    async search(query, options = {}) {
+      let body;
+      if (typeof query === "string") {
+        await ready();
+        try {
+          body = searchBody(raw.parseSearch(query), this.data ?? {}, options);
+        } catch (e) {
+          throw e instanceof Error ? e : new ZaunError(e);
+        }
+      } else {
+        body = { ...query, ...options };
+      }
+      const page = await call(this.client.raw.searchMessages(this.id, body));
+      return new SearchResults(this, body, page);
     }
     /** Sends any command by name and resolves with its response body. */
     _command(name, body, channel = null) {
@@ -1853,6 +1908,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
 
   /** The question to ask before joining voice under `policy` (`"relay"`, `"all"`,
    * `"direct"`), specification §8.12; `null` for another. */
+  /** Parses a search bar's text: `{ tokens, text, typing }` (spans in UTF-16 units), for
+   * filter chips and autocomplete. */
+  const parseSearch = async (input) => {
+    await ready();
+    return raw.parseSearch(String(input));
+  };
   const voiceConsentText = async (policy) => {
     await ready();
     return raw.voiceConsentText(String(policy)) ?? null;
@@ -1860,6 +1921,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
 
   return {
     voiceConsentText,
+    parseSearch,
+    SearchResults,
     Client,
     Community,
     Channel,

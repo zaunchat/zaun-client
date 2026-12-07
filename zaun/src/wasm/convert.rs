@@ -72,6 +72,7 @@ pub(super) fn error(e: &Error) -> JsValue {
         Error::Store(_) => "store",
         Error::Image(_) => "bad_image",
         Error::Closed => "closed",
+        Error::Search(_) => "search",
     };
     failure(code, e)
 }

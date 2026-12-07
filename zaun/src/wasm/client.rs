@@ -1115,7 +1115,7 @@ impl ZaunClient {
         Ok(list)
     }
 
-    fn in_community(&self, community: &str, name: &str, body: Value) -> js_sys::Promise {
+    pub(super) fn in_community(&self, community: &str, name: &str, body: Value) -> js_sys::Promise {
         match id::<CommunityId>(community, "community") {
             Ok(c) => self.named(c, None, name, body),
             Err(e) => rejected(&e),

@@ -12,5 +12,5 @@ export const {
   OptionType, ButtonBuilder, SelectBuilder, ActionRowBuilder, TextInputBuilder, ModalBuilder,
   ContainerBuilder, CommandBuilder, MessageMentions, userMention, memberMention, roleMention,
   everyoneMention, parseMentions, MentionLimits, verifyCatalog, verifyHistory, inspectPackage,
-  registryKeyId, voiceConsentText, emojiMarkup, findEmoji,
+  registryKeyId, voiceConsentText, emojiMarkup, findEmoji, parseSearch, SearchResults,
 } = api;
