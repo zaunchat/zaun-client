@@ -168,3 +168,33 @@ fn the_builder_adds_each_filter_once_and_checks_like_the_host() {
         .after(0);
     assert_eq!((q.body().before, q.body().after), (Some(10), Some(1)));
 }
+
+#[test]
+fn a_prefix_shorter_than_three_scalars_is_an_invalid_chip_and_no_query() {
+    let p = parse("release ab* été* from:ada");
+    let errors: Vec<Option<ValueError>> = p
+        .tokens
+        .iter()
+        .filter_map(|t| match t {
+            Token::Text { error, .. } => Some(*error),
+            Token::Filter { .. } => None,
+        })
+        .collect();
+    assert_eq!(errors, [None, Some(ValueError::Invalid), None]);
+    assert_eq!(
+        p.to_query(&Dir, 0).unwrap_err(),
+        ResolveError::ShortPrefix {
+            raw: "ab*".into(),
+            span: (8, 11)
+        }
+    );
+    // Quoted, it is a phrase, not a prefix.
+    parse(r#""ab*""#)
+        .to_query(&Dir, 0)
+        .unwrap()
+        .check()
+        .unwrap();
+    parse("abc*").to_query(&Dir, 0).unwrap().check().unwrap();
+    // A typed query is checked as the host checks it.
+    assert!(SearchQuery::new().text("a*").check().is_err());
+}

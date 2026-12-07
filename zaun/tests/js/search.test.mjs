@@ -100,3 +100,18 @@ test("community.search sends the body and pages with next", async () => {
   assert.equal(second.hasMore, false);
   assert.equal(await second.next(), null);
 });
+
+test("a prefix shorter than three letters is refused locally, with its token", () => {
+  const short = { kind: "text", text: "ab*", error: "invalid", start: 6, end: 9 };
+  const ok = { kind: "text", text: "abc*", start: 0, end: 4 };
+  let caught;
+  try {
+    searchBody(parsed("abc* ab*", ok, short), DATA);
+  } catch (e) {
+    caught = e;
+  }
+  assert.equal(caught?.code, "search");
+  assert.equal(caught.token, short);
+  assert.match(caught.detail, /3 letters/);
+  assert.deepEqual(searchBody(parsed("abc*", ok), DATA), { content: "abc*" });
+});

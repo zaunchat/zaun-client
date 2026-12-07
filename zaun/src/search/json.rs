@@ -33,8 +33,13 @@ pub fn parsed_json(input: &str, p: &ParsedSearch) -> Value {
                 }
                 o
             }
-            Token::Text { span, text } => {
-                json!({ "kind": "text", "text": text, "start": at(span.0), "end": at(span.1) })
+            Token::Text { span, text, error } => {
+                let mut o = json!({ "kind": "text", "text": text, "start": at(span.0),
+                    "end": at(span.1) });
+                if let Some(e) = error {
+                    o["error"] = json!(error_name(*e));
+                }
+                o
             }
         })
         .collect();
@@ -85,5 +90,13 @@ mod tests {
         assert_eq!(v["tokens"][2]["error"], "unsupported");
         assert_eq!(v["typing"], json!({ "key": "has", "partial": "poll" }));
         assert_eq!(v["text"], "🎉");
+    }
+
+    #[test]
+    fn a_short_prefix_is_an_invalid_text_token() {
+        let input = "ab* abc*";
+        let v = parsed_json(input, &parse(input));
+        assert_eq!(v["tokens"][0]["error"], "invalid");
+        assert!(v["tokens"][1].get("error").is_none(), "{v}");
     }
 }

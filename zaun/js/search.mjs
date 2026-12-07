@@ -23,7 +23,8 @@ function named(list, field, name) {
 
 /** The `message.search` body `parsed` asks for in a community whose cache is `data`; `extra`
  * (`sort`, `limit`, …) is added. Throws `{ code: "search", detail, token }` for a filter that
- * names no one, is malformed, or that Zaun lacks (`pinned:`, `has:poll`). */
+ * names no one, is malformed, or that Zaun lacks (`pinned:`, `has:poll`), and for a prefix
+ * shorter than 3 letters or digits (`ab*`). */
 export function searchBody(parsed, data, extra = {}) {
   const body = {};
   if (parsed.text.trim()) body.content = parsed.text;
@@ -34,6 +35,10 @@ export function searchBody(parsed, data, extra = {}) {
   const min = (a, b) => (a == null ? b : Math.min(a, b));
   const max = (a, b) => (a == null ? b : Math.max(a, b));
   for (const t of parsed.tokens) {
+    if (t.kind === "text" && t.error) {
+      // `ab*`: the host refuses a prefix shorter than 3 letters or digits.
+      throw { code: "search", detail: `${t.text} needs 3 letters or digits before its *`, token: t };
+    }
     if (t.kind !== "filter") continue;
     if (t.error) throw refused(t, t.error === "unsupported" ? "is not supported" : "is not valid");
     const v = t.value;

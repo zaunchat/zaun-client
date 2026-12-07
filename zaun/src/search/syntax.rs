@@ -4,6 +4,7 @@
 //! `"phrases"` and `prefix*` (specification §8.5). Nothing is resolved here: names stay names
 //! until [`super::resolve`] looks them up.
 
+use zaun_community_protocol::command::message::search_terms::short_prefix;
 use zaun_community_protocol::command::message::{AuthorType, HasKind};
 use zaun_community_protocol::ids::{ChannelId, MemberId};
 
@@ -67,6 +68,9 @@ pub enum Token {
         span: (usize, usize),
         /// The text as written.
         text: String,
+        /// [`ValueError::Invalid`] for a prefix with fewer than 3 letters or digits before
+        /// its `*` (`ab*`), which the host refuses; `None` otherwise.
+        error: Option<ValueError>,
     },
 }
 
@@ -110,6 +114,7 @@ pub fn parse(input: &str) -> ParsedSearch {
                 Token::Text {
                     span: *span,
                     text: chunk.clone(),
+                    error: short_prefix(chunk).map(|_| ValueError::Invalid),
                 }
             }
         };

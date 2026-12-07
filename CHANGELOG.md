@@ -120,7 +120,10 @@ c131171. Needs a zaun-host with relay-only attachments (`attachment.upload` with
   their places in the text, the remaining text and what is being typed, for filter chips and
   autocomplete; `ParsedSearch::to_query` resolves names from the cache and days in a time
   zone, and `Community::search_text` does both. `pinned:` and `has:poll` parse but are refused
-  (`Error::Search`): the protocol has no pins or polls.
+  (`Error::Search`): the protocol has no pins or polls. A `prefix*` needs at least 3 letters or
+  digits before the `*` (the host answers a shorter one `BAD_REQUEST{field: "content"}`):
+  `parse` marks one as an invalid text token (`Token::Text { error }`, JS `error: "invalid"`)
+  and `to_query` / JS `community.search` refuse it (`ResolveError::ShortPrefix`).
 - JS: `community.search(text | body, options)` resolving names from the cache and days in this
   machine's time zone, `SearchResults` (`hits`, `total`, `totalCapped`, `totalLabel`,
   `hasMore`, `next()`; highlights in UTF-16 units), and `parseSearch(text)` with UTF-16

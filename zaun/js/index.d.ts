@@ -67,7 +67,7 @@ export type SearchKey =
   | "from" | "mentions" | "has" | "before" | "after" | "during" | "in" | "pinned" | "authorType";
 /** A `message.search` body: every filter given must hold. Times are exclusive bounds, ms. */
 export interface SearchBody {
-  /** Whole words, `"phrases"`, `prefix*` (at least 2 letters before the `*`); ≤ 256. */
+  /** Whole words, `"phrases"`, `prefix*` (at least 3 letters or digits before the `*`); ≤ 256. */
   content?: string;
   author_ids?: string[];
   mentions?: string[];
@@ -88,7 +88,7 @@ export type SearchValue =
 /** One piece of a search bar's text; `start`/`end` in UTF-16 units, for filter chips. */
 export type SearchToken =
   | { kind: "filter"; key: SearchKey; raw: string; value?: SearchValue; error?: "empty" | "invalid" | "unsupported"; start: number; end: number }
-  | { kind: "text"; text: string; start: number; end: number };
+  | { kind: "text"; text: string; error?: "invalid"; start: number; end: number };
 /** A parsed search bar: its tokens, the free text, and what is being typed at its end (a
  * key and the start of its value, or the start of a word that may become a key). */
 export interface ParsedSearch {

@@ -55,6 +55,15 @@ pub enum ResolveError {
         /// Where.
         span: (usize, usize),
     },
+    /// A prefix with fewer than 3 letters or digits before its `*` (`ab*`): it would match
+    /// most words, so the host refuses it (`BAD_REQUEST{field: "content"}`).
+    #[error("{raw:?}: a prefix needs 3 letters or digits before its *")]
+    ShortPrefix {
+        /// The text as written.
+        raw: String,
+        /// Where.
+        span: (usize, usize),
+    },
     /// No member or channel by that name in the directory.
     #[error("{key}: nothing is named {raw:?}")]
     Unknown {
@@ -73,7 +82,8 @@ impl ParsedSearch {
     /// within it.
     ///
     /// # Errors
-    /// The first filter that names nothing, is malformed or is not supported.
+    /// The first filter that names nothing, is malformed or is not supported, or the first
+    /// prefix too short to search for.
     pub fn to_query(
         &self,
         dir: &impl Directory,
@@ -81,14 +91,24 @@ impl ParsedSearch {
     ) -> Result<SearchQuery, ResolveError> {
         let mut q = SearchQuery::new().text(self.text.clone());
         for token in &self.tokens {
-            let Token::Filter {
-                span,
-                key,
-                raw,
-                value,
-            } = token
-            else {
-                continue;
+            let (span, key, raw, value) = match token {
+                Token::Filter {
+                    span,
+                    key,
+                    raw,
+                    value,
+                } => (span, key, raw, value),
+                Token::Text {
+                    span,
+                    text,
+                    error: Some(_),
+                } => {
+                    return Err(ResolveError::ShortPrefix {
+                        raw: text.clone(),
+                        span: *span,
+                    });
+                }
+                Token::Text { error: None, .. } => continue,
             };
             let (k, span) = (key.name(), *span);
             let err = |e: ValueError| match e {
