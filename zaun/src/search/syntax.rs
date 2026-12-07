@@ -8,67 +8,7 @@ use zaun_community_protocol::command::message::{AuthorType, HasKind};
 use zaun_community_protocol::ids::{ChannelId, MemberId};
 
 use super::date::Date;
-
-/// A filter key, matched without regard to case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FilterKey {
-    /// `from:` a member.
-    From,
-    /// `mentions:` a member.
-    Mentions,
-    /// `has:` a kind of content.
-    Has,
-    /// `before:` a day.
-    Before,
-    /// `after:` a day.
-    After,
-    /// `during:` a day.
-    During,
-    /// `in:` a channel.
-    In,
-    /// `pinned:` true or false; the protocol has no pins, so it never resolves.
-    Pinned,
-    /// `authorType:` `user` (or `member`) or `bot`.
-    AuthorType,
-}
-
-impl FilterKey {
-    /// Every key, in the order a search bar offers them.
-    pub const ALL: [Self; 9] = [
-        Self::From,
-        Self::Mentions,
-        Self::Has,
-        Self::Before,
-        Self::After,
-        Self::During,
-        Self::In,
-        Self::Pinned,
-        Self::AuthorType,
-    ];
-
-    /// The key as written, without its colon.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::From => "from",
-            Self::Mentions => "mentions",
-            Self::Has => "has",
-            Self::Before => "before",
-            Self::After => "after",
-            Self::During => "during",
-            Self::In => "in",
-            Self::Pinned => "pinned",
-            Self::AuthorType => "authorType",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| {
-            k.name().eq_ignore_ascii_case(text)
-                || (*k == Self::AuthorType && text.eq_ignore_ascii_case("author-type"))
-        })
-    }
-}
+use super::key::FilterKey;
 
 /// A member or channel as written: an id, or a name to look up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,7 +119,7 @@ pub fn parse(input: &str) -> ParsedSearch {
     out.typing = match out.tokens.last().filter(|_| open) {
         Some(Token::Filter { key, raw, .. }) => Some((Some(*key), raw.clone())),
         Some(Token::Text { text, .. }) if !text.starts_with('"') => Some((None, text.clone())),
-        _ => None,
+        Some(Token::Text { .. }) | None => None,
     };
     out
 }

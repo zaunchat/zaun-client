@@ -6,6 +6,20 @@ use super::client::ZaunClient;
 use super::convert::{from_js, to_js};
 use crate::search::{parse, parsed_json};
 
+#[wasm_bindgen(typescript_custom_section)]
+const SEARCH_TS: &str = r#"
+/** One piece of a search bar's text; `start`/`end` in UTF-16 units. */
+export type SearchToken =
+  | { kind: "filter"; key: string; raw: string; value?: Record<string, unknown>; error?: "empty" | "invalid" | "unsupported"; start: number; end: number }
+  | { kind: "text"; text: string; start: number; end: number };
+/** A parsed search bar: its tokens, the free text, and what is being typed at its end. */
+export type ParsedSearch = {
+  tokens: SearchToken[];
+  text: string;
+  typing: { key: string | null; partial: string } | null;
+};
+"#;
+
 /// Parses a search bar's text: `{ tokens: [{ kind: "filter", key, raw, value?, error?,
 /// start, end } | { kind: "text", text, start, end }], text, typing }`, spans in UTF-16 code
 /// units. Names and days are left for the caller to resolve (`community.search` does).

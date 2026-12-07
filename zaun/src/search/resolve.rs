@@ -3,8 +3,9 @@
 
 use zaun_community_protocol::ids::{ChannelId, MemberId};
 
+use super::key::FilterKey;
 use super::query::SearchQuery;
-use super::syntax::{FilterKey, FilterValue, Named, ParsedSearch, Token, ValueError};
+use super::syntax::{FilterValue, Named, ParsedSearch, Token, ValueError};
 use crate::cache::CommunityData;
 
 /// Where names are looked up.
@@ -107,35 +108,45 @@ impl ParsedSearch {
                 raw: raw.clone(),
                 span,
             };
-            q = match (key, value.clone().map_err(err)?) {
-                (FilterKey::From | FilterKey::Mentions, FilterValue::Member(m)) => {
+            // `parse` gives each key only its own kind of value; the other pairs fail closed.
+            use FilterKey as K;
+            q = match value.clone().map_err(err)? {
+                FilterValue::Member(m) => {
                     let id = match m {
                         Named::Id(id) => id,
                         Named::Name(n) => dir.member_named(&n).ok_or_else(unknown)?,
                     };
-                    if *key == FilterKey::From {
-                        q.from(id)
-                    } else {
-                        q.mentions(id)
+                    match key {
+                        K::From => q.from(id),
+                        K::Mentions => q.mentions(id),
+                        K::Has
+                        | K::Before
+                        | K::After
+                        | K::During
+                        | K::In
+                        | K::Pinned
+                        | K::AuthorType => return Err(err(ValueError::Invalid)),
                     }
                 }
-                (_, FilterValue::Channel(c)) => q.in_channel(match c {
+                FilterValue::Channel(c) => q.in_channel(match c {
                     Named::Id(id) => id,
                     Named::Name(n) => dir.channel_named(&n).ok_or_else(unknown)?,
                 }),
-                (_, FilterValue::Has(kind)) => q.has(kind),
-                (_, FilterValue::AuthorType(t)) => q.author_type(t),
-                (_, FilterValue::Date(d)) => {
+                FilterValue::Has(kind) => q.has(kind),
+                FilterValue::AuthorType(t) => q.author_type(t),
+                FilterValue::Date(d) => {
                     let (start, end) = d.span_ms(utc_offset_minutes);
                     let ms = |t: i64| u64::try_from(t).unwrap_or(0);
                     match key {
-                        FilterKey::Before => q.before(ms(start)),
-                        FilterKey::After => q.after(ms(end).saturating_sub(1)),
-                        _ => q.during(ms(start), ms(end)),
+                        K::Before => q.before(ms(start)),
+                        K::After => q.after(ms(end).saturating_sub(1)),
+                        K::During => q.during(ms(start), ms(end)),
+                        K::From | K::Mentions | K::Has | K::In | K::Pinned | K::AuthorType => {
+                            return Err(err(ValueError::Invalid));
+                        }
                     }
                 }
-                (_, FilterValue::Pinned(_)) => return Err(err(ValueError::Unsupported)),
-                (_, FilterValue::Member(_)) => return Err(err(ValueError::Invalid)),
+                FilterValue::Pinned(_) => return Err(err(ValueError::Unsupported)),
             };
         }
         Ok(q)

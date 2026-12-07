@@ -10,6 +10,7 @@
 mod chunks;
 mod date;
 mod json;
+mod key;
 mod query;
 mod resolve;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,10 +23,11 @@ mod tests;
 pub use chunks::HAS_WORDS;
 pub use date::Date;
 pub use json::parsed_json;
+pub use key::FilterKey;
 pub use query::SearchQuery;
 pub use resolve::{Directory, ResolveError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use results::{SearchHit, SearchResults};
-pub use syntax::{FilterKey, FilterValue, Named, ParsedSearch, Token, ValueError, parse};
+pub use syntax::{FilterValue, Named, ParsedSearch, Token, ValueError, parse};
 pub use zaun_community_protocol::command::message::search_terms::highlights;
 pub use zaun_community_protocol::command::message::{AuthorType, HasKind, SearchSort};
