@@ -8,7 +8,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zaun_community_protocol::b64;
 use zaun_community_protocol::command::expression::Fetch;
-use zaun_community_protocol::expression::FETCH_HASHES;
+use zaun_community_protocol::expression::{FETCH_HASHES, INLINE_MAX};
 use zaun_community_protocol::ids::CommunityId;
 
 use super::client::ZaunClient;
@@ -29,7 +29,17 @@ async fn fetch(
 ) -> Result<usize, JsValue> {
     let mut pieces = Pieces::default();
     let mut arrived = 0;
-    let mut queue: Vec<([u8; 32], u64)> = hashes.into_iter().map(|h| (h, 0)).collect();
+    let mut queue: Vec<([u8; 32], u64)> = Vec::new();
+    for h in hashes {
+        match super::expressions_file::size_of(&shared, c, &h).filter(|s| *s > INLINE_MAX) {
+            Some(size) => {
+                arrived += usize::from(
+                    super::expressions_file::fetch_file(Rc::clone(&shared), c, h, size).await?,
+                )
+            }
+            None => queue.push((h, 0)),
+        }
+    }
     while !queue.is_empty() {
         let batch: Vec<([u8; 32], u64)> = match queue.iter().position(|(_, o)| *o > 0) {
             Some(i) => vec![queue.remove(i)],
@@ -50,7 +60,8 @@ async fn fetch(
         queue.extend(taken.more);
         for (h, _) in &batch {
             let done = answer.parts.iter().any(|p| p.sha3_256 == h)
-                || answer.missing.iter().any(|m| m == h);
+                || answer.missing.iter().any(|m| m == h)
+                || answer.files.iter().any(|f| f == h);
             if !done {
                 queue.push((*h, 0));
             }

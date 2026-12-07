@@ -135,6 +135,9 @@ impl Driver {
 
     /// Accepts only the host's offer of a file this client asked for, with its size.
     pub(crate) fn file_offered(&mut self, friend: i64, item: i64, text: &str, size: u64) {
+        if self.image_offered(friend, item, text, size) {
+            return;
+        }
         let Some(id) = parse_caption(text) else {
             return;
         };
@@ -172,6 +175,9 @@ impl Driver {
     }
 
     pub(crate) fn file_arrived(&mut self, friend: i64, item: i64, path: &Path) {
+        if self.image_arrived(friend, item, path) {
+            return;
+        }
         let Some(d) = self
             .download_of(friend, item)
             .and_then(|id| self.downloads.remove(&id))
@@ -185,6 +191,9 @@ impl Driver {
     }
 
     pub(crate) fn file_failed(&mut self, friend: i64, item: i64) {
+        if self.image_failed(friend, item) {
+            return;
+        }
         if let Some(d) = self
             .download_of(friend, item)
             .and_then(|id| self.downloads.remove(&id))

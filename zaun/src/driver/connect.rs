@@ -125,6 +125,15 @@ impl Driver {
                 dest,
                 reply,
             } => self.expect(community, *attachment, Delivery::File { dest, reply }),
+            Request::ExpectImage {
+                community,
+                sha3,
+                size,
+                reply,
+            } => self.expect_image(community, sha3, size, reply),
+            Request::ForgetImage(sha3) => {
+                self.images.remove(&sha3);
+            }
             Request::ExpectStream {
                 community,
                 attachment,

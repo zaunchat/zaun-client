@@ -1,9 +1,12 @@
 //! Custom emoji and sticker images by hash (specification §8.16): from the client's bounded
-//! cache, or fetched inline from the host (several small images per answer, a large one in
-//! pieces) and checked against the hash.
+//! cache, or fetched from the host and checked against the hash: inline (several small images
+//! per answer, a mid-sized one in pieces), or, over `INLINE_MAX`, as a SimpleX file from the
+//! host's one upload to the file servers.
 
 use zaun_community_protocol::command::expression::{Fetch, Fetched};
-use zaun_community_protocol::expression::FETCH_HASHES;
+use zaun_community_protocol::expression::{FETCH_HASHES, INLINE_MAX};
+
+use crate::driver::Request;
 
 use crate::error::{Error, Result};
 use crate::expressions::Pieces;
@@ -45,7 +48,14 @@ impl Community {
     fn fetch_images(&self, hashes: &[[u8; 32]]) -> Result<usize> {
         let mut pieces = Pieces::default();
         let mut arrived = 0;
-        let mut queue: Vec<([u8; 32], u64)> = hashes.iter().map(|h| (*h, 0)).collect();
+        let (big, small): (Vec<_>, Vec<_>) = hashes
+            .iter()
+            .map(|h| (*h, self.image_size(h)))
+            .partition(|(_, size)| size.is_some_and(|s| s > INLINE_MAX));
+        for (h, size) in big {
+            arrived += usize::from(self.fetch_file(h, size.unwrap_or(0))?);
+        }
+        let mut queue: Vec<([u8; 32], u64)> = small.into_iter().map(|(h, _)| (h, 0)).collect();
         while !queue.is_empty() {
             let batch: Vec<([u8; 32], u64)> = match queue.iter().position(|(_, o)| *o > 0) {
                 Some(i) => vec![queue.remove(i)],
@@ -67,12 +77,56 @@ impl Community {
             // Hashes past the answer's budget: asked for again.
             for (h, _) in &batch {
                 let done = answer.parts.iter().any(|p| p.sha3_256 == h)
-                    || answer.missing.iter().any(|m| m == h);
+                    || answer.missing.iter().any(|m| m == h)
+                    || answer.files.iter().any(|f| f == h);
                 if !done {
                     queue.push((*h, 0));
                 }
             }
         }
         Ok(arrived)
+    }
+
+    /// The catalogue's size of image `sha3`, if it has one.
+    fn image_size(&self, sha3: &[u8; 32]) -> Option<u64> {
+        self.read(|c| {
+            c.expressions
+                .values()
+                .find(|e| e.sha3_256 == sha3)
+                .map(|e| e.size)
+        })
+        .flatten()
+    }
+
+    /// Fetches a big image as the host's file: the client waits for it before asking, so
+    /// the offer that follows the answer is accepted. `true` when it arrived.
+    fn fetch_file(&self, sha3: [u8; 32], size: u64) -> Result<bool> {
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        let community = self.id;
+        self.client.tell(Request::ExpectImage {
+            community,
+            sha3,
+            size,
+            reply,
+        })?;
+        let body = Fetch {
+            hashes: vec![sha3.to_vec()],
+            offset: None,
+        };
+        let fetched: Result<Fetched> = self.client.command(community, None, body);
+        let coming = fetched
+            .as_ref()
+            .is_ok_and(|f| f.files.iter().any(|h| h == &sha3));
+        if !coming {
+            let _ = self.client.tell(Request::ForgetImage(sha3));
+            return fetched.map(|_| false);
+        }
+        match answer.recv_timeout(self.client.transfer_timeout()) {
+            Ok(bytes) => Ok(self.client.image_cache().put(&sha3, bytes?)),
+            Err(_) => {
+                let _ = self.client.tell(Request::ForgetImage(sha3));
+                Err(Error::Timeout("the image"))
+            }
+        }
     }
 }

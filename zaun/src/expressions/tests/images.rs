@@ -40,11 +40,13 @@ fn pieces_become_an_image_only_when_whole_and_matching() {
     let first = pieces.take(&Fetched {
         parts: vec![part(&image, 0, 60)],
         missing: vec![],
+        files: vec![],
     });
     assert_eq!(first.more, vec![(content_hash(&image), 60)]);
     let last = pieces.take(&Fetched {
         parts: vec![part(&image, 60, 100)],
         missing: vec![],
+        files: vec![],
     });
     assert_eq!(last.whole, vec![(content_hash(&image), image.clone())]);
     let mut forged = part(&image, 0, 100);
@@ -52,6 +54,7 @@ fn pieces_become_an_image_only_when_whole_and_matching() {
     let bad = Pieces::default().take(&Fetched {
         parts: vec![forged],
         missing: vec![],
+        files: vec![],
     });
     assert_eq!(bad.missing, vec![content_hash(&image)]);
 }

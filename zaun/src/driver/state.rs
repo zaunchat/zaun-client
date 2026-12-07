@@ -73,6 +73,16 @@ pub(crate) enum Request {
         deadline_ms: u64,
         reply: Sender<Result<zaun_community_protocol::command::attachment::SenderFile>>,
     },
+    /// Receive the big expression image `sha3` (§8.16) the host is about to send as a file;
+    /// `reply` gets its bytes, checked against the hash.
+    ExpectImage {
+        community: CommunityId,
+        sha3: [u8; 32],
+        size: u64,
+        reply: Sender<Result<Vec<u8>>>,
+    },
+    /// Stop waiting for image `sha3` (the caller gave up).
+    ForgetImage([u8; 32]),
     /// Stop waiting for relay upload `name` and take it off the servers (the caller gave up).
     ForgetRelay(String),
     /// Take a released upload the host refused back from its description and delete it.

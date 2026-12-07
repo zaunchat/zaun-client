@@ -14,6 +14,7 @@ mod delegated;
 mod delegated_tests;
 mod expressions;
 mod files;
+mod image_files;
 mod inbound;
 mod moves;
 mod pins;

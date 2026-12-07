@@ -47,6 +47,9 @@ pub(crate) struct Driver {
     /// caller gives up (`Request::ForgetRelay`), or at its deadline (`expire_relays`).
     pub(crate) relays: HashMap<String, super::relay::RelayWait>,
     pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
+    /// Big expression images asked for (§8.16), by hash. Eviction: each leaves when its file
+    /// arrives or fails, or when the caller gives up (`Request::ForgetImage`).
+    pub(crate) images: HashMap<[u8; 32], super::image_files::ImageWait>,
     /// Communities following their owner to a new host.
     pub(crate) moves: HashMap<CommunityId, Move>,
     /// Posts awaiting the host's answer, reported as events when it comes (`send_pending`).
@@ -94,6 +97,7 @@ impl Driver {
             uploads: HashMap::new(),
             relays: HashMap::new(),
             downloads: HashMap::new(),
+            images: HashMap::new(),
             moves: HashMap::new(),
             posts: Vec::new(),
             clock: crate::sx::WallClock::default(),
