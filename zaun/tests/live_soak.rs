@@ -129,6 +129,9 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
                     tally.net(owner.now_ms(), p);
                 }
                 Step::RestartMember | Step::StopMember => {
+                    if plan[step].1 == Step::StopMember {
+                        tally.member_down(owner.now_ms());
+                    }
                     if let Some(m) = member.take() {
                         member_stats = add(member_stats, m.sync_stats());
                         m.close();
@@ -145,7 +148,10 @@ fn every_post_arrives_once_and_in_order_over_a_bad_network() {
                         h.stop();
                     }
                 }
-                Step::StartHost => host = Some(Host::start(config.clone()).unwrap()),
+                Step::StartHost => {
+                    host = Some(Host::start(config.clone()).unwrap());
+                    tally.host_back(owner.now_ms());
+                }
             }
             step += 1;
         }

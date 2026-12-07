@@ -60,6 +60,9 @@ pub struct Tally {
     outages: Vec<(u64, u64)>,
     open: Option<u64>,
     turn: usize,
+    /// The last host restart and the member's app going down after it (the idle stretch).
+    host_back: Option<u64>,
+    member_down: Option<u64>,
 }
 
 impl Tally {
@@ -76,7 +79,42 @@ impl Tally {
             outages: Vec::new(),
             open: None,
             turn: 0,
+            host_back: None,
+            member_down: None,
         }
+    }
+
+    /// The host came back at `now`.
+    pub fn host_back(&mut self, now: u64) {
+        self.host_back = Some(now);
+    }
+
+    /// The member's app went down at `now`.
+    pub fn member_down(&mut self, now: u64) {
+        self.member_down = Some(now);
+    }
+
+    /// The posts made between the host coming back and the member going down, which the
+    /// idle member can only hear if it noticed the host restarted: how many there were, how
+    /// many reached it before it went down, and the slowest of those (ms).
+    fn idle_through_restart(&self) -> (usize, usize, u64) {
+        let (Some(from), Some(to)) = (self.host_back, self.member_down) else {
+            return (0, 0, 0);
+        };
+        let during: Vec<&Post> = self
+            .posts
+            .iter()
+            .filter(|p| p.t_send >= from && p.t_send < to)
+            .collect();
+        let heard: Vec<u64> = during
+            .iter()
+            .filter_map(|p| p.t_recv.filter(|r| *r < to).map(|r| r - p.t_send))
+            .collect();
+        (
+            during.len(),
+            heard.len(),
+            heard.iter().copied().max().unwrap_or(0),
+        )
     }
 
     /// Whether the network is down now.
@@ -230,12 +268,14 @@ impl Tally {
         let resends: u64 = stats.iter().map(|s| s.resends).sum();
         let resumes: u64 = stats.iter().map(|s| s.resumes).sum();
         let rec = self.recoveries();
+        let (idle_posts, idle_heard, idle_max) = self.idle_through_restart();
         let mut out = String::new();
         let _ = write!(
             out,
             "SOAK asked={} missing={} dup={} order={} refused={} failed={} \
              latency_p50_ms={} latency_p95_ms={} recovery_ms={:?} msgs_out_per_post={:.2} \
-             frames_in_per_post={:.2} resends={resends} resumes={resumes}",
+             frames_in_per_post={:.2} resends={resends} resumes={resumes} \
+             idle_after_host_restart={idle_heard}/{idle_posts}_heard_max_ms={idle_max}",
             self.posts.len(),
             self.missing(),
             self.dup,
