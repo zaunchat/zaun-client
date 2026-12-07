@@ -50,6 +50,24 @@ fn a_failed_upload_fails_and_a_release_nobody_waits_for_is_taken_back() {
 }
 
 #[test]
+fn no_debug_output_shows_a_sender_description() {
+    let secret = "party: sender\nsecret-key-material";
+    let wire = crate::wire::Wire::Upload {
+        name: format!("{RELAY_PREFIX}a"),
+        state: released(secret),
+    };
+    let answer = step(Some(Phase::Releasing), released(secret));
+    let orphan = step(None, released(secret));
+    for shown in [
+        format!("{wire:?}"),
+        format!("{answer:?}"),
+        format!("{orphan:?}"),
+    ] {
+        assert!(!shown.contains("secret-key-material"), "{shown}");
+    }
+}
+
+#[test]
 fn relay_names_are_fresh_and_fit_simplex() {
     let a = relay_name().unwrap();
     assert!(a.starts_with(RELAY_PREFIX) && a.len() <= 128);
@@ -110,6 +128,72 @@ mod driven {
         let answered = rx.try_recv().unwrap().unwrap();
         assert_eq!(answered.description, "party: sender\n");
         assert!(d.relays.is_empty() && !file.exists());
+        client.close();
+    }
+
+    #[test]
+    fn download_progress_is_told_once_per_percent_with_its_community() {
+        use zaun_community_protocol::command::object::{Attachment, Availability, MediaHints};
+        use zaun_community_protocol::ids::{AttachmentId, CommunityId};
+
+        use crate::driver::state::{Delivery, DownloadWait};
+        use crate::event::Event;
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = offline_client(&dir.path().join("client"));
+        let (mut d, events) = driver(&client, &dir.path().join("store"));
+        let community = CommunityId::from_bytes([5; 32]);
+        let id = AttachmentId::from_bytes([1; 16]);
+        let (tx, _rx) = bounded(1);
+        let attachment = Attachment {
+            attachment_id: id,
+            name: "a".into(),
+            size: 1_000,
+            mime: "a/b".into(),
+            sha3_256: vec![0; 32],
+            availability: Availability::Relay,
+            expires_at: None,
+            failure: None,
+            media: MediaHints::default(),
+        };
+        let wait = DownloadWait {
+            friend: 3,
+            community,
+            percent: None,
+            attachment,
+            to: Delivery::File {
+                dest: dir.path().to_owned(),
+                reply: tx,
+            },
+            item: Some(7),
+        };
+        d.downloads.insert(id, wait);
+        let progress = |percent| Wire::FileProgress {
+            friend: 3,
+            item: 7,
+            percent,
+        };
+        d.on_wire(progress(40));
+        d.on_wire(progress(40));
+        d.on_wire(progress(41));
+        d.on_wire(Wire::FileProgress {
+            friend: 3,
+            item: 8,
+            percent: 50,
+        });
+        let told: Vec<(CommunityId, u64)> = events
+            .try_iter()
+            .filter_map(|e| match e {
+                Event::DownloadProgress {
+                    community,
+                    attachment,
+                    received,
+                    total: 1_000,
+                } if attachment == id => Some((community, received)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [(community, 400), (community, 410)]);
         client.close();
     }
 

@@ -137,12 +137,8 @@ impl Client {
             Ok(uploading) => Ok(uploading.attachment_id),
             // A refusal leaves the file to nobody: take it off the servers. Anything else
             // (no answer) may have reached the host, which may hold it now.
-            Err(
-                e @ (Error::Refused { .. }
-                | Error::Transfer(_)
-                | Error::Protocol(_)
-                | Error::UnknownCommunity),
-            ) => {
+            // (An answer that did not decode is `Protocol`: the host may hold it.)
+            Err(e @ (Error::Refused { .. } | Error::Transfer(_) | Error::UnknownCommunity)) => {
                 self.send_request(Request::Reclaim(kept));
                 Err(e)
             }

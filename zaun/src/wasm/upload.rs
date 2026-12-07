@@ -108,8 +108,9 @@ async fn relay(
     match shared.command(c, Some(ch), body).await {
         Ok(uploading) => Ok(uploading.attachment_id),
         Err(e) => {
-            // Without an answer the host may hold it now; otherwise nobody does.
-            if !matches!(code(&e).as_deref(), Some("timeout" | "closed")) {
+            // Only a refusal leaves it to nobody: without an answer, or with one that did not
+            // decode, the host may hold it now.
+            if refused(&e) {
                 shared.tell_driver(Request::Reclaim(held));
             }
             Err(e)
@@ -148,7 +149,9 @@ async fn kept(
     done
 }
 
-/// A failure's `code`.
-fn code(e: &JsValue) -> Option<String> {
-    js_sys::Reflect::get(e, &"code".into()).ok()?.as_string()
+/// Whether the host refused (its failures name the `command`), or the community is unknown.
+fn refused(e: &JsValue) -> bool {
+    let field = |k: &str| js_sys::Reflect::get(e, &k.into()).ok();
+    field("command").is_some_and(|c| c.is_string())
+        || field("code").and_then(|c| c.as_string()).as_deref() == Some("unknown_community")
 }
