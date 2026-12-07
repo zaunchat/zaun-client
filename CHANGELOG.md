@@ -10,6 +10,15 @@ The root crate is simplex-client 0.7.0: see [0.7.0] below.
 
 ### simplex-client (unreleased, since 0.7.0)
 
+#### Fixed
+
+- **A stale copy of a message no longer breaks the ratchet.** A connection keeps the hashes of
+  the last 128 encrypted messages it decrypted (`encrypted_rcv_message_hashes`); a copy that
+  arrives again after the ratchet moved on (a SEND a relay read late from a dropped connection,
+  a redelivery) is acked as received, as upstream's `checkRcvMsgHashExists` does. It used to
+  fail with `HeaderKey`, start a ratchet re-sync (`Required`) and turn post-quantum off until
+  the re-sync completed. Seen on bad networks: loss, delay and outages.
+
 #### Added
 
 - **`Client::reconnect()` (`Request::Reconnect`)**: the network changed, so every relay
@@ -60,6 +69,9 @@ branch was merged into it), and zaun-registry c131171.
   `Channel::stop_typing` (JS `channel.stopTyping()`) says this member stopped (draft emptied,
   composer blurred); the host forwards it at once. Before, a member who stopped kept showing
   as typing for up to 6 s, and a late signal could show it typing after its message.
+- **A connection that loses post-quantum for a moment is kept.** After a ratchet re-sync a
+  community connection is no longer closed at once: it keeps 32 frames of grace, as the host
+  now does, and is closed only if the KEM is not back both ways by then.
 - **Calls right after `Client::start` see the saved communities.** `start` now returns once
   the driver has restored them; before, a call made at once could fail with
   `unknown community`.

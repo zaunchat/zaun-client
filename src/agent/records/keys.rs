@@ -42,6 +42,11 @@ pub fn unacked_key(c: ConnId) -> Vec<u8> {
     key(b'u', c, None)
 }
 
+/// `encrypted_rcv_message_hashes`: the encrypted messages this connection decrypted.
+pub fn rcv_hashes_key(c: ConnId) -> Vec<u8> {
+    key(b'm', c, None)
+}
+
 pub fn send_key(c: ConnId, id: AgentMsgId) -> Vec<u8> {
     key(b's', c, Some(id.0))
 }
@@ -61,9 +66,10 @@ pub fn deleting_key(c: ConnId) -> Vec<u8> {
 }
 
 /// The prefixes of everything stored for one connection.
-pub fn conn_prefixes(c: ConnId) -> [Vec<u8>; 8] {
+pub fn conn_prefixes(c: ConnId) -> [Vec<u8>; 9] {
     [
         conn_key(c),
+        rcv_hashes_key(c),
         deleting_key(c),
         ratchet_key(c),
         super::ratchet_rows::ratchet_kem_key(c),
@@ -104,6 +110,14 @@ impl Batch {
 
     pub fn pending(&mut self, c: ConnId, p: &PendingSend) -> Result<&mut Self> {
         self.put(send_key(c, p.id), p)
+    }
+
+    pub fn rcv_hashes(
+        &mut self,
+        c: ConnId,
+        hashes: &crate::encoding::List<Vec<u8>>,
+    ) -> Result<&mut Self> {
+        self.put(rcv_hashes_key(c), hashes)
     }
 
     pub fn unacked(&mut self, c: ConnId, u: &Unacked) -> Result<&mut Self> {
