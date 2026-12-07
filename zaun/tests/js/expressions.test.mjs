@@ -25,6 +25,8 @@ function fakeRaw() {
     },
     community: () => data,
     createEmoji: (...a) => (calls.push(["createEmoji", ...a]), Promise.resolve(wave)),
+    createSticker: (...a) => (calls.push(["createSticker", ...a]), Promise.resolve(cat)),
+    updateExpression: (...a) => (calls.push(["updateExpression", ...a]), Promise.resolve(cat)),
     renameExpression: (...a) => (calls.push(["renameExpression", ...a]), Promise.resolve(wave)),
     deleteExpression: (...a) => (calls.push(["deleteExpression", ...a]), Promise.resolve({})),
     sendMessageWith: (...a) => (calls.push(["sendMessageWith", ...a]), Promise.resolve({ message_id: "S".repeat(22), sequence: 9, timestamp: 1 })),
@@ -129,4 +131,18 @@ test("the quota comes from the raw client, and is null when it has none", async 
   assert.deepEqual(community.expressionQuota, { emojis: 1, max_emojis: 50, stickers: 1, max_stickers: 5, bytes: 6, max_bytes: 1024 });
   client.raw.expressionQuota = () => null;
   assert.equal(community.expressionQuota, null);
+});
+
+test("a sticker's related emoji is optional, and an update can clear it", async () => {
+  const { raw, calls } = fakeRaw();
+  const api = create(raw, async () => {});
+  const client = await api.Client.start({});
+  const community = client.community(COMMUNITY);
+  const bytes = new Uint8Array([1]);
+  await community.createSticker({ name: "Cat", bytes, mime: "image/png" });
+  assert.deepEqual(calls.at(-1), ["createSticker", COMMUNITY, "Cat", null, null, bytes, "image/png"]);
+  await community.createSticker({ name: "Cat", tag: "😺", bytes, mime: "image/png" });
+  assert.equal(calls.at(-1)[4], "😺");
+  await community.updateExpression(CAT, { tag: null });
+  assert.deepEqual(calls.at(-1), ["updateExpression", COMMUNITY, CAT, { tag: null }]);
 });

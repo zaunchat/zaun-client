@@ -51,12 +51,14 @@ impl WelcomePeek {
         }
     }
 
-    /// The limits of the welcome the session verified (its `challenge`), and forgets the rest;
-    /// `None` when that welcome named none or was not seen here.
-    pub(crate) fn take(&mut self, challenge: &Challenge) -> Option<HostExpressions> {
+    /// The limits of the welcome the session verified (its `challenge`); `None` when that
+    /// welcome named none or was not seen here. Not destructive: every caller that copies the
+    /// welcome into the cache (a resume, a join, a move) reads the same limits; the next
+    /// welcome's frame replaces them.
+    pub(crate) fn limits(&mut self, challenge: &Challenge) -> Option<HostExpressions> {
         self.reassembler = Reassembler::default();
-        let (seen, limits) = self.seen.take()?;
-        (seen == *challenge).then_some(limits).flatten()
+        let (seen, limits) = self.seen.as_ref()?;
+        (seen == challenge).then_some(*limits).flatten()
     }
 }
 
@@ -90,17 +92,26 @@ mod tests {
         };
         let mut peek = WelcomePeek::default();
         peek.feed(&welcome(limits.clone()), 1);
-        assert_eq!(peek.take(&CHALLENGE), Some(expected));
-        assert_eq!(peek.take(&CHALLENGE), None, "taken once");
+        assert_eq!(peek.limits(&CHALLENGE), Some(expected));
+        assert_eq!(
+            peek.limits(&CHALLENGE),
+            Some(expected),
+            "read again by a second caller"
+        );
 
         let text = welcome(limits);
         let json = text.strip_prefix("zaun:1:").unwrap();
         let (a, b) = json.split_at(json.len() / 2);
-        peek.feed(&format!("zaun:1f:AAAAAAAAAAA:0:2:{a}"), 1);
-        assert_eq!(peek.take(&CHALLENGE), None, "half a welcome is no welcome");
+        let mut fresh = WelcomePeek::default();
+        fresh.feed(&format!("zaun:1f:AAAAAAAAAAA:0:2:{a}"), 1);
+        assert_eq!(
+            fresh.limits(&CHALLENGE),
+            None,
+            "half a welcome is no welcome"
+        );
         peek.feed(&format!("zaun:1f:AAAAAAAAAAA:0:2:{a}"), 1);
         peek.feed(&format!("zaun:1f:AAAAAAAAAAA:1:2:{b}"), 2);
-        assert_eq!(peek.take(&CHALLENGE), Some(expected));
+        assert_eq!(peek.limits(&CHALLENGE), Some(expected));
     }
 
     #[test]
@@ -110,10 +121,10 @@ mod tests {
             &welcome(json!({ "max_emojis": 1, "max_stickers": 1, "max_bytes": 1 })),
             1,
         );
-        assert_eq!(peek.take(&Challenge::from_bytes([8; 32])), None);
+        assert_eq!(peek.limits(&Challenge::from_bytes([8; 32])), None);
         peek.feed(&welcome(serde_json::Value::Null), 1);
-        assert_eq!(peek.take(&CHALLENGE), None, "a host that keeps none");
+        assert_eq!(peek.limits(&CHALLENGE), None, "a host that keeps none");
         peek.feed("not a frame", 1);
-        assert_eq!(peek.take(&CHALLENGE), None);
+        assert_eq!(peek.limits(&CHALLENGE), None);
     }
 }

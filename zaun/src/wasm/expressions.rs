@@ -74,18 +74,19 @@ impl ZaunClient {
         )
     }
 
-    /// Creates a sticker (`MANAGE_EMOJIS`) with its related Unicode emoji `tag`.
+    /// Creates a sticker (`MANAGE_EMOJIS`), with its related Unicode emoji `tag` if any
+    /// (`null` or absent: none; zaun-host 0.7.1 and newer).
     #[wasm_bindgen(js_name = createSticker, unchecked_return_type = "Promise<Expression>")]
     pub fn create_sticker(
         &self,
         community: &str,
         name: &str,
         description: Option<String>,
-        tag: &str,
+        tag: Option<String>,
         bytes: Vec<u8>,
         mime: &str,
     ) -> js_sys::Promise {
-        let tag = Some(tag.to_owned());
+        let tag = tag.filter(|t| !t.is_empty());
         self.create(
             community,
             ExpressionKind::Sticker,
@@ -107,7 +108,8 @@ impl ZaunClient {
         )
     }
 
-    /// Changes any of `{name, description (null clears), tag}` of an expression.
+    /// Changes any of `{name, description, tag}` of an expression; `null` clears a sticker's
+    /// description or tag (the tag from zaun-host 0.7.1).
     #[wasm_bindgen(js_name = updateExpression, unchecked_return_type = "Promise<Expression>")]
     pub fn update_expression(
         &self,

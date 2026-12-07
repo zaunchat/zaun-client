@@ -508,7 +508,7 @@ impl Driver {
         let capabilities = welcome.map(|w| w.capabilities.clone()).unwrap_or_default();
         let voice = welcome.and_then(|w| w.voice.as_ref());
         let challenge = welcome.map(|w| w.host_challenge);
-        let expressions = challenge.and_then(|c| link.welcome_peek.take(&c));
+        let expressions = challenge.and_then(|c| link.welcome_peek.limits(&c));
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {

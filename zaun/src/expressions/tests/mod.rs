@@ -5,6 +5,7 @@ mod catalogue;
 mod images;
 mod quota;
 mod render;
+mod sticker_tag;
 
 use zaun_community_protocol::command::object::{Expression, ExpressionKind};
 use zaun_community_protocol::ids::ExpressionId;

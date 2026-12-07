@@ -255,12 +255,13 @@ export class Community {
   createEmoji(name: string, bytes: Uint8Array, mime: string): Promise<Expression>;
   /** `MANAGE_EMOJIS`: PNG/APNG, GIF or WebP, ≤ 320×320, ≤ 512 KiB. */
   createSticker(options: {
-    name: string; description?: string | null; tag: string; bytes: Uint8Array; mime: string;
+    /** `tag`: a related Unicode emoji, optional (`null` or absent: none; zaun-host 0.7.1). */
+    name: string; description?: string | null; tag?: string | null; bytes: Uint8Array; mime: string;
   }): Promise<Expression>;
   renameExpression(id: string, name: string): Promise<Expression>;
   updateExpression(
     id: string,
-    changes: { name?: string; description?: string | null; tag?: string },
+    changes: { name?: string; description?: string | null; tag?: string | null },
   ): Promise<Expression>;
   deleteExpression(id: string): Promise<void>;
   /** The image (cached by hash for good, fetched from the host on a miss). */

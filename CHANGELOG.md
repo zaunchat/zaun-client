@@ -89,6 +89,12 @@ For zaun-host 0.7.0, as 0.9.0; no protocol change.
 
 #### Changed
 
+- **A sticker's related emoji is optional** (zaun-community 0.7.1, zaun-host 0.7.1):
+  `Community::create_sticker` takes `tag: Option<&str>`, JS `createSticker({ tag })` takes
+  none (`null` or absent), and `updateExpression(id, { tag: null })` /
+  `update_expression(…, Patch::Clear)` removes it. Until zaun-client is built on
+  zaun-community 0.7.1 the protocol crate still refuses a sticker without a tag before it is
+  sent (the test for it is ignored until the re-pin).
 - **The outbox carries replies, mentions and stickers**, not only text: JS
   `channel.sendPending` takes `{ content, reply, mentions, allowedMentions, stickers }` as
   `send` does (raw `sendPending` takes text or `{ content, reply_to, mentions, sticker_ids }`),

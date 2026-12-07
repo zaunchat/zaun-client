@@ -60,7 +60,8 @@ impl Community {
     }
 
     /// Creates a sticker from `bytes` (PNG or APNG, GIF or WebP, at most 320×320 and
-    /// 512 KiB) with its related Unicode emoji `tag`. Needs `MANAGE_EMOJIS`.
+    /// 512 KiB), with its related Unicode emoji `tag` if any (optional from zaun-host 0.7.1;
+    /// an older host refuses a sticker without one). Needs `MANAGE_EMOJIS`.
     ///
     /// # Errors
     /// As [`create_emoji`](Self::create_emoji).
@@ -68,7 +69,7 @@ impl Community {
         &self,
         name: &str,
         description: Option<&str>,
-        tag: &str,
+        tag: Option<&str>,
         bytes: &[u8],
         mime: &str,
     ) -> Result<Expression> {
@@ -79,7 +80,7 @@ impl Community {
             sha3_256: image.sha3_256.to_vec(),
             mime: image.mime.to_owned(),
             description: description.map(str::to_owned),
-            tag: Some(tag.to_owned()),
+            tag: tag.map(str::to_owned),
         };
         self.client.create_expression(self.id, &image, create)
     }
@@ -92,8 +93,8 @@ impl Community {
         self.update_expression(id, Patch::Set(name.to_owned()), Patch::Keep, Patch::Keep)
     }
 
-    /// Changes an expression's name, or a sticker's description (`Patch::Clear` removes it)
-    /// or tag. Needs `MANAGE_EMOJIS`.
+    /// Changes an expression's name, or a sticker's description or tag (`Patch::Clear`
+    /// removes either; clearing the tag needs zaun-host 0.7.1). Needs `MANAGE_EMOJIS`.
     ///
     /// # Errors
     /// The host's refusal.

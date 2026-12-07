@@ -76,14 +76,15 @@ export function withExpressions({ Community, Channel, Message, call }) {
   Community.prototype.createEmoji = function (name, bytes, mime) {
     return call(raw(this).createEmoji(this.id, name, bytes, mime));
   };
-  /** `{ name, description?, tag, bytes, mime }`. */
-  Community.prototype.createSticker = function ({ name, description = null, tag, bytes, mime }) {
+  /** `{ name, description?, tag?, bytes, mime }`: `tag` (a related Unicode emoji) is optional
+   * (zaun-host 0.7.1). */
+  Community.prototype.createSticker = function ({ name, description = null, tag = null, bytes, mime }) {
     return call(raw(this).createSticker(this.id, name, description, tag, bytes, mime));
   };
   Community.prototype.renameExpression = function (id, name) {
     return call(raw(this).renameExpression(this.id, id, name));
   };
-  /** Any of `{ name, description (null clears), tag }`. */
+  /** Any of `{ name, description, tag }`; `null` clears a sticker's description or tag. */
   Community.prototype.updateExpression = function (id, changes) {
     return call(raw(this).updateExpression(this.id, id, changes));
   };
