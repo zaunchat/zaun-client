@@ -53,6 +53,13 @@ branch was merged into it), and zaun-registry c131171.
   sync counts.
 - **`Client::network_changed()`** dials every relay again at once (call it from the
   platform's connectivity callback) instead of after a back-off of up to three minutes.
+- **Typing indicators follow the host's list** (zaun-community `feat/client-sync`). Each
+  `signal.typing` is now the channel's whole list with a `typing_seq`: it replaces the one
+  shown, an older one is ignored, an empty one ends it (`Event::TypingStop` natively; in JS
+  `typingStart` with `count` 0), and a member's post clears it from the list at once.
+  `Channel::stop_typing` (JS `channel.stopTyping()`) says this member stopped (draft emptied,
+  composer blurred); the host forwards it at once. Before, a member who stopped kept showing
+  as typing for up to 6 s, and a late signal could show it typing after its message.
 - **Calls right after `Client::start` see the saved communities.** `start` now returns once
   the driver has restored them; before, a call made at once could fail with
   `unknown community`.

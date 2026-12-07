@@ -18,6 +18,7 @@ impl Driver {
         let Some(community) = prepared.community else {
             return;
         };
+        let post_channel = post.channel;
         let entry = OutboxEntry {
             pending: post.pending,
             community,
@@ -38,6 +39,8 @@ impl Driver {
             text: prepared.text.to_string(),
         });
         self.outbox_save(community);
+        // The host ends this member's typing with the post; the next start goes at once.
+        let _ = self.typing_out.stop(post_channel, created);
         self.outbox_flush();
     }
 

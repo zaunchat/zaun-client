@@ -136,6 +136,12 @@ pub(crate) enum Request {
         community: CommunityId,
         channel: ChannelId,
     },
+    /// typing: tell the host this member stopped typing in `channel` (the draft emptied, the
+    /// composer lost focus).
+    StopTyping {
+        community: CommunityId,
+        channel: ChannelId,
+    },
     /// typing: the channel this client views in `community` (`None`: none); the host
     /// forwards typing only to viewers.
     Viewing {

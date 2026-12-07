@@ -7,8 +7,9 @@ use zaun_community_protocol::model::TypingMode;
 
 use crate::cache::CommunityData;
 
-/// How long one typing signal shows: the host repeats it at most every 3 s while typing goes on,
-/// so two missed repeats end it.
+/// How long one typing list shows without a newer one: the host sends the list again at most
+/// every 3 s while someone types, and an empty one when they stop or expire, so this only
+/// ends a list whose follow-up was lost.
 pub const TYPING_SHOWN_MS: u64 = 6_000;
 
 /// Who else is typing in a channel, as the host last said. This client is never among them.
@@ -77,8 +78,15 @@ impl CommunityData {
             .map_or(TypingMode::Named, |c| c.typing)
     }
 
-    /// Records a `signal.typing` event received at `now_ms`.
-    pub(crate) fn saw_typing(&mut self, s: &TypingSignal, now_ms: u64) {
+    /// Records a `signal.typing` list received at `now_ms`: it replaces the channel's list,
+    /// unless its `typing_seq` is not above the last one applied (a late list), which is
+    /// ignored. Returns whether it was applied.
+    pub(crate) fn saw_typing(&mut self, s: &TypingSignal, now_ms: u64) -> bool {
+        let last = self.typing_seq.get(&s.channel_id).copied().unwrap_or(0);
+        if s.typing_seq != 0 && s.typing_seq <= last {
+            return false;
+        }
+        self.typing_seq.insert(s.channel_id, s.typing_seq);
         match TypingNow::from_signal(s) {
             Some(now) => {
                 let until_ms = now_ms.saturating_add(TYPING_SHOWN_MS);
@@ -87,6 +95,21 @@ impl CommunityData {
             }
             None => {
                 self.typing.remove(&s.channel_id);
+            }
+        }
+        true
+    }
+
+    /// A message by `author` arrived in `channel`: it stopped typing there. Only a `named`
+    /// list knows who types; an anonymous count waits for the host's next list.
+    pub(crate) fn posted(&mut self, channel: ChannelId, author: MemberId) {
+        let Some(seen) = self.typing.get_mut(&channel) else {
+            return;
+        };
+        if let TypingNow::Named { member_ids } = &mut seen.now {
+            member_ids.retain(|m| *m != author);
+            if member_ids.is_empty() {
+                self.typing.remove(&channel);
             }
         }
     }

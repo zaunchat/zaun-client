@@ -56,6 +56,9 @@ pub struct CommunityData {
     /// Typing: who else is typing per channel ([`CommunityData::typing_in`]). One entry per
     /// channel, replaced by each `signal.typing`, gone with the channel.
     pub typing: BTreeMap<ChannelId, crate::typing::TypingSeen>,
+    /// Typing: the `typing_seq` of the last list applied per channel; an older one is stale.
+    /// Eviction: gone with the channel.
+    pub typing_seq: BTreeMap<ChannelId, u64>,
     /// Presence: every member not offline, as others see them (`presence.list`, then each
     /// `signal.presence`); see [`CommunityData::presence_of`].
     pub presences: BTreeMap<MemberId, zaun_community_protocol::event::PresenceSignal>,
@@ -91,6 +94,7 @@ impl CommunityData {
             commands: BTreeMap::new(),
             bots: BTreeMap::new(),
             typing: BTreeMap::new(),
+            typing_seq: BTreeMap::new(),
             presences: BTreeMap::new(),
             unread: BTreeMap::new(),
             voice_mesh_max: None,
@@ -243,6 +247,7 @@ impl CommunityData {
                 self.channels.remove(&d.channel_id);
                 self.unread.remove(&d.channel_id);
                 self.typing.remove(&d.channel_id); // typing
+                self.typing_seq.remove(&d.channel_id);
             }
             Event::ChannelReordered(r) => {
                 for p in &r.positions {

@@ -854,6 +854,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     startTyping() {
       return this.client.raw.startTyping(this.community.id, this.id);
     }
+    /** typing: says this member stopped typing here; call it when the draft becomes empty or
+     * the composer loses focus (sending the message ends it on its own). Others stop seeing it
+     * at once instead of after the host's 6 s. */
+    stopTyping() {
+      return this.client.raw.stopTyping(this.community.id, this.id);
+    }
     /** Posts `content` through the outbox and returns its `pending` number at once. The post
      * is stored before it leaves, waits while the community is not connected, survives a
      * restart, and is posted once; its outcome is the `messageSent` or `messageSendFailed`
@@ -1705,11 +1711,14 @@ export function create(raw, ready, prepareVoice = async () => {}) {
           // typing: names in a named channel, only a count (3 = three or more) in an anonymous one.
           const ch = new Channel(community, e.channel_id ?? u.channel);
           const ids = e.member_ids ?? [];
+          // The host's whole list, replacing the one before; empty (count 0) when nobody
+          // types. A list older than the one shown never gets here.
           return this.#emit(name, {
             channel: ch,
             anonymous: e.count != null,
             count: e.count ?? ids.length,
             members: ids.map((id) => new Member(community, id)),
+            seq: e.typing_seq ?? 0,
           });
         }
         case "voiceStateUpdate": {

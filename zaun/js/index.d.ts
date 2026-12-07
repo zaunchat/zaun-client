@@ -731,6 +731,8 @@ export class Channel {
   readonly typing: { kind: "named"; member_ids: string[] } | { kind: "anonymous"; count: 1 | 2 | 3 } | null;
   /** Says this member is typing; `false` (nothing sent) where typing is `off`. */
   startTyping(): boolean;
+  /** Says this member stopped typing (the draft emptied, the composer blurred). */
+  stopTyping(): boolean;
   /** Posts `content` through the outbox and returns its `pending` number at once: stored
    * before it leaves, sent once whatever the network or a restart does; the outcome is the
    * `messageSent` / `messageSendFailed` event with that number. */
@@ -981,9 +983,11 @@ export interface ClientEvents {
    * until it is joined again). `reason.t`: `"left"`, `"kicked"`, `"banned"`, `"rejected"`, `"expired"`. */
   communityDelete: [community: Community, reason: { t: "kicked" | "banned" | "left" | "rejected" | "expired" }];
   voiceStateUpdate: [state: VoiceState];
-  /** Someone else is typing: `members` in a named channel; in an anonymous one `members` is
-   * empty and `count` is 1, 2 or 3 (three or more). */
-  typingStart: [typing: { channel: Channel; anonymous: boolean; count: number; members: Member[] }];
+  /** Who else is typing: the host's whole list, which replaces the one shown (never merge).
+   * `members` in a named channel; in an anonymous one `members` is empty and `count` is 0 to 3
+   * (three or more). Empty (`count` 0) when nobody types any more. `seq` grows with every list;
+   * an older one is never emitted. Clear a member's typing yourself on its `messageCreate`. */
+  typingStart: [typing: { channel: Channel; anonymous: boolean; count: number; members: Member[]; seq: number }];
   communityMoving: [community: Community, host: string];
   communityMoved: [community: Community, host: string];
   communityMoveRefused: [community: Community, code: string];

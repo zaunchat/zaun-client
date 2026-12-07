@@ -44,6 +44,21 @@ impl ZaunClient {
         true
     }
 
+    /// Tells the host this member stopped typing in `channel`: call it when the draft becomes
+    /// empty or the composer loses focus (a sent message ends it on its own). `false` when
+    /// the ids are not valid; nothing goes unless `startTyping` went lately.
+    #[wasm_bindgen(js_name = stopTyping)]
+    pub fn stop_typing(&self, community: &str, channel: &str) -> bool {
+        let Some((c, ch)) = ids(community, channel) else {
+            return false;
+        };
+        self.shared.tell_driver(Request::StopTyping {
+            community: c,
+            channel: ch,
+        });
+        true
+    }
+
     /// Tells `community`'s host which channel this client views (`null`: none, say while the
     /// page is hidden); the host forwards typing only to members viewing the channel. `false`
     /// when an id is not valid. The latest view per community is said again after each
