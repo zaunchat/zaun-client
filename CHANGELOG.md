@@ -24,6 +24,16 @@ branch was merged into it), and zaun-registry c131171.
   after a refusal for now) and the failed ones; `Client::retry_post` sends a failed one again
   as a new post, `Client::discard_post` drops it. Pending numbers are now random and stay
   unique across restarts.
+- **Reconnects catch up, and a restarted host is noticed** (zaun-community `feat/client-sync`).
+  Every hello of a bound session now pipelines `sync.resume`: what the host stored while the
+  client was away, or sent before the welcome, used to stay unread in a quiet channel until a
+  later post opened a gap. Once a channel is viewed only it is read at once; the others show
+  unread from their heads. A restarted host tells its clients (`HELLO_REQUIRED`), and an ack
+  refused that way says hello again: an idle client of a restarted host used to hear nothing
+  until the user sent something.
+- **No retry storms.** Resends wait while no relay is reachable (`Event::Offline`), go one
+  initial delay after the network is back, at most 8 at once, with jittered backoff; typing
+  signals go at most once per channel per 3 s.
 - **Calls right after `Client::start` see the saved communities.** `start` now returns once
   the driver has restored them; before, a call made at once could fail with
   `unknown community`.

@@ -54,6 +54,8 @@ pub(crate) struct Driver {
     last_save_ms: u64,
     /// presence: the wished presence and where it still has to go (driver/presence.rs).
     pub(crate) presence_out: super::presence::PresenceOut,
+    /// typing: when each channel's last typing signal went (driver/typing.rs).
+    pub(crate) typing_out: super::typing::TypingOut,
     /// typing: the channel viewed per community and where it still has to go
     /// (driver/viewing.rs).
     pub(crate) viewing_out: super::viewing::ViewingOut,
@@ -102,6 +104,7 @@ impl Driver {
             clock: crate::sx::WallClock::default(),
             last_save_ms: 0,
             presence_out: super::presence::PresenceOut::default(),
+            typing_out: super::typing::TypingOut::default(),
             viewing_out: super::viewing::ViewingOut::default(),
         }
     }
@@ -190,7 +193,15 @@ impl Driver {
             Wire::Changed(friend, pq) => self.changed(friend, pq),
             Wire::Frame(friend, text) => self.frame(friend, &text),
             Wire::Closed(friend) => self.closed(friend),
-            Wire::Offline(offline) => self.emit(Event::Offline(offline)),
+            Wire::Offline(offline) => {
+                // Resends wait while no relay is reachable (they would only queue behind
+                // the first copy), and an initial delay after one is again.
+                let now = self.now();
+                for link in self.links.values_mut() {
+                    link.session.set_transport(!offline, now);
+                }
+                self.emit(Event::Offline(offline));
+            }
             Wire::FileOffered {
                 friend,
                 item,
