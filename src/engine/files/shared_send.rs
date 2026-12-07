@@ -51,7 +51,8 @@ impl<A: AgentPort> Engine<A> {
         }
         self.may_send_file(chat, kind)?;
         let (source, file_name, size) = (rec.source.clone(), rec.file_name.clone(), rec.size);
-        let (item, _) = self.offer_file(chat, &source, &file_name, size, kind, meta)?;
+        let local = (!rec.adopted).then_some(source.as_path());
+        let (item, _) = self.offer_file(chat, local, &file_name, size, kind, meta)?;
         let mut rec = rec;
         rec.waiting.push((friend, item));
         self.serve_waiting(name, rec)

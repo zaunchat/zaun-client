@@ -38,6 +38,10 @@ pub(super) struct SharedUpload {
     pub(super) waiting: Vec<(i64, i64)>,
     /// When the upload started, ms since the epoch.
     pub(super) made_ms: i64,
+    /// Another client made it (`Request::AdoptUpload`): there is no local copy, and it is
+    /// never made again here.
+    #[serde(default)]
+    pub(super) adopted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +129,7 @@ mod tests {
             },
             waiting: Vec::new(),
             made_ms: 1_000_000,
+            adopted: false,
         }
     }
 

@@ -17,7 +17,10 @@ pub fn kind_of(r: &Request) -> RequestKind {
         Request::CreateAddress | Request::DeleteAddress => K::Address,
         Request::Send { .. } => K::Send,
         Request::SendFile { .. } | Request::SendUploaded { .. } => K::SendFile,
-        Request::UploadFile { .. } | Request::DeleteUpload { .. } => K::File,
+        Request::UploadFile { .. }
+        | Request::DeleteUpload { .. }
+        | Request::AdoptUpload { .. }
+        | Request::ReleaseUpload { .. } => K::File,
         Request::ReceiveFile { .. }
         | Request::StreamFile { .. }
         | Request::CancelFile { .. }

@@ -40,4 +40,4 @@ pub use preview::ChatPreview;
 pub use profile::{ChatProfile, MyStatus, Playing, Presence};
 pub use send_status::SendStatus;
 pub use stream::{StreamRequest, StreamSignal};
-pub use upload::UploadState;
+pub use upload::{SenderDescription, UploadState};
