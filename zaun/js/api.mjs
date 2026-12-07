@@ -76,7 +76,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     ManageNicknames: 14, ApproveMembers: 15, SendMessages: 16, ReadMessageHistory: 17,
     ManageMessages: 18, AttachFiles: 19, EmbedLinks: 20, AddReactions: 21, MentionEveryone: 22,
     CreateThreads: 23, ManageThreads: 24, SendMessagesInThreads: 25, BypassSlowmode: 26,
-    UseApplicationCommands: 27,
+    UseApplicationCommands: 27, KeepFiles: 28,
     Connect: 32, Speak: 33, Stream: 34, Video: 35, MuteMembers: 36, DeafenMembers: 37,
     MoveMembers: 38, ManageReports: 48, ManageSafety: 49,
   };
@@ -110,6 +110,16 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   }
 
   const date = (ms) => (ms == null ? null : new Date(Number(ms)));
+  /** Bytes of base64url text (an attachment's `preview`); `null` for none or bad text. */
+  function fromB64url(text) {
+    if (typeof text !== "string" || !text) return null;
+    try {
+      const plain = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+      return Uint8Array.from(plain, (c) => c.charCodeAt(0));
+    } catch {
+      return null;
+    }
+  }
 
   const bad = (detail) => new ZaunError({ code: "bad_argument", detail });
   /** Runs a synchronous raw call, turning what it throws into a ZaunError. */
@@ -135,12 +145,21 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     throw bad("a file's data is a Uint8Array, an ArrayBuffer or a Blob");
   }
 
-  /** A file to upload: `{ name, data, contentType? }`, or a Blob/File (its own name and
-   * type). `source` is what was given, so the same file named twice is uploaded once. */
+  /** A file to upload: `{ name, data, contentType?, width?, height?, durationMs?, preview? }`,
+   * or a Blob/File (its own name and type). `source` is what was given, so the same file named
+   * twice is uploaded once. The media hints are the application's (a ThumbHash `preview` it
+   * computed); they go up with the file for readers' placeholders. */
   function fileOf(f) {
     if (isBlob(f)) return { name: f.name || "file", data: f, contentType: f.type || null, source: f };
     if (f && typeof f === "object" && "data" in f) {
-      return { name: f.name || "file", data: f.data, contentType: f.contentType ?? null, source: f };
+      const { width, height, durationMs, preview } = f;
+      return {
+        name: f.name || "file",
+        data: f.data,
+        contentType: f.contentType ?? null,
+        hints: { width, height, durationMs, preview },
+        source: f,
+      };
     }
     throw bad("a file is { name, data, contentType? } or a Blob");
   }
@@ -530,6 +549,45 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.size = data.size;
       this.contentType = data.mime;
     }
+    /** How the host holds it: `"stored"` (kept for good), `"relay"` (on the file servers until
+     * `expiresAt`), `"expired"`, `"removed"` or `"failed"`. */
+    get availability() {
+      return this.data.availability ?? "stored";
+    }
+    /** A relay-only attachment's end; `null` for a kept one. */
+    get expiresAt() {
+      return date(this.data.expires_at);
+    }
+    /** Whether it expired (at `now`, ms or a Date; this moment by default). */
+    isExpired(now = Date.now()) {
+      if (this.availability === "expired") return true;
+      const at = this.data.expires_at;
+      return this.availability === "relay" && at != null && Number(now) >= Number(at);
+    }
+    /** The uploader's media hints, for a placeholder only (never checked against the bytes;
+     * use the decoded file's own size once it loads): pixels, length in ms, and `preview`, a
+     * ThumbHash's bytes to decode with a ThumbHash library. */
+    get width() {
+      return this.data.width ?? null;
+    }
+    get height() {
+      return this.data.height ?? null;
+    }
+    get durationMs() {
+      return this.data.duration_ms ?? null;
+    }
+    get preview() {
+      return fromB64url(this.data.preview);
+    }
+    /** Keeps this relay-only attachment on the host for good (`KEEP_FILES`), and takes the
+     * host's record of it (`relay` while the host fetches it). `attachmentUpdate` follows
+     * with it `stored`, for everyone who reads the channel. */
+    async keep() {
+      const m = this.message;
+      const data = await call(this.client.raw.keepAttachment(m.community.id, m.channel.id, this.id));
+      this.data = data;
+      return this;
+    }
     /** The file's bytes, checked against its size and hash. */
     async download() {
       const got = await call(
@@ -656,6 +714,14 @@ export function create(raw, ready, prepareVoice = async () => {}) {
        * `null` when the event did not say. */
       this.mentions =
         data.mentions == null && this.partial ? null : new MessageMentions(this, data.mentions);
+    }
+    /** Takes an attachment's new record (`attachmentUpdate`'s) when it is one of this
+     * message's; answers whether it was. */
+    applyAttachmentUpdate(data) {
+      const a = this.attachments.get(data?.attachment_id);
+      if (!a) return false;
+      a.data = data;
+      return true;
     }
     /** A deferred bot reply still "thinking…". */
     get loading() {
@@ -892,7 +958,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       if (p.embeds.length) now(() => raw.checkEmbeds(c, fill(p.embeds, p.uploads.map(() => PLACEHOLDER))));
       const ids = [];
       for (const f of p.uploads) {
-        ids.push(await call(raw.upload(c, this.id, await bytesOf(f.data), f.name, f.contentType ?? null)));
+        const options = { ...(f.hints ?? {}), keep: o.keep === true };
+        ids.push(await call(raw.upload(c, this.id, await bytesOf(f.data), f.name, f.contentType ?? null, options)));
       }
       const embeds = fill(p.embeds, ids);
       const attachments = [...ids];
@@ -1034,6 +1101,15 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get voicePolicy() {
       return this.data?.voice_policy ?? null;
     }
+    /** How long a relay-only file stays fetchable, seconds, from the host's welcome; `null`
+     * before one. */
+    get relayTtlSeconds() {
+      return this.data?.attachments?.relay_ttl_s ?? null;
+    }
+    /** Whether the host keeps files at all (`send({ keep: true })`, `Attachment.keep()`). */
+    get keepsFiles() {
+      return this.data?.attachments?.keep ?? false;
+    }
     /** This client as a member. */
     get me() {
       const id = this.data?.me;
@@ -1147,7 +1223,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * capabilities? }`, absent for everything the manifest asks within the host's ceiling.
      * `source`: `{ catalog, signature, history? }`, the registry it was verified against
      * (`catalog` and `history` are attachment ids of the uploaded files), so the host can
-     * confirm where the bot came from. */
+     * confirm where the bot came from. Each of those files must be kept on the host:
+     * `raw.upload(…, { keep: true })`; a relay-only one is refused (`CONFLICT`,
+     * `invalid_state`). */
     installBot(pkg, { grants, rolePosition, source } = {}) {
       return this._command("bot.install", {
         package: pkg, grants, role_position: rolePosition, source: sourceOf(source),
@@ -1432,6 +1510,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     "interaction.failed": "interactionFail",
     "signal.typing": "typingStart",
     "signal.presence": "presenceUpdate",
+    "attachment.updated": "attachmentUpdate",
   };
 
   class Client {
@@ -1469,6 +1548,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       on("moveRefused", ({ community, code }) => this.#emit("communityMoveRefused", this.community(community), code));
       on("disconnected", ({ community }) => this.#emit("disconnect", this.community(community)));
       on("hostNotDelegated", ({ community }) => this.#emit("hostNotDelegated", this.community(community)));
+      on("downloadProgress", ({ community, attachment, received, total }) =>
+        this.#emit("downloadProgress", { community: this.community(community), attachment, received, total }),
+      );
       on("resync", ({ community, channel }) => {
         const c = this.community(community);
         this.#emit("channelResync", new Channel(c, channel));
@@ -1638,6 +1720,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       switch (name) {
         case "messageUpdate":
           return this.#emit(name, new Message(channel, { ...e, author: u.actor, partial: true }));
+        case "attachmentUpdate":
+          return this.#emit(name, { community, channel, data: e });
         case "messageDelete":
           return this.#emit(name, new Message(channel, { ...e, partial: true }), actor);
         case "messageDeleteBulk":
