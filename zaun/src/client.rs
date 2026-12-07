@@ -50,6 +50,8 @@ struct Inner {
     pub(crate) upload_servers: Vec<simplex_client::xftp::XftpServer>,
     /// Each community's voice session, which the driver hands the host's voice events.
     voice: crate::voice::Routes,
+    /// Sync traffic counts, written by the driver.
+    stats: crate::sync_stats::Shared,
 }
 
 impl Drop for Inner {
@@ -82,6 +84,7 @@ impl Client {
         let cache: Shared = Arc::default();
         let pins = crate::pins::Book::default();
         let voice = crate::voice::Routes::default();
+        let stats = crate::sync_stats::Shared::default();
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let handle = driver::spawn(
             simplex.clone(),
@@ -90,6 +93,7 @@ impl Client {
                 cache: Arc::clone(&cache),
                 pins: Arc::clone(&pins),
                 voice: Arc::clone(&voice),
+                stats: Arc::clone(&stats),
             },
             out,
             rx,
@@ -111,8 +115,15 @@ impl Client {
                 transfer_timeout: b.transfer_timeout,
                 upload_servers: crate::files::upload_servers(&b.relays),
                 voice,
+                stats,
             }),
         })
+    }
+
+    /// What this client sent and received on its community connections so far.
+    #[must_use]
+    pub fn sync_stats(&self) -> crate::SyncStats {
+        self.inner.stats.snapshot()
     }
 
     /// The events, blocking for the next one; ends when the client stops.

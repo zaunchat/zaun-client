@@ -36,6 +36,8 @@ pub(crate) struct Driver {
     pub(crate) pins: crate::pins::Book,
     /// Voice sessions, by community: they take the host's voice events.
     pub(crate) voice: crate::voice::Routes,
+    /// Sync traffic counts, read by the client handle.
+    pub(crate) stats: crate::sync_stats::Shared,
     pub(crate) out: Sender<Event>,
     /// Links by SimpleX friend id; one leaves when its connection closes or the member is
     /// removed.
@@ -67,6 +69,7 @@ pub(crate) struct Shares {
     pub(crate) cache: Shared,
     pub(crate) pins: crate::pins::Book,
     pub(crate) voice: crate::voice::Routes,
+    pub(crate) stats: crate::sync_stats::Shared,
 }
 
 impl Driver {
@@ -77,13 +80,19 @@ impl Driver {
         out: Sender<Event>,
         join_timeout_ms: u64,
     ) -> Self {
-        let Shares { cache, pins, voice } = shares;
+        let Shares {
+            cache,
+            pins,
+            voice,
+            stats,
+        } = shares;
         Self {
             sx,
             store,
             cache,
             pins,
             voice,
+            stats,
             out,
             links: HashMap::new(),
             pending: None,
@@ -205,6 +214,7 @@ impl Driver {
         let Some(link) = self.links.get_mut(&friend) else {
             return;
         };
+        self.stats.received();
         let events = link.session.receive(text, now);
         for e in events {
             self.on_session(friend, e);
@@ -223,6 +233,10 @@ impl Driver {
                 self.on_session(friend, e);
             }
         }
+        let total = self.links.values().fold(Default::default(), |t, l| {
+            crate::sync_stats::add(t, l.session.stats())
+        });
+        self.stats.sessions(total);
         self.expire(now);
         self.flush_presence(now);
         self.flush_viewing(now);
@@ -289,7 +303,11 @@ impl Driver {
     pub(crate) fn flush(&mut self) {
         for link in self.links.values_mut() {
             let texts = link.session.drain_transmit();
-            if !texts.is_empty() && crate::sx::send_frames(&self.sx, link.friend, &texts).is_err() {
+            if texts.is_empty() {
+                continue;
+            }
+            self.stats.sent(texts.len());
+            if crate::sx::send_frames(&self.sx, link.friend, &texts).is_err() {
                 // The session retries unanswered requests; a refused send is one of them.
             }
         }

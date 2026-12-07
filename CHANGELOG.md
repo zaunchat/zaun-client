@@ -11,7 +11,16 @@ The root crate is simplex-client 0.7.0: see [0.7.0] below.
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
 Built on zaun-community `main` at 6d79d80, which now holds the bot registry (the `registry`
-branch was merged into it), and zaun-registry c131171. No change in behaviour.
+branch was merged into it), and zaun-registry c131171.
+
+#### Added
+
+- **`Client::sync_stats()`** counts the sync traffic: SimpleX messages and frames sent, frames
+  received, and the sessions' own resends, acks, catch-up requests and gaps.
+- **A bad-network soak** (`scripts/flaky-net.sh`, `zaun/tests/live_soak.rs`): two members post
+  through a real host and a local relay in a private network namespace while `tc netem`
+  drops, delays, reorders and cuts the link, the member's app restarts mid-send and the host
+  restarts; every post must arrive once, in order per channel.
 
 ### zaun-client 0.8.0 (zaun-v0.8.0, 2026-12-07: the `zaun` crate and its JS package, since zaun-v0.7.0)
 

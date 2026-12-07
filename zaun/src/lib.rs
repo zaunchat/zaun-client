@@ -72,6 +72,7 @@ pub mod presence;
 pub mod registry;
 mod store;
 mod sx;
+mod sync_stats;
 mod typing;
 pub mod ui;
 /// Voice: natively a str0m mesh over UDP; in WebAssembly the same rules (`voice/web.rs`)
@@ -121,6 +122,7 @@ pub use owner::RecoveryStatus;
 pub use presence::Presence;
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
+pub use sync_stats::SyncStats;
 pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};
 pub use voice::consent::{consent_text, consented};
 #[cfg(not(target_arch = "wasm32"))]
