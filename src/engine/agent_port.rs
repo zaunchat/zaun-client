@@ -203,6 +203,8 @@ pub trait AgentPort {
     }
     /// Drops what `cork` held and `seal` set aside, unsent.
     fn discard(&mut self) {}
+    /// The network changed: every relay connection dials again now.
+    fn reconnect_all(&mut self) {}
     /// Closes the network; what the agent stored stays.
     fn close(&mut self);
     fn drain_events(&mut self) -> Vec<AgentEvent>;

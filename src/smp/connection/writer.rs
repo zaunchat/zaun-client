@@ -97,6 +97,7 @@ pub fn run(
             recv(ctl_rx) -> c => match c {
                 Ok(Ctl::ReaderDone { epoch: g, err }) if g == epoch => return err,
                 Ok(Ctl::ReaderDone { .. }) => {}
+                Ok(Ctl::Wake) => return SmpError::NotConnected,
                 Ok(Ctl::Close) | Err(_) => return SmpError::Closed,
             },
             default(wait) => {}

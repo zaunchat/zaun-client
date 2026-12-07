@@ -29,6 +29,8 @@ impl Outgoing {
 
 pub enum Ctl {
     Close,
+    /// Drop the session (if any) and dial again now.
+    Wake,
     /// The reader of session `epoch` stopped.
     ReaderDone {
         epoch: u64,

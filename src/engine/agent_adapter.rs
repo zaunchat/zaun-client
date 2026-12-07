@@ -271,6 +271,10 @@ impl AgentPort for NativeAgent {
         self.client.discard();
     }
 
+    fn reconnect_all(&mut self) {
+        self.client.reconnect_all();
+    }
+
     fn close(&mut self) {
         self.client.close();
     }

@@ -176,6 +176,7 @@ pub fn check(request: &Request) -> Result<(), Refusal> {
         | Request::MarkRead(_)
         | Request::History { .. }
         | Request::Refresh
+        | Request::Reconnect
         | Request::SetChatRelays(_)
         | Request::TestChatRelay(_)
         | Request::AddChannelRelays { .. }

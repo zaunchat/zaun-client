@@ -48,6 +48,7 @@ pub(super) fn answer(e: &Event) -> Option<(Want, bool, Result<Payload, Value>)> 
                 | RequestKind::Send
                 | RequestKind::MarkRead
                 | RequestKind::Refresh
+                | RequestKind::Reconnect
                 | RequestKind::RemoveFriend
                 | RequestKind::SendFile
                 | RequestKind::Edit

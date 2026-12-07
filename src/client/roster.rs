@@ -50,6 +50,12 @@ impl Client {
         self.request(Request::Refresh)
     }
 
+    /// Tells the client the network changed (another interface, back from sleep): every relay
+    /// connection is dialled again now instead of after its back-off, which grows to minutes.
+    pub fn reconnect(&self) -> Result<()> {
+        self.request(Request::Reconnect)
+    }
+
     /// Makes a group with the user as its owner and waits until the chat list shows it.
     pub fn create_group(&self, name: &str) -> Result<Group> {
         let Answer::Group(g) = self.ask(Want::NewGroup, Request::NewGroup(name.to_owned()))? else {

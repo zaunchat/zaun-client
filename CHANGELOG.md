@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 The root crate is simplex-client 0.7.0: see [0.7.0] below.
 
+### simplex-client (unreleased, since 0.7.0)
+
+#### Added
+
+- **`Client::reconnect()` (`Request::Reconnect`)**: the network changed, so every relay
+  connection is dropped and dialled again now, and a back-off (which grows to 180 s) ends at
+  once; queues are subscribed again as after any reconnect (upstream `reconnectAllServers`).
+  Native only; in WebAssembly it does nothing yet.
+
+#### Changed
+
+- **Reconnect waits are spread** at random over the upper half of their back-off, so the
+  clients of a relay that comes back do not all dial it in the same moment.
+
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.8.0)
 
 Built on zaun-community `main` at 6d79d80, which now holds the bot registry (the `registry`
@@ -34,6 +48,8 @@ branch was merged into it), and zaun-registry c131171.
 - **No retry storms.** Resends wait while no relay is reachable (`Event::Offline`), go one
   initial delay after the network is back, at most 8 at once, with jittered backoff; typing
   signals go at most once per channel per 3 s.
+- **`Client::network_changed()`** dials every relay again at once (call it from the
+  platform's connectivity callback) instead of after a back-off of up to three minutes.
 - **Calls right after `Client::start` see the saved communities.** `start` now returns once
   the driver has restored them; before, a call made at once could fail with
   `unknown community`.

@@ -57,6 +57,7 @@ fn failed_slot(kind: RequestKind) -> Option<usize> {
         | K::Send
         | K::MarkRead
         | K::Refresh
+        | K::Reconnect
         | K::RemoveFriend
         | K::SendFile
         | K::Edit
