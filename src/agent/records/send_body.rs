@@ -38,11 +38,24 @@ impl std::fmt::Debug for Deferred {
     }
 }
 
+/// `Large` without the copy into a `Vec` that would outlive the encoding unwiped.
+fn large(b: &[u8], out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    let len = u16::try_from(b.len()).map_err(|_| EncodeError::TooLong {
+        what: "Large",
+        len: b.len(),
+        max: usize::from(u16::MAX),
+    })?;
+    len.encode(out)?;
+    out.extend_from_slice(b);
+    Ok(())
+}
+
 impl Encode for Deferred {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        let key = Large(self.key.to_vec());
-        let plain = Large(self.plain.to_vec());
-        (self.agent_version, key, self.padded_len, plain).encode(out)
+        self.agent_version.encode(out)?;
+        large(&self.key, out)?;
+        self.padded_len.encode(out)?;
+        large(&self.plain, out)
     }
 }
 
