@@ -2,7 +2,6 @@
 use zeroize::Zeroizing;
 
 use crate::encoding::{Decode, Encode};
-use crate::ratchet::Ratchet;
 use crate::store::{Op, Store};
 
 use super::conn::ConnRecord;
@@ -21,7 +20,7 @@ const RECORD_CAPACITY: usize = 2 * E2E_ENC_MESSAGE_LENGTH;
 /// Hashes of sent messages kept for receipts: older ones are dropped as new ones are sent.
 pub const RECEIPT_WINDOW: i64 = 512;
 
-fn key(tag: u8, conn: ConnId, sub: Option<i64>) -> Vec<u8> {
+pub(super) fn key(tag: u8, conn: ConnId, sub: Option<i64>) -> Vec<u8> {
     let mut k = vec![tag, b'/'];
     k.extend_from_slice(&conn.0.to_be_bytes());
     if let Some(n) = sub {
@@ -62,11 +61,12 @@ pub fn deleting_key(c: ConnId) -> Vec<u8> {
 }
 
 /// The prefixes of everything stored for one connection.
-pub fn conn_prefixes(c: ConnId) -> [Vec<u8>; 7] {
+pub fn conn_prefixes(c: ConnId) -> [Vec<u8>; 8] {
     [
         conn_key(c),
         deleting_key(c),
         ratchet_key(c),
+        super::ratchet_rows::ratchet_kem_key(c),
         unacked_key(c),
         [key(b's', c, None), b"/".to_vec()].concat(),
         [key(b'h', c, None), b"/".to_vec()].concat(),
@@ -87,7 +87,7 @@ impl Batch {
         Ok(self.put_bytes(key, &value))
     }
 
-    fn put_bytes(&mut self, key: Vec<u8>, value: &[u8]) -> &mut Self {
+    pub(super) fn put_bytes(&mut self, key: Vec<u8>, value: &[u8]) -> &mut Self {
         let value = value.to_vec();
         self.0.push(Op::Put { ns: NS, key, value });
         self
@@ -100,10 +100,6 @@ impl Batch {
 
     pub fn conn(&mut self, rec: &ConnRecord) -> Result<&mut Self> {
         self.put(conn_key(rec.id), rec)
-    }
-
-    pub fn ratchet(&mut self, c: ConnId, rc: &Ratchet) -> Result<&mut Self> {
-        Ok(self.put_bytes(ratchet_key(c), &rc.to_stored()?))
     }
 
     pub fn pending(&mut self, c: ConnId, p: &PendingSend) -> Result<&mut Self> {

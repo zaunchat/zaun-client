@@ -15,6 +15,8 @@ mod pq_upgrade;
 mod proxy;
 mod proxy_fallback;
 mod proxy_rig;
+mod ratchet_rows;
+mod rcv_secrets;
 mod relay_header_key;
 mod reply_queue;
 mod restart;

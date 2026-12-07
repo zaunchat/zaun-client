@@ -2,7 +2,8 @@
 use super::error::{RatchetError, Result};
 use super::header::MsgHeader;
 use super::kdf::root_kdf;
-use super::kem::{KemSharedSecret, kem_decapsulate, kem_encapsulate, kem_keypair};
+use super::kem::{KemSharedSecret, kem_decapsulate, kem_encapsulate};
+use super::kem_ahead::kem_keypair;
 use super::kem_params::KemParams;
 use super::kem_state::{KemAccepted, RatchetKem};
 use super::pq::PqEncryption;

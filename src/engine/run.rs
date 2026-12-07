@@ -4,6 +4,7 @@ use crate::types::{Event, Request};
 use crossbeam_channel::{Receiver, Select, Sender, never};
 
 use super::agent_port::AgentPort;
+use super::durable::MAX_WAITING;
 use super::machine::{Engine, OUT_CAP};
 
 /// Runs until the requests end (their sender dropped) or the writer is gone, then hands what is left
@@ -15,6 +16,7 @@ pub fn run<A: AgentPort>(
     events: &Sender<Event>,
 ) {
     serve(&mut engine, requests, smp, events);
+    engine.settle_sync();
     engine.agent.close();
 }
 
@@ -26,10 +28,13 @@ fn serve<A: AgentPort>(
 ) {
     let mut smp = smp;
     let jobs = engine.job_results();
+    let syncs = engine.synced_events();
     loop {
         let mut sel = Select::new();
-        // A writer that falls behind stops the requests and the network until it catches up.
-        let room = engine.out_len() < OUT_CAP;
+        // A writer that falls behind stops the requests and the network until it catches up;
+        // so does a store sync that falls behind.
+        let room = engine.out_len() < OUT_CAP && engine.waiting_for_sync() < MAX_WAITING;
+        let synced = syncs.as_ref().map(|s| sel.recv(s));
         let req = room.then(|| sel.recv(requests));
         let net = room.then(|| sel.recv(&smp));
         let job = room.then(|| sel.recv(&jobs));
@@ -43,6 +48,17 @@ fn serve<A: AgentPort>(
             continue;
         };
         let i = op.index();
+        if let (Some(s), Some(syncs)) = (synced, syncs.as_ref())
+            && i == s
+        {
+            let done = op
+                .recv(syncs)
+                .unwrap_or_else(|_| Err("the sync thread ended".into()));
+            if !engine.on_synced(done) {
+                break;
+            }
+            continue;
+        }
         if Some(i) == out {
             // `has_out` above means there is one; the selected send must be completed.
             let Some(e) = engine.pop_out() else { continue };

@@ -27,7 +27,7 @@ pub fn break_ratchet(r: &Rig, mut n: Node, name: &str, conn: ConnId) -> Node {
     let versions = RatchetVersions::new(CURRENT_E2E_VERSION);
     let (fresh, _) = Ratchet::join(versions, &params, PqSupport(false)).unwrap();
     let mut b = Batch::default();
-    b.ratchet(conn, &fresh).unwrap();
+    b.ratchet(conn, &fresh, None).unwrap();
     b.apply(&mut n.store).unwrap();
     n.agent.close();
     drop(n);

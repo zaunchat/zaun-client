@@ -1,7 +1,11 @@
-//! CPU time from `/proc`: the process (user and kernel), each thread name's share, and the relay's.
+//! CPU time and I/O from `/proc`: the process (user and kernel), each thread name's share, its write calls and bytes, and the relay's and the peers' CPU.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+/// The peers' process, when they run in one of their own.
+pub static PEERS_PID: OnceLock<u32> = OnceLock::new();
 
 /// Linux's `USER_HZ`.
 const TICK_US: u64 = 10_000;
@@ -20,10 +24,24 @@ fn read(path: &str) -> (u64, u64) {
     parse(&stat).map_or((0, 0), |(_, u, s)| (u, s))
 }
 
+/// `syscw` (write calls), `wchar` (bytes passed to them) and `write_bytes` (bytes sent to the
+/// block layer, counted at writeback) of `/proc/self/io`.
+fn io() -> (u64, u64, u64) {
+    let text = std::fs::read_to_string("/proc/self/io").unwrap_or_default();
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name)?.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    (field("syscw:"), field("wchar:"), field("write_bytes:"))
+}
+
 pub struct Snapshot {
     user: u64,
     sys: u64,
     relay: u64,
+    peers: u64,
+    io: (u64, u64, u64),
     /// (name, tid) to user and kernel µs; a thread that ended by the next snapshot drops out.
     threads: BTreeMap<(String, u32), (u64, u64)>,
 }
@@ -32,6 +50,10 @@ impl Snapshot {
     pub fn take() -> Self {
         let (user, sys) = read("/proc/self/stat");
         let relay = std::env::var("BENCH_RELAY_PID")
+            .map(|pid| read(&format!("/proc/{pid}/stat")))
+            .map_or(0, |(u, s)| u + s);
+        let peers = PEERS_PID
+            .get()
             .map(|pid| read(&format!("/proc/{pid}/stat")))
             .map_or(0, |(u, s)| u + s);
         let mut threads = BTreeMap::new();
@@ -50,6 +72,8 @@ impl Snapshot {
             user,
             sys,
             relay,
+            peers,
+            io: io(),
             threads,
         }
     }
@@ -66,6 +90,14 @@ pub fn report(what: &str, msgs: usize, wall: Duration, a: &Snapshot, b: &Snapsho
         sys as f64 / 1e6,
         cpu / n,
         (b.relay - a.relay) as f64 / 1e6
+    );
+    let (calls, chars, disk) = (b.io.0 - a.io.0, b.io.1 - a.io.1, b.io.2 - a.io.2);
+    println!(
+        "  io: {:.1} write calls/msg, {:.1} KB written/msg ({:.1} KB to disk); peers cpu {:.3} s",
+        calls as f64 / n,
+        chars as f64 / 1024.0 / n,
+        disk as f64 / 1024.0 / n,
+        (b.peers - a.peers) as f64 / 1e6
     );
     let mut by_name: BTreeMap<&str, (u64, u64, usize)> = BTreeMap::new();
     for ((name, tid), (u, s)) in &b.threads {

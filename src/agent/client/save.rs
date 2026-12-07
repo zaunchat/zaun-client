@@ -19,7 +19,8 @@ impl AgentClient {
     ) -> Result<()> {
         batch.conn(&rec)?;
         if let Some(r) = &ratchet {
-            batch.ratchet(rec.id, r)?;
+            let stored = self.conns.get(&rec.id).and_then(|c| c.ratchet.as_ref());
+            batch.ratchet(rec.id, r, stored)?;
         }
         batch.apply(store)?;
         let c = self

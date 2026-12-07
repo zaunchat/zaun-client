@@ -22,6 +22,12 @@ pub struct RcvQueue {
     /// The sender's key from its confirmation; set once the queue is confirmed.
     pub peer_e2e: Option<PublicKey>,
     pub client_version: Version,
+    /// `server_dh`'s secret with `dh_priv`, which every message's server layer needs, kept
+    /// with the key it came from (the key is set once NEW is answered).
+    pub server_secret: Memo<(PublicKey, DhSecret)>,
+    /// The sender's e2e key's secret with `e2e_priv`, which every message's box needs, kept
+    /// with the key it came from.
+    pub e2e_secret: Memo<(PublicKey, DhSecret)>,
 }
 
 /// The peer's queue we send to.
@@ -42,6 +48,21 @@ pub struct SndQueue {
     pub secret: Memo<DhSecret>,
 }
 
+/// The secret of `key` with `own`, from `memo` when it was worked out for the same key. The
+/// private keys never change in place: a queue with others is a new `RcvQueue`.
+fn keyed(
+    memo: &Memo<(PublicKey, DhSecret)>,
+    key: &PublicKey,
+    own: &PrivateKey,
+) -> Result<DhSecret> {
+    let (k, secret) = memo.get_or(|| Ok::<_, AgentError>((key.clone(), dh(key, own)?)))?;
+    if &k == key {
+        Ok(secret)
+    } else {
+        Ok(dh(key, own)?)
+    }
+}
+
 impl RcvQueue {
     /// The server-to-recipient secret, once the server has answered NEW.
     pub fn server_secret(&self) -> Result<DhSecret> {
@@ -49,7 +70,12 @@ impl RcvQueue {
             .server_dh
             .as_ref()
             .ok_or(AgentError::Prohibited("queue not created"))?;
-        Ok(dh(key, &self.dh_priv)?)
+        keyed(&self.server_secret, key, &self.dh_priv)
+    }
+
+    /// The e2e secret with the sender's key `peer`.
+    pub fn e2e_secret(&self, peer: &PublicKey) -> Result<DhSecret> {
+        keyed(&self.e2e_secret, peer, &self.e2e_priv)
     }
 }
 
@@ -87,6 +113,8 @@ impl Decode for RcvQueue {
             e2e_priv,
             peer_e2e,
             client_version: Version::decode(d)?,
+            server_secret: Memo::default(),
+            e2e_secret: Memo::default(),
         })
     }
 }

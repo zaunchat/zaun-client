@@ -6,73 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### simplex-client (the root crate, still 0.6.0)
-
-`Config` has two new public fields, `keep_received_texts` and `received_texts_per_contact`, so
-code that builds a `Config` literal must set them (`true` and `None` keep today's behaviour).
-
-#### Added
-
-- `Client::connect_new_incognito` (`Request::ConnectNewIncognito`): a new connection through an
-  invitation or an address, by a random name of its own, so whoever answers two such
-  connections (one host's address, dialled twice) cannot tell they are the same user.
-  `Request` has a new variant, so a match that names every variant needs it.
-- `ClientBuilder::keep_received_texts(false)`: what friends send in direct chats other than
-  files (texts, notices, call lines) still arrives as `Event::Message` but is never written to
-  the store, and what was stored before is deleted at `start`. Such an item gets an id no
-  stored item will have, but is not in `history`, cannot be replied to, reacted to or
-  forwarded by id, and does not count as unread; its edits, deletions and reactions are
-  ignored, and one the relay delivers again (after a crash before its acknowledgement) arrives
-  again. File offers are always stored. On by default.
-- `ClientBuilder::received_texts_per_contact(max)`: while those are kept, at most `max` per
-  friend stay. When one more is stored the oldest past the newest `max` are deleted (and
-  uncounted when unread), and `start` trims every friend's chat the same way, without telling
-  the caller. Files and the user's own messages are not counted. No cap by default.
-
-#### Security
-
-- Connecting incognito (`connect_incognito`, `connect_new_incognito`) fails with
-  `RequestFailed` when no random name can be drawn, instead of connecting with the user's own
-  profile.
-- The `ClientBuilder::log` sink no longer gets connection or message ids, contact ids or relay
-  hosts, so a host can pass its lines on to a shared log. The agent's "still sending", "queue
-  has room" and "took its queue" lines, the ratchet-sync lines, a failed file transfer and the
-  relay test lines say "a connection", "a relay" and so on, and the error kind stays. The
-  text of `net::NetError` and of `SmpError::Proxy` names no host or port (their fields still
-  hold them), so neither do the errors and log lines built from them: "cannot connect to the
-  server: …", "through a proxy: …". The tunnel's "tunnels are open" note names no relay, an
-  unexpected group event is logged by its kind, not its contents, and "not a chat relay
-  address" no longer repeats the address.
-
-#### Performance
-
-Sending many messages to many connections, as a host fanning an event out to its members,
-measured with the new `examples/send_bench` (`scripts/send-bench.sh`: one client, N friends
-over a local smp-server, M messages each). At N = 1000, M = 20 on a SQLite store on btrfs, CPU
-per message falls from about 1 750 µs to about 820 µs and throughput rises from about 520 to
-about 1 800 messages/s. Nothing on the wire changes.
-
-- A message header no longer works out the public half of the ratchet key (an X448
-  multiplication, about half of all CPU), and a message's box no longer works out the send
-  queue's e2e secret: both are kept in memory beside their keys (`crypto::Memo`).
-- A queued message is stored as its ratchet step (message key and encrypted header) and its
-  agent message, about 2.5 KB, as 7.1.4 does, instead of the 16 KB sealed body (a 32 KiB row);
-  the body is encrypted and sealed for the send queue at each attempt. A retry carries the same
-  ratchet message in a new box. Rows stored the old way still send as they are; an older
-  build cannot read the new rows, so after a downgrade those messages do not go. A waiting
-  message's plaintext and message key are now in the sealed store until it goes, where only
-  its ciphertext was.
-- The engine loop takes up to 16 more waiting requests and network events into a turn, and the
-  turn's store writes commit as one SQLite transaction (`Store::begin_group`/`end_group`), each
-  write still all or nothing inside it; the turn's commands are sent after the commit. If that
-  commit fails, the turn's commands and events are dropped and the engine stops.
-- WAL checkpoints, which copy the log into the database file and sync both, run on a thread of
-  their own with their own connection, asked every 250 logged pages, instead of stalling the
-  engine's writes every 1000 (rusqlite feature `hooks`). Past 4000 pages the writer copies what
-  the thread has not, so the log starts again; it stays near 16 MiB (24 MB seen under load).
-  Each SQLite store has one more thread and connection.
-- The SMP writer keeps each queue's X25519 authenticator secret for the session instead of a
-  curve multiplication per command.
+The root crate is simplex-client 0.7.0: see [0.7.0] below.
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.7.0)
 
@@ -449,6 +383,207 @@ Built on zaun-host 0.4.0's protocol (zaun-community f92f7fe).
   host accepts the join. A join of a community connected in this run, or whose root key this
   device holds (its owner's), is refused before anything is sent; a root key is never
   removed.
+
+## [0.7.0] - 2026-12-07
+
+This release is breaking:
+
+- **Store format.** A store opened by 0.7.0 cannot be used by 0.6.x again. Every ratchet is
+  stored in two rows from the first start (0.6.x cannot read them), and a queued message is
+  stored as its ratchet step and agent message instead of its sealed body (0.6.x cannot read
+  those either: messages still queued would not be sent). 0.7.0 reads everything 0.6.x
+  stored.
+- **API.** New variants in `types::Request` (`UploadFile`, `SendUploaded`, `DeleteUpload`,
+  `SendDataBatch`, `ConnectNew`, `ConnectNewIncognito`, `StreamFile`) and `types::Event`
+  (`Upload`), so a match that names every variant needs them; new public fields in
+  `types::Config` (`keep_received_texts`, `received_texts_per_contact`),
+  `agent::client::AgentEvent::End` (`resubscribing`) and `agent::records::{RcvQueue,
+  SndQueue}` (the secrets kept in memory), so code that builds them as literals must set
+  them. Lower-level types changed too: `agent::records::Batch::ratchet` takes the ratchet
+  last stored, `agent::records::PendingSend::body` is a `SendBody`, and the engine's file
+  jobs and transfer results have new variants for shared uploads and streams.
+- **Texts.** `net::NetError` and `SmpError::Proxy` no longer name the host or port in their
+  `Display`.
+
+### Security
+
+- No SEND or ACK leaves before the store state it used (the ratchet step, the queued message,
+  the received message) is on disk. With `synchronous = NORMAL` SQLite synced its log only at
+  checkpoints, so a power loss or OS crash could take back commits whose commands had already
+  gone, and a ratchet could use a message key twice. A thread of its own (`store-sync`) now
+  syncs the log (`fdatasync`) after commits, as many engine turns per sync as committed
+  meanwhile, and a turn's commands wait until a sync covers its commit; the engine goes on
+  meanwhile, and stops taking work while 256 turns wait. A failed sync is not retried: what
+  waits is dropped and the engine stops, and a restart sends again from the store. Closing
+  waits up to 5 s for the last sync. `synchronous = FULL` gives the same guarantee but syncs
+  inside every commit on the engine thread. Measured with `send_bench` on btrfs (an
+  `fdatasync` about 10 ms), back-to-back pairs against no sync: a fan-out to 500 offline
+  friends 2 470 -> 2 240 messages/s here and 90 with FULL; a fan-out of texts to 100 online
+  friends 545 -> 580 (FULL 58); ping-pong 463 -> 425 (FULL 280). Events still reach the application
+  before their state is on disk; a store in memory (WebAssembly) has no log to sync.
+- `curve25519-dalek` is 5.1.0 (RUSTSEC-2026-0620). The advisory is about its AVX-512 backend,
+  which these builds never turn on, but `cargo deny` refuses the old version. The lockfile
+  also moves `pin-project-lite` from the yanked 0.2.17 to 0.2.19.
+- CI and release workflows pin every action by commit, check out without persisted
+  credentials, run with read-only `contents` permission, and install `cargo-deny` through
+  `taiki-e/install-action`; Dependabot waits 7 days before proposing a new release.
+- Connecting incognito (`connect_incognito`, `connect_new_incognito`) fails with
+  `RequestFailed` when no random name can be drawn, instead of connecting with the user's own
+  profile.
+- The `ClientBuilder::log` sink no longer gets connection or message ids, contact ids or relay
+  hosts, so an application can pass its lines on to a shared log. The agent's "still
+  sending", "queue has room" and "took its queue" lines, the ratchet-sync lines, a failed file
+  transfer and the relay test lines say "a connection", "a relay" and so on, and the error
+  kind stays. The text of `net::NetError` and of `SmpError::Proxy` names no host or port
+  (their fields still hold them), so neither do the errors and log lines built from them:
+  "cannot connect to the server: …", "through a proxy: …". The tunnel's "tunnels are open"
+  note names no relay, an unexpected group event is logged by its kind, not its contents, and
+  "not a chat relay address" no longer repeats the address.
+
+### Added
+
+- A file put up once and sent to many friends: `Client::upload_file(name, path)`
+  (`Request::UploadFile`) puts a file from the data folder on the XFTP servers under the
+  caller's name, told as `Event::Upload { name, state: UploadState }`;
+  `Client::send_uploaded(chat, name, caption)` (`Request::SendUploaded`) sends it to a friend
+  as an ordinary file message with a recipient description of its own, adding recipients on
+  the servers with `FADD` when the spare ones run out, so the bytes go up once;
+  `Client::delete_upload` (`Request::DeleteUpload`) takes it off the servers. An upload that
+  failed, expires within two hours, was another file or that a restart cut short is made
+  again. **Breaking:** new variants in `Request` and `Event`, and the new
+  `types::model::UploadState`.
+- WebAssembly: a Rust layer built into the same module can work with the client without a JS
+  round trip (`wasm::Heard`, `wasm::Listener`): `Client::listen` hears the runtime's events
+  in order, `send` injects a `Request`, `known_friend` reads the roster, `kv_get`/`kv_put`/
+  `kv_delete`/`kv_keys` keep the layer's own rows in the sealed store under a namespace, and
+  `files_put`/`files_take`/`files_with` use the runtime's file memory.
+- Feature `embedded-js`: the JS class is `SimplexClient` instead of `Client`, for a module
+  that embeds this client and exports a `Client` of its own.
+- `Client::send_data_batch(friend, tag, items, fallback_text)` (`Request::SendDataBatch`):
+  several application-data messages to one contact, in order, packed into one chat JSON batch
+  while it fits the PQ message size uncompressed, so they take as few SimpleX messages as fit.
+  **Breaking:** a new `Request` variant.
+- `Client::connect_new(link)` (`Request::ConnectNew`): a new connection through an invitation
+  or an address even when the user is connected through that link already (`connect` only
+  reads that one back), for apps that keep one connection per purpose. **Breaking:** a new
+  `Request` variant.
+- A received file read while it downloads (WebAssembly): `Request::StreamFile { chat, item }`
+  is `ReceiveFile` with a random-access reader, `engine::FileStream` from
+  `wasm::Client::file_stream(chat, item)`. Only the chunks a read needs are fetched (chunk 0
+  first for the length and header, then the read's chunk, a few ahead, then the rest in order
+  for the whole-file checks). Every chunk's SHA-256 from the file description is checked
+  before any of its bytes is used, and decrypted at its offset (`crypto::sb_xor_at`, the
+  secretbox keystream at any offset). The SHA-512, the Poly1305 tag and the declared length
+  are checked in order as chunks arrive; a stream can also hold a promised size and SHA3-256
+  (`MemStream::expect`, `FileStream::expect`), and a mismatch fails every read. The sans-I/O
+  reader is `xftp::MemStream` with `xftp::{Checked, Failure}`. The threads build has no
+  stream transfer layer: `StreamFile` fails there with "not available in this build".
+  **Breaking:** a new `Request` variant.
+- `Client::connect_new_incognito` (`Request::ConnectNewIncognito`): a new connection through an
+  invitation or an address, by a random name of its own, so whoever answers two such
+  connections (one address, dialled twice) cannot tell they are the same user.
+  **Breaking:** a new `Request` variant.
+- `ClientBuilder::keep_received_texts(false)`: what friends send in direct chats other than
+  files (texts, notices, call lines) still arrives as `Event::Message` but is never written to
+  the store, and what was stored before is deleted at `start`. Such an item gets an id no
+  stored item will have, but is not in `history`, cannot be replied to, reacted to or
+  forwarded by id, and does not count as unread; its edits, deletions and reactions are
+  ignored, and one the relay delivers again (after a crash before its acknowledgement) arrives
+  again. File offers are always stored. On by default.
+- `ClientBuilder::received_texts_per_contact(max)`: while those are kept, at most `max` per
+  friend stay. When one more is stored the oldest past the newest `max` are deleted (and
+  uncounted when unread), with a deleted file message's file record and local copy, and
+  `start` trims every friend's chat the same way, without telling the caller. Files and the
+  user's own messages are not counted. No cap by default. **Breaking:** `Config` has the two
+  new public fields `keep_received_texts` and `received_texts_per_contact`, so code that
+  builds a `Config` literal must set them (`true` and `None` keep the old behaviour).
+
+### Changed
+
+- Application data (`send_data` and the like) is acknowledged without a SimpleX delivery
+  receipt: such messages make no chat item, so the receipt marked nothing yet doubled the
+  messages on each connection. Ordinary messages keep theirs.
+- Fewer round trips over slow relays. The commands one engine turn makes go out in one
+  transport block, so a reply is not held back behind another's unacknowledged ACK (a relay
+  without `TCP_NODELAY`), and never two on the same queue in one block, since a relay runs a
+  block's commands last-first. SENDs go on a second connection to the relay once it is up
+  (one queue's messages still go one at a time, so nothing is reordered); its up and down
+  events do not touch subscriptions. The client opens its own relay at start.
+- Joining: a join through a short address link creates its reply queue while the link is
+  read (and deletes it if the link fails or the join is deleted); joining an invitation makes
+  the reply queue beside `SKEY`. An address request's ACK waits, at most 2 s, for the answer
+  and leaves with it; a request delivered again while its ACK is held is told once.
+- New queues and proxies go on a relay of another operator, then another host, at random, as
+  simplexmq's `getNextServer` does; two relays per operator are opened ahead.
+
+### Fixed
+
+- A receive queue no longer stays unsubscribed while its relay session stays up, where nothing
+  reached the client on it until the session dropped. A SUB that failed with a temporary error
+  (a slow relay's timeout) is sent again after 5 s, doubling to 60 s, instead of only on the
+  next `Up`. An `END` on the current session is answered with a new SUB, up to 3 times in 10
+  minutes, then again after 10 minutes: one way to get an `END` after an outage (not
+  confirmed) is that the relay runs this client's own late SUB from a connection the client
+  had already given up on. **Breaking:** `AgentEvent::End` has a new field, `resubscribing`.
+
+### Performance
+
+Sending many messages to many connections, as a host fanning an event out to its members,
+measured with the new `examples/send_bench` (`scripts/send-bench.sh`: one client, N friends
+over a local smp-server, M messages each). At N = 1000, M = 20 on a SQLite store on btrfs, CPU
+per message falls from about 1 750 µs to about 820 µs and throughput rises from about 520 to
+about 1 800 messages/s. With the friends online (`BENCH_MODE=online`: fan-outs both ways
+and ping-pong rounds where every message is a PQ ratchet step), the last three changes
+below take ping-pong from about 150 to 400 messages/s and cut the bytes written per message
+received by a third. Nothing on the wire changes.
+
+- A message header no longer works out the public half of the ratchet key (an X448
+  multiplication, about half of all CPU), and a message's box no longer works out the send
+  queue's e2e secret: both are kept in memory beside their keys (`crypto::Memo`).
+- A queued message is stored as its ratchet step (message key and encrypted header) and its
+  agent message, about 2.5 KB, as 7.1.4 does, instead of the 16 KB sealed body (a 32 KiB row);
+  the body is encrypted and sealed for the send queue at each attempt. A retry carries the same
+  ratchet message in a new box. Rows stored the old way still send as they are. **Breaking
+  (store format):** an older build cannot read the new rows, so after a downgrade the messages
+  still queued are not sent. A waiting message's plaintext and message key are now in the
+  sealed store until it goes, where only its ciphertext was.
+- The engine loop takes up to 16 more waiting requests and network events into a turn, and the
+  turn's store writes commit as one SQLite transaction (`Store::begin_group`/`end_group`), each
+  write still all or nothing inside it; the turn's commands are sent after the commit, so none
+  leaves before the state it moved on is stored. If that commit fails, the turn's commands and
+  events are dropped and the engine stops; a restart goes on from the store.
+- WAL checkpoints, which copy the log into the database file and sync both, run on a thread of
+  their own with their own connection, asked every 250 logged pages, instead of stalling the
+  engine's writes every 1000 (rusqlite feature `hooks`). Past 4000 pages the writer copies what
+  the thread has not, so the log starts again; it stays near 16 MiB (24 MB seen under load).
+  Each SQLite store has one more thread and connection.
+- The SMP writer keeps each queue's X25519 authenticator secret for the session instead of a
+  curve multiplication per command.
+- Receiving no longer works out the receive queue's two X25519 secrets (the relay's layer and
+  the sender's box) for every message: they are kept in memory beside the queue's keys, as the
+  send side's are, and worked out again if a key is set anew. With 100 friends sending data to
+  one client, the engine thread's CPU per received message falls from about 370 to 255 µs and
+  the process's from about 600 to 490 µs.
+- sntrup761 key pairs, which every PQ ratchet step needs and which take about 10 ms each on a
+  build without AVX2, are made ahead on threads of their own (`ratchet-kem`: a quarter of the
+  cores, 1 to 4, two pairs waiting per thread, idle once those are made) instead of on the
+  engine thread; a step that finds none ready makes its own. With 100 friends answering
+  every message (a ratchet step per message), one client goes from about 150 to 405 messages/s
+  and its engine thread from about 6 100 to 1 950 µs per message; the same work moves to the
+  `ratchet-kem` threads, so the process's CPU per message stays about the same. A fan-out of
+  texts whose receipts come back goes from about 215 to 490-555 messages/s. In WebAssembly
+  the pairs are still made on the spot. Building with AVX2 (`-C target-cpu=x86-64-v3` or
+  `-C target-feature=+avx2`) makes the sntrup761 crate's key generation about 10 times faster
+  and decapsulation about 13 times faster, with the same keys from the same seeds.
+- A connection's ratchet is stored in two rows: the part every message changes (chain keys,
+  counters, skipped keys; about 400 bytes) and the associated data and KEM state (about 5 KB),
+  which only a ratchet step changes and which is now written only then. Before, every message
+  sent or received rewrote the whole ratchet, an 8 KiB sealed row. Both rows of a change are
+  written in the same transaction as the rest of it. With 100 friends, the bytes written per
+  message fall by about 18% for a fan-out and by about 33% for messages received, and the
+  engine thread's CPU per message by about 5-10%. **Breaking (store format):** a ratchet
+  stored in one row (by 0.6.x) is stored in two rows when the store is opened, and 0.6.x
+  cannot read the new rows: a store opened by 0.7.0 cannot be used by 0.6.x.
 
 ## [0.6.0] - 2026-11-26
 
@@ -1009,7 +1144,8 @@ These additions are breaking: new variants in public enums and a new field on a 
 - A group member's chat version range follows each JSON message they send, not only the
   handshake (`updateMemberChatVRange`).
 
-[Unreleased]: https://github.com/abdulrahman1s/simplex-client/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/abdulrahman1s/simplex-client/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/abdulrahman1s/simplex-client/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdulrahman1s/simplex-client/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/abdulrahman1s/simplex-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/abdulrahman1s/simplex-client/compare/v0.3.0...v0.4.0

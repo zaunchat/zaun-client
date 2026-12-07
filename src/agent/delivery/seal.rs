@@ -64,7 +64,7 @@ pub fn open(rq: &RcvQueue, body: &[u8]) -> Result<Opened> {
         (None, Some(k)) => (k.clone(), HeaderKey::First(k)),
         (None, None) => return Err(AgentError::Prohibited("message before confirmation")),
     };
-    let plain = cb_decrypt(&dh(&peer, &rq.e2e_priv)?, &env.nonce, &env.enc_body)?;
+    let plain = cb_decrypt(&rq.e2e_secret(&peer)?, &env.nonce, &env.enc_body)?;
     let msg = ClientMessage::from_bytes(&plain)?;
     if msg.header != PrivHeader::Empty {
         return Err(AgentError::Prohibited(

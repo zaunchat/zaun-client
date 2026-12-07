@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 use super::error::{Error, Result};
 use crate::engine::agent_port::AgentPort;
 use crate::engine::clock::Clock;
+use crate::engine::durable::Durable;
 use crate::engine::log::Log;
 use crate::engine::machine::Engine;
 use crate::store::Store;
@@ -108,6 +109,10 @@ where
     let (agent, smp) = agent(config, log);
     let mut engine = Engine::new(store, agent, clock, log.clone());
     engine.start(config)?;
+    // After the start, whose reads made SQLite open the log; its writes are synced first.
+    if let Some(wal) = engine.store.log_file() {
+        engine.durable = Some(Durable::for_log(&wal)?);
+    }
     Ok((engine, smp, lock))
 }
 

@@ -1,7 +1,7 @@
 //! One SMP connection per server, opened when a queue first needs it and closed when no connection uses the server; and beside it, once this client sends there, one for its SENDs.
 //!
 //! A relay writes each answer as it is ready, without `TCP_NODELAY`, so a small answer written while an earlier one on the same connection is unacknowledged waits a round trip. With SENDs and their OKs on a connection of their own, a message delivered to this client (MSG) or the OK of its ACK never waits behind a SEND's OK, nor the other way round. A SEND uses that connection only while it is up, else the main one; one queue's messages go one at a time (each waits for its OK), so switching cannot reorder them.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
@@ -11,8 +11,8 @@ use crate::smp::{
     SmpServer,
 };
 
-/// A server and whether it is its SEND connection.
-type Lane = (SmpServer, bool);
+/// A command waiting to go: its server, whether on the SEND connection, and its reply tag.
+pub(super) type Held = (SmpServer, bool, Request, u64);
 
 pub(crate) struct Servers {
     /// Eviction: `retain` closes the servers no stored queue names.
@@ -20,14 +20,18 @@ pub(crate) struct Servers {
     connector: Arc<dyn Connector>,
     clock: Arc<dyn Clock>,
     cfg: ConnConfig,
-    events: Sender<SmpEvent>,
+    pub(super) events: Sender<SmpEvent>,
     /// The SEND connection to each server this client sent to. Its answers reach `events`; its
     /// `Up`, `Down` and failed connects do not, since subscriptions live on the main one.
     /// Eviction: as `slots`.
     send_slots: HashMap<SmpServer, SmpConnection>,
     /// While corked, commands wait here and `flush` hands each server's over as one batch, so the
     /// commands of one engine turn share a block. Eviction: emptied by every `flush`.
-    corked: Option<Vec<(SmpServer, bool, Request, u64)>>,
+    pub(super) corked: Option<Vec<Held>>,
+    /// Committed turns' commands, by turn, until a sync of the store's log covers the commit
+    /// (`sealed.rs`). Eviction: `release` sends them in order and `discard` drops them; the
+    /// engine stops taking work while too many turns wait (`engine::durable::MAX_WAITING`).
+    pub(super) sealed: VecDeque<(u64, Vec<Held>)>,
 }
 
 impl Servers {
@@ -45,6 +49,7 @@ impl Servers {
             events,
             send_slots: HashMap::new(),
             corked: None,
+            sealed: VecDeque::new(),
         }
     }
 
@@ -92,7 +97,7 @@ impl Servers {
         false
     }
 
-    fn lane(&self, server: &SmpServer, send_lane: bool) -> Option<&SmpConnection> {
+    pub(super) fn lane(&self, server: &SmpServer, send_lane: bool) -> Option<&SmpConnection> {
         if send_lane {
             self.send_slots.get(server)
         } else {
@@ -147,45 +152,17 @@ impl Servers {
         self.corked.get_or_insert_with(Vec::new);
     }
 
-    /// Drops what was held; the engine stops after this, so nobody waits for the answers.
+    /// Drops what was held and sealed; the engine stops after this, so nobody waits for the
+    /// answers.
     pub(crate) fn discard(&mut self) {
         self.corked = None;
+        self.sealed.clear();
     }
 
-    /// Sends what was held, one batch per server in the order queued. A batch the connection no
-    /// longer takes is answered with the error, as a refused `send_tagged` would have been later.
+    /// Sends what was held, one batch per server in the order queued.
     pub(crate) fn flush(&mut self) {
-        let Some(held) = self.corked.take() else {
-            return;
-        };
-        let mut by_server: Vec<(Lane, Vec<(Request, u64)>)> = Vec::new();
-        for (server, lane, request, tag) in held {
-            let key = (server, lane);
-            match by_server.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, list)) => list.push((request, tag)),
-                None => by_server.push((key, vec![(request, tag)])),
-            }
-        }
-        for ((server, lane), list) in by_server {
-            let tags: Vec<u64> = list.iter().map(|(_, t)| *t).collect();
-            let mut list = list.into_iter();
-            let Some(first) = list.next() else { continue };
-            let sent = match self.lane(&server, lane) {
-                Some(c) => c.send_tagged_batch(first, list.collect()),
-                None => Err(SmpError::Closed),
-            };
-            if let Err(e) = sent {
-                let server = Arc::new(server);
-                for tag in tags {
-                    let _ = self.events.send(SmpEvent {
-                        server: Arc::clone(&server),
-                        kind: SmpEventKind::Reply {
-                            tag,
-                            answer: Err(e.clone()),
-                        },
-                    });
-                }
-            }
+        if let Some(held) = self.corked.take() {
+            self.send_held(held);
         }
     }
 

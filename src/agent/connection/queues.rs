@@ -28,6 +28,8 @@ pub(crate) fn new_rcv_queue(server: SmpServer) -> Result<RcvQueue> {
         e2e_priv: x25519()?,
         peer_e2e: None,
         client_version: CURRENT_CLIENT,
+        server_secret: Memo::default(),
+        e2e_secret: Memo::default(),
     })
 }
 

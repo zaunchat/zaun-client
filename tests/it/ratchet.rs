@@ -9,6 +9,7 @@ mod persist;
 mod pq_switch;
 mod resync;
 mod sizes;
+mod split;
 mod support;
 mod ts_reference;
 mod two_phase;

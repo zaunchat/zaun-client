@@ -193,7 +193,15 @@ pub trait AgentPort {
     fn cork(&mut self) {}
     /// Sends what `cork` held.
     fn flush(&mut self) {}
-    /// Drops what `cork` held, unsent.
+    /// Sets what `cork` held aside as turn `turn`'s, to go when `release` reaches it.
+    fn seal(&mut self, turn: u64) {
+        let _ = turn;
+    }
+    /// Sends what `seal` set aside for every turn up to `upto`, oldest first.
+    fn release(&mut self, upto: u64) {
+        let _ = upto;
+    }
+    /// Drops what `cork` held and `seal` set aside, unsent.
     fn discard(&mut self) {}
     /// Closes the network; what the agent stored stays.
     fn close(&mut self);

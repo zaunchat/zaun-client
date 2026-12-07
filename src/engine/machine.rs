@@ -53,6 +53,9 @@ pub struct Engine<A: AgentPort> {
     out: VecDeque<Event>,
     /// How many events were waiting when the turn began (`turn.rs`).
     pub(crate) turn_out: usize,
+    /// Syncs the store's log before a turn's commands go (`durable.rs`); none without a log.
+    #[cfg(feature = "native")]
+    pub durable: Option<super::durable::Durable>,
 }
 
 impl<A: AgentPort> Engine<A> {
@@ -74,6 +77,8 @@ impl<A: AgentPort> Engine<A> {
             received_cap: None,
             out: VecDeque::new(),
             turn_out: 0,
+            #[cfg(feature = "native")]
+            durable: None,
         }
     }
 

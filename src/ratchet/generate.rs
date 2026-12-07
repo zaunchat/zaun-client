@@ -1,6 +1,7 @@
 //! Fresh handshake params: the private halves kept until the reply, and the public halves sent (Ratchet.hs `generateE2EParams`, `generateRcvE2EParams`, `generateSndE2EParams`, `mkRcvE2ERatchetParams`).
 use super::error::{RatchetError, Result};
-use super::kem::{KemCiphertext, KemKeyPair, KemSharedSecret, kem_encapsulate, kem_keypair};
+use super::kem::{KemCiphertext, KemKeyPair, KemSharedSecret, kem_encapsulate};
+use super::kem_ahead::kem_keypair;
 use super::kem_params::{KemParams, UseKem};
 use super::params::{E2eParams, RcvParams};
 use super::pq::PqSupport;

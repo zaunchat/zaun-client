@@ -10,6 +10,7 @@ mod header;
 mod init;
 mod kdf;
 mod kem;
+mod kem_ahead;
 mod kem_params;
 mod kem_state;
 mod key;
@@ -21,6 +22,7 @@ mod resync;
 mod skipped;
 mod state;
 mod step;
+mod stored;
 mod uri;
 mod version;
 mod x3dh;
@@ -33,8 +35,9 @@ pub use header::MsgHeader;
 pub use kdf::MessageKey;
 pub use kem::{
     KEM_CIPHERTEXT_LEN, KEM_PUBLIC_KEY_LEN, KemCiphertext, KemKeyPair, KemPublicKey, KemSecretKey,
-    KemSharedSecret, kem_decapsulate, kem_encapsulate, kem_keypair,
+    KemSharedSecret, kem_decapsulate, kem_encapsulate,
 };
+pub use kem_ahead::kem_keypair;
 pub use kem_params::{KemParams, UseKem, reply_kem};
 pub use kem_state::{KemAccepted, RatchetKem};
 pub use key::Key32;

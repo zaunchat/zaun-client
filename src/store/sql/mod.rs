@@ -1,6 +1,8 @@
 //! The SQLite backend: the store as a file, through rusqlite.
 
 mod checkpoint;
+#[cfg(test)]
+mod commit_switch;
 mod db;
 mod dump;
 mod group;

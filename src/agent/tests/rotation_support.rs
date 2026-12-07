@@ -8,7 +8,7 @@ use crate::agent::records::RcvQueue;
 use crate::agent::rotation::{Step, Switch};
 use crate::agent::testing::{FakeSmp, Node, new_queue, pump};
 use crate::agent::version::CURRENT_CLIENT;
-use crate::crypto::{Alg, KeyPair, random_vec};
+use crate::crypto::{Alg, KeyPair, Memo, random_vec};
 use crate::encoding::Version;
 use crate::smp::SmpServer;
 
@@ -45,6 +45,8 @@ pub fn create_queue_on(r: &Rig, server: SmpServer) -> RcvQueue {
         e2e_priv: e2e.private,
         peer_e2e: None,
         client_version: CURRENT_CLIENT,
+        server_secret: Memo::default(),
+        e2e_secret: Memo::default(),
     };
     let mut i = r.smp.lock();
     i.queues.by_snd.insert(snd_id, q.rcv_id.clone());

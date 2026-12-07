@@ -16,6 +16,8 @@ mod ids;
 mod ops;
 mod save;
 #[cfg(feature = "native")]
+mod sealed;
+#[cfg(feature = "native")]
 mod servers;
 mod temporary;
 #[cfg(not(feature = "native"))]

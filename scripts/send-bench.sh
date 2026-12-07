@@ -6,8 +6,10 @@
 #   SMP_SERVER_BIN=/path/to/smp-server scripts/send-bench.sh [N] [M] [-- wrapper...]
 #
 # N friends (default 100), M messages to each (default 10; keep M under the relay's queue
-# quota of 128, as the friends are offline while the host sends). BENCH_BIN overrides the
-# binary; words after `--` wrap it (for example `perf record -g`).
+# quota of 128, as the friends are offline while the host sends). BENCH_MODE=online keeps the
+# friends online in a process of their own and times fan-outs both ways and ping-pong rounds.
+# BENCH_BIN overrides the binary; words after `--` wrap it (for example `perf record -g`; the
+# host prints its pid, as the friends' process runs the same binary).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +22,7 @@ M=${2:-10}
 shift $(( $# < 2 ? $# : 2 ))
 [ "${1:-}" = "--" ] && shift
 BIN=${BENCH_BIN:-${CARGO_TARGET_DIR:-target}/release/examples/send_bench}
-SMP=${SMP_SERVER_BIN:?set SMP_SERVER_BIN (see zaun-community scripts/local-smp/download.sh)}
+SMP=${SMP_SERVER_BIN:?set SMP_SERVER_BIN to an official smp-server binary}
 
 ip link set lo up
 dir=$(mktemp -d)

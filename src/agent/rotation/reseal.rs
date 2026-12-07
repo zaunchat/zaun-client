@@ -41,6 +41,8 @@ mod tests {
             e2e_priv: peer.private,
             peer_e2e: Some(ours.public),
             client_version: Version(4),
+            server_secret: Memo::default(),
+            e2e_secret: Memo::default(),
         };
         let sq = SndQueue {
             server,

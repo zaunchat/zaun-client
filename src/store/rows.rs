@@ -57,4 +57,9 @@ pub(super) trait Rows: Send {
     fn memory(&mut self) -> Option<&mut Memory> {
         None
     }
+
+    /// The write-ahead log whose sync makes the commits so far durable; none without one.
+    fn log_file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }

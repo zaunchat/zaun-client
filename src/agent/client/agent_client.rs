@@ -142,7 +142,23 @@ impl AgentClient {
         self.servers.flush();
     }
 
-    /// Drops what `cork` held, unsent.
+    /// Moves what `cork` held aside as turn `turn`'s, until `release` sends it.
+    pub fn seal(&mut self, turn: u64) {
+        #[cfg(feature = "native")]
+        self.servers.seal(turn);
+        #[cfg(not(feature = "native"))]
+        let _ = turn;
+    }
+
+    /// Sends what `seal` set aside for every turn up to `upto`, in order.
+    pub fn release(&mut self, upto: u64) {
+        #[cfg(feature = "native")]
+        self.servers.release(upto);
+        #[cfg(not(feature = "native"))]
+        let _ = upto;
+    }
+
+    /// Drops what `cork` held and `seal` set aside, unsent.
     pub fn discard(&mut self) {
         #[cfg(feature = "native")]
         self.servers.discard();

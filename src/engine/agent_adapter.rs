@@ -259,6 +259,14 @@ impl AgentPort for NativeAgent {
         self.client.flush();
     }
 
+    fn seal(&mut self, turn: u64) {
+        self.client.seal(turn);
+    }
+
+    fn release(&mut self, upto: u64) {
+        self.client.release(upto);
+    }
+
     fn discard(&mut self) {
         self.client.discard();
     }

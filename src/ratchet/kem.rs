@@ -51,8 +51,8 @@ kem_bytes!(KemSecretKey, DecapsulationKey, "secret key size");
 kem_bytes!(KemCiphertext, Ciphertext, "ciphertext size");
 kem_bytes!(KemSharedSecret, SharedSecret, "shared secret size");
 
-/// `sntrup761Keypair`.
-pub fn kem_keypair() -> Result<KemKeyPair> {
+/// `sntrup761Keypair`, made now; `kem_ahead::kem_keypair` takes one made ahead.
+pub(super) fn make_keypair() -> Result<KemKeyPair> {
     let seed = Zeroizing::new(random_array::<32>()?);
     let (public, secret) = sntrup761::generate_key_from_seed(*seed);
     Ok(KemKeyPair {

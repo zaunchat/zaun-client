@@ -139,6 +139,10 @@ impl Rows for Db {
         super::dump::counters(self)
     }
 
+    fn log_file(&self) -> Option<std::path::PathBuf> {
+        self.conn.path().map(|p| format!("{p}-wal").into())
+    }
+
     fn dump(&mut self) -> Result<Tables, StoreError> {
         super::dump::dump(self)
     }

@@ -11,6 +11,8 @@ mod channels;
 mod chats;
 pub mod clock;
 mod data;
+#[cfg(feature = "native")]
+pub mod durable;
 pub mod error;
 pub(crate) mod files;
 mod groups;

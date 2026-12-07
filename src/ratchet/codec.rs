@@ -11,7 +11,7 @@ const FORMAT: u8 = 1;
 /// What a stored ratchet takes besides its skipped keys, at most; the KEM keys are most of it.
 const STORED_BASE: usize = 8192;
 /// One skipped key: header key, number, message key and IV.
-const STORED_SKIPPED: usize = 32 + 4 + 32 + 16;
+pub(super) const STORED_SKIPPED: usize = 32 + 4 + 32 + 16;
 
 impl Ratchet {
     /// The stored form, in a buffer sized up front and wiped on drop: growing a buffer would

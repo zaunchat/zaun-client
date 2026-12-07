@@ -42,13 +42,14 @@ impl AgentClient {
         smp_msg_id: &[u8],
         body: &[u8],
     ) -> Result<Handled> {
-        let rq = self
-            .conn(id)?
-            .rec
-            .rcv
-            .clone()
-            .ok_or(AgentError::Prohibited("no queue"))?;
-        let (ts, body) = match decrypt_message(&rq.server_secret()?, smp_msg_id, body)? {
+        let own = (self.conn(id)?.rec.rcv.as_ref()).ok_or(AgentError::Prohibited("no queue"))?;
+        // Worked out on the connection's own queue, not a copy, so the secrets stay with it.
+        let server = own.server_secret()?;
+        if let Some(peer) = &own.peer_e2e {
+            own.e2e_secret(peer)?;
+        }
+        let rq = own.clone();
+        let (ts, body) = match decrypt_message(&server, smp_msg_id, body)? {
             RcvMsg::Quota { .. } => {
                 self.on_quota_notice(store, id)?;
                 return Ok(Handled::Ack);

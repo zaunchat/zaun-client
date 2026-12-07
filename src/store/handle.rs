@@ -52,6 +52,13 @@ impl Store {
         self.rows.group(false)
     }
 
+    /// The SQLite store's write-ahead log: synced, it makes every commit so far durable
+    /// (`synchronous = NORMAL` does not sync at each commit). None for a store in memory.
+    #[must_use]
+    pub fn log_file(&self) -> Option<std::path::PathBuf> {
+        self.rows.log_file()
+    }
+
     /// How many writes have been committed since the store was opened.
     #[must_use]
     pub fn revision(&self) -> u64 {

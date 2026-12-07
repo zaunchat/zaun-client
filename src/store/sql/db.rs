@@ -36,7 +36,10 @@ impl Db {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         // As simplexmq: deleted rows are overwritten, not left in free pages. foreign_keys is
-        // what the sqlx connection had; no table declares one today.
+        // what the sqlx connection had; no table declares one today. synchronous NORMAL does
+        // not sync the log at each commit: the engine's own thread does (`engine/durable.rs`),
+        // and a turn's commands go out only once the log holding its commit is on disk, so many
+        // turns share one sync and the engine never waits for it.
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;

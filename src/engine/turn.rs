@@ -14,8 +14,9 @@ impl<A: AgentPort> Engine<A> {
         }
     }
 
-    /// Commits the turn's writes, then sends its commands, so no command leaves before the
-    /// state it moved on (a ratchet step, a queued message) is stored. False when the commit
+    /// Commits the turn's writes, then hands its commands over, so no command leaves before the
+    /// state it moved on (a ratchet step, a queued message) is stored; with a log to sync, not
+    /// before that state is on disk either (`durable.rs`). False when the commit
     /// failed: what the turn changed in memory is then ahead of the store, so its commands
     /// and the events it put out are dropped, and the engine must stop; a restart goes on
     /// from the store.
@@ -23,6 +24,9 @@ impl<A: AgentPort> Engine<A> {
     pub fn end_turn(&mut self) -> bool {
         match self.store.end_group() {
             Ok(()) => {
+                #[cfg(feature = "native")]
+                self.after_commit();
+                #[cfg(not(feature = "native"))]
                 self.agent.flush();
                 true
             }

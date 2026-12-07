@@ -20,7 +20,7 @@ impl AgentClient {
             let Some(rec) = records::load::<ConnRecord>(store, &records::conn_key(id))? else {
                 continue;
             };
-            let ratchet = records::load(store, &records::ratchet_key(id))?;
+            let ratchet = records::load_ratchet(store, id)?;
             let mut c = Conn::new(rec, ratchet);
             c.sends = VecDeque::from(records::pending_ids(store, id)?);
             c.deleting = store
