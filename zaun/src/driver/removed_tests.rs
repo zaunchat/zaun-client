@@ -41,6 +41,7 @@ pub(super) fn driver(client: &crate::Client, store: &Path) -> (Driver, Receiver<
         pins: crate::pins::Book::default(),
         voice: crate::voice::Routes::default(),
         stats: std::sync::Arc::default(),
+        outbox: std::sync::Arc::default(),
     };
     let (out, events) = unbounded();
     let d = Driver::new(

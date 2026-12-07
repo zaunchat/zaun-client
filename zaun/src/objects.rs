@@ -498,15 +498,20 @@ impl Channel {
     /// [`pending`](PendingMessage::pending) number. Text posts keep their order; a post
     /// with files uploads them first and may land after text sent later.
     ///
+    /// A text post goes through the outbox ([`Client::outbox`](crate::Client::outbox)): it is
+    /// stored before it leaves, waits while the community is not connected, survives a
+    /// restart of the app, and is sent again with the same request id until the host answers,
+    /// so it is posted once. One the host refuses for good stays there, failed, until it is
+    /// retried or discarded.
+    ///
     /// # Errors
     /// What [`send`](Self::send) refuses before anything leaves (a broken embed, too many
     /// files, a host without embeds), not yet a member, or the client stopped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn send_pending(&self, options: impl Into<MessageOptions>) -> Result<PendingMessage> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let o = options.into();
         let author = self.community.my_id().ok_or(Error::UnknownCommunity)?;
-        let pending = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pending = crate::outbox::new_pending();
         let shown = PendingMessage {
             pending,
             channel: self.clone(),

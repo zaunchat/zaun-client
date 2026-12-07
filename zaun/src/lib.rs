@@ -64,6 +64,7 @@ mod message_mentions;
 mod named;
 #[cfg(not(target_arch = "wasm32"))]
 mod objects;
+mod outbox;
 mod owner;
 mod perms;
 mod pins;
@@ -118,6 +119,7 @@ pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
 pub use objects::{
     Attachment, Channel, Community, Member, Message, PartialMessage, PendingMessage, Role,
 };
+pub use outbox::{OutboxEntry, OutboxState};
 pub use owner::RecoveryStatus;
 pub use presence::Presence;
 #[cfg(target_arch = "wasm32")]

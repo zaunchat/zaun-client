@@ -163,12 +163,18 @@ impl Client {
             let body: message::Send = serde_json::from_value(body_of(&o, &embeds, &[])?)
                 .map_err(|e| Error::Protocol(format!("message.send: {e}")))?;
             post.embeds = embeds;
-            let send: crate::driver::SendFn =
-                Box::new(move |s, now| s.send(&body, Some(community), Some(channel), now));
+            // Stored by the driver before it leaves, with its own request id: it survives a
+            // lost connection and a restart, and is never posted twice (the outbox).
+            let prepared = zaun_community_protocol::client::Prepared::new(
+                &body,
+                Some(community),
+                Some(channel),
+            )
+            .map_err(|e| Error::Protocol(e.to_string()))?;
             return self.tell(crate::driver::Request::Post {
-                community,
-                send,
+                prepared: Box::new(prepared),
                 post,
+                created: self.now_ms(),
             });
         }
         let client = self.clone();

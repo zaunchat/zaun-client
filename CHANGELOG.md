@@ -13,6 +13,21 @@ The root crate is simplex-client 0.7.0: see [0.7.0] below.
 Built on zaun-community `main` at 6d79d80, which now holds the bot registry (the `registry`
 branch was merged into it), and zaun-registry c131171.
 
+#### Fixed
+
+- **Posts are kept until the host has them (the outbox).** `Channel::send_pending` stores a
+  text post (with its own request id and exact bytes) before it leaves. One made while the
+  community is not connected (starting up, reconnecting, the host restarting) waits instead
+  of failing at once; one in flight when the app is killed is sent again after the restart
+  with the same request id, so the host's idempotency record answers it and it is posted
+  once. `Client::outbox()` lists the posts on their way (with the time of their next try
+  after a refusal for now) and the failed ones; `Client::retry_post` sends a failed one again
+  as a new post, `Client::discard_post` drops it. Pending numbers are now random and stay
+  unique across restarts.
+- **Calls right after `Client::start` see the saved communities.** `start` now returns once
+  the driver has restored them; before, a call made at once could fail with
+  `unknown community`.
+
 #### Added
 
 - **`Client::sync_stats()`** counts the sync traffic: SimpleX messages and frames sent, frames

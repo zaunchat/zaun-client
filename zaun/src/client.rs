@@ -52,6 +52,8 @@ struct Inner {
     voice: crate::voice::Routes,
     /// Sync traffic counts, written by the driver.
     stats: crate::sync_stats::Shared,
+    /// The outbox as the driver last published it.
+    outbox: driver::OutboxView,
 }
 
 impl Drop for Inner {
@@ -85,6 +87,8 @@ impl Client {
         let pins = crate::pins::Book::default();
         let voice = crate::voice::Routes::default();
         let stats = crate::sync_stats::Shared::default();
+        let outbox = driver::OutboxView::default();
+        let (restored, wait_restored) = bounded(1);
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let handle = driver::spawn(
             simplex.clone(),
@@ -94,13 +98,16 @@ impl Client {
                 pins: Arc::clone(&pins),
                 voice: Arc::clone(&voice),
                 stats: Arc::clone(&stats),
+                outbox: Arc::clone(&outbox),
             },
             out,
-            rx,
+            (rx, restored),
             millis(b.join_timeout),
             b.all_channels,
         )
         .map_err(|e| Error::Store(format!("thread: {e}")))?;
+        // Saved communities, their caches and outboxes are back before the first call.
+        let _ = wait_restored.recv();
         Ok(Self {
             inner: Arc::new(Inner {
                 requests,
@@ -116,8 +123,39 @@ impl Client {
                 upload_servers: crate::files::upload_servers(&b.relays),
                 voice,
                 stats,
+                outbox,
             }),
         })
+    }
+
+    /// The posts on their way and those that failed (`Channel::send_pending`), oldest first.
+    #[must_use]
+    pub fn outbox(&self) -> Vec<crate::OutboxEntry> {
+        self.inner
+            .outbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Sends failed post `pending` again, as a new post.
+    ///
+    /// # Errors
+    /// No such failed post, or the client stopped.
+    pub fn retry_post(&self, pending: u64) -> Result<()> {
+        let (reply, rx) = bounded(1);
+        self.tell(Request::RetryPost { pending, reply })?;
+        rx.recv().map_err(|_| Error::Closed)?
+    }
+
+    /// Drops failed post `pending` from the outbox.
+    ///
+    /// # Errors
+    /// No such failed post, or the client stopped.
+    pub fn discard_post(&self, pending: u64) -> Result<()> {
+        let (reply, rx) = bounded(1);
+        self.tell(Request::DiscardPost { pending, reply })?;
+        rx.recv().map_err(|_| Error::Closed)?
     }
 
     /// What this client sent and received on its community connections so far.

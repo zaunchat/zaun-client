@@ -159,35 +159,15 @@ impl Driver {
             Request::Viewing { community, channel } => self.set_viewing(community, channel),
             Request::Presence { status, activity } => self.set_presence(status, activity),
             Request::Post {
-                community,
-                send,
+                prepared,
                 post,
-            } => {
-                let now = self.now();
-                let sent = match self
-                    .links
-                    .values_mut()
-                    .find(|l| l.community == Some(community))
-                {
-                    None => Err(Error::UnknownCommunity),
-                    Some(link) => match send(&mut link.session, now) {
-                        Ok(id) => {
-                            let (tx, rx) = crossbeam_channel::bounded(1);
-                            link.waiters.insert(id, Waiter::User(tx));
-                            Ok(rx)
-                        }
-                        Err(e) => Err(Error::Protocol(e.to_string())),
-                    },
-                };
-                match sent {
-                    Ok(rx) => self.posts.push((rx, community, post)),
-                    Err(e) => self.emit(crate::event::Event::SendFailed {
-                        pending: post.pending,
-                        community,
-                        channel: post.channel,
-                        error: e.to_string(),
-                    }),
-                }
+                created,
+            } => self.outbox_add(&prepared, post, created),
+            Request::RetryPost { pending, reply } => {
+                let _ = reply.send(self.outbox_retry(pending));
+            }
+            Request::DiscardPost { pending, reply } => {
+                let _ = reply.send(self.outbox_discard(pending));
             }
             Request::Emit(e) => self.emit(e),
             Request::Stop => {}
@@ -328,6 +308,7 @@ impl Driver {
         }
         fail_waiters(link.waiters, || Error::Closed);
         if let Some(community) = link.community {
+            self.outbox_closed(community);
             crate::voice::end(&self.voice, community);
             self.emit(crate::event::Event::Disconnected(community));
         }
@@ -396,7 +377,11 @@ pub(crate) fn fail_waiters(
             Waiter::Recover(r) => {
                 let _ = r.reply.send(Err(error()));
             }
-            Waiter::Snapshot(_) | Waiter::Apps(_) | Waiter::Presences | Waiter::Reauth(_) => {}
+            Waiter::Snapshot(_)
+            | Waiter::Apps(_)
+            | Waiter::Presences
+            | Waiter::Reauth(_)
+            | Waiter::Outbox(_) => {}
         }
     }
 }

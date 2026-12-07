@@ -15,6 +15,11 @@ mod delegated_tests;
 mod files;
 mod inbound;
 mod moves;
+mod outbox;
+mod outbox_send;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod outbox_tests;
 mod pins;
 mod presence;
 #[cfg(test)]
@@ -40,6 +45,7 @@ mod viewing;
 #[cfg(test)]
 mod viewing_tests;
 
+pub(crate) use outbox::Shared as OutboxView;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use run::Driver;
 pub(crate) use run::Shares;
@@ -47,6 +53,5 @@ pub(crate) use run::Shares;
 pub(crate) use run::TICK;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run::spawn;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::PendingPost;
 pub(crate) use state::{Request, SendFn, Shared};

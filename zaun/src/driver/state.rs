@@ -113,11 +113,21 @@ pub(crate) enum Request {
         hash: KeyHash,
         reply: Sender<Result<Seen>>,
     },
-    /// A post whose outcome is reported as an event (`Channel::send_pending`).
+    /// A post for the outbox, its outcome reported as an event (`Channel::send_pending`).
     Post {
-        community: CommunityId,
-        send: SendFn,
+        prepared: Box<zaun_community_protocol::client::Prepared>,
         post: PendingPost,
+        created: u64,
+    },
+    /// Send failed post `pending` again, as a new post.
+    RetryPost {
+        pending: u64,
+        reply: Sender<Result<()>>,
+    },
+    /// Drop failed post `pending`.
+    DiscardPost {
+        pending: u64,
+        reply: Sender<Result<()>>,
     },
     /// Reports an event (the outcome of a post that uploaded files first).
     Emit(crate::event::Event),
@@ -139,21 +149,6 @@ pub(crate) enum Request {
     },
     /// Save and stop.
     Stop,
-}
-
-impl PendingPost {
-    /// An emptied one, left behind once its outcome is reported.
-    pub(crate) fn taken() -> Self {
-        Self {
-            pending: 0,
-            channel: ChannelId::from_bytes([0; 16]),
-            author: MemberId::from_bytes([0; 16]),
-            content: String::new(),
-            embeds: Vec::new(),
-            reply_to: None,
-            mentions: zaun_community_protocol::command::object::Mentions::default(),
-        }
-    }
 }
 
 /// What a pending post's outcome event needs besides the host's answer.
@@ -260,6 +255,8 @@ pub(crate) enum Waiter {
     },
     /// `community.descriptor.publish` of a root rotation (recovery).
     Recover(Box<super::recover::Recovering>),
+    /// A post of the outbox, by its `pending` number.
+    Outbox(u64),
 }
 
 /// What a join or a creation needs to sign its registration again, once, over a newer

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crossbeam_channel::Receiver as AnswerRx;
 #[cfg(not(target_arch = "wasm32"))]
 use crossbeam_channel::{Receiver, select, unbounded};
 use crossbeam_channel::{Sender, TrySendError};
@@ -15,7 +14,6 @@ use super::moves::Move;
 #[cfg(not(target_arch = "wasm32"))]
 use super::state::Request;
 use super::state::{DownloadWait, Link, Pending, Shared, UploadWait};
-use crate::error::Error;
 use crate::event::Event;
 use crate::store::Store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,13 +46,10 @@ pub(crate) struct Driver {
     pub(crate) downloads: HashMap<AttachmentId, DownloadWait>,
     /// Communities following their owner to a new host.
     pub(crate) moves: HashMap<CommunityId, Move>,
-    /// Posts awaiting the host's answer, reported as events when it comes (`send_pending`).
-    /// Eviction: each leaves with its answer, or when its connection gives it up.
-    pub(crate) posts: Vec<(
-        AnswerRx<crate::Result<zaun_community_protocol::client::Response>>,
-        CommunityId,
-        super::state::PendingPost,
-    )>,
+    /// Posts on their way (`send_pending`), stored until the host accepts them.
+    pub(crate) outbox: super::outbox::Outbox,
+    /// The outbox as the client handle reads it.
+    pub(crate) outbox_view: super::outbox::Shared,
     clock: crate::sx::WallClock,
     last_save_ms: u64,
     /// presence: the wished presence and where it still has to go (driver/presence.rs).
@@ -70,6 +65,7 @@ pub(crate) struct Shares {
     pub(crate) pins: crate::pins::Book,
     pub(crate) voice: crate::voice::Routes,
     pub(crate) stats: crate::sync_stats::Shared,
+    pub(crate) outbox: super::outbox::Shared,
 }
 
 impl Driver {
@@ -85,6 +81,7 @@ impl Driver {
             pins,
             voice,
             stats,
+            outbox: outbox_view,
         } = shares;
         Self {
             sx,
@@ -100,7 +97,8 @@ impl Driver {
             uploads: HashMap::new(),
             downloads: HashMap::new(),
             moves: HashMap::new(),
-            posts: Vec::new(),
+            outbox: super::outbox::Outbox::default(),
+            outbox_view,
             clock: crate::sx::WallClock::default(),
             last_save_ms: 0,
             presence_out: super::presence::PresenceOut::default(),
@@ -127,7 +125,7 @@ pub(crate) fn spawn(
     store: Store,
     shares: Shares,
     out: Sender<Event>,
-    requests: Receiver<Request>,
+    (requests, restored): (Receiver<Request>, Sender<()>),
     join_timeout_ms: u64,
     all_channels: bool,
 ) -> std::io::Result<JoinHandle<()>> {
@@ -148,6 +146,7 @@ pub(crate) fn spawn(
         .name("zaun-client".into())
         .spawn(move || {
             driver.restore();
+            let _ = restored.send(());
             driver.run(&wire_rx, &requests);
         })
 }
@@ -241,61 +240,7 @@ impl Driver {
         self.flush_presence(now);
         self.flush_viewing(now);
         self.try_moves();
-        self.settle_posts();
         self.save_all(false);
-    }
-
-    /// Reports each pending post the host answered, or whose connection gave it up.
-    fn settle_posts(&mut self) {
-        let mut done = Vec::new();
-        self.posts.retain_mut(|(rx, community, post)| {
-            let answer = match rx.try_recv() {
-                Ok(a) => a,
-                Err(crossbeam_channel::TryRecvError::Empty) => return true,
-                Err(crossbeam_channel::TryRecvError::Disconnected) => Err(Error::Closed),
-            };
-            let decoded = answer.and_then(|r| {
-                r.decode::<zaun_community_protocol::command::message::Send>()
-                    .map_err(|e| crate::error::refused("message.send", e))
-            });
-            let post = std::mem::replace(post, super::state::PendingPost::taken());
-            done.push(match decoded {
-                Ok(sent) => Event::Sent {
-                    pending: post.pending,
-                    message: crate::event::Message {
-                        community: *community,
-                        channel: post.channel,
-                        sequence: sent.sequence,
-                        id: sent.message_id,
-                        author: post.author,
-                        content: post.content,
-                        embeds: post.embeds,
-                        components: Vec::new(),
-                        flags: 0,
-                        interaction: None,
-                        reply_to: post.reply_to,
-                        mentions: post.mentions,
-                        attachments: Vec::new(),
-                        timestamp: sent.timestamp,
-                        is_dm: false,
-                    },
-                },
-                Err(e) => Event::SendFailed {
-                    pending: post.pending,
-                    community: *community,
-                    channel: post.channel,
-                    error: e.to_string(),
-                },
-            });
-            false
-        });
-        for mut e in done {
-            // DM: whether the post went to a direct message.
-            if let Event::Sent { message, .. } = &mut e {
-                message.is_dm = crate::dm::in_dm(&self.cache, message.community, message.channel);
-            }
-            self.emit(e);
-        }
     }
 
     /// Sends every queued frame, in order per connection: a connection's frames go together,
