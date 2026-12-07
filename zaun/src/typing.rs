@@ -100,6 +100,13 @@ impl CommunityData {
         true
     }
 
+    /// A new session: what the host said of typing before means nothing now, and its next
+    /// `typing_seq` may be lower (another host, a clock stepped back).
+    pub(crate) fn forget_typing(&mut self) {
+        self.typing.clear();
+        self.typing_seq.clear();
+    }
+
     /// A message by `author` arrived in `channel`: it stopped typing there. Only a `named`
     /// list knows who types; an anonymous count waits for the host's next list.
     pub(crate) fn posted(&mut self, channel: ChannelId, author: MemberId) {

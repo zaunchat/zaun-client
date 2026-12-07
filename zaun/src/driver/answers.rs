@@ -122,8 +122,15 @@ impl Driver {
         }
         // The welcome's incarnation is saved with the cursors (§6.3); a new one dropped them.
         link.dirty = true;
+        let community = link.community;
         self.keep_pair(friend);
         self.describe(friend);
+        // typing: a new session (maybe a host whose clock is behind) starts its lists afresh.
+        if let (Some(c), Ok(mut cache)) = (community, self.cache.lock())
+            && let Some(data) = cache.get_mut(&c)
+        {
+            data.forget_typing();
+        }
         self.presence_out.welcomed(friend);
         // Posts stored while away (or before a restart) go now, behind the catch-up.
         self.outbox_flush();

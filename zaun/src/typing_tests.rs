@@ -72,6 +72,9 @@ fn a_list_replaces_the_one_before_and_an_older_one_is_ignored() {
     // The empty list clears it.
     assert!(c.saw_typing(&list(Vec::new(), 13), 1_300));
     assert!(c.typing_in(&CH, 1_300).is_none());
+    // A new session starts afresh: a lower seq from it is taken.
+    c.forget_typing();
+    assert!(c.saw_typing(&list(vec![ADA], 5), 1_400));
 }
 
 #[test]
