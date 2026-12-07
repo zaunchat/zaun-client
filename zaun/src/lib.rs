@@ -37,6 +37,7 @@
 //! application hide what a member cannot do, and the host still decides.
 
 mod api;
+mod around;
 #[cfg(not(target_arch = "wasm32"))]
 mod attachment;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +91,8 @@ pub mod wasm;
 mod wire;
 
 #[cfg(test)]
+mod around_tests;
+#[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,6 +109,7 @@ mod registry_tests;
 mod typing_tests;
 
 pub use api::HandOff;
+pub use around::{AROUND_MAX, HistoryWindow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use bots::{EphemeralReply, Interaction, InteractionFailure, ModalOpen, Response, Suggestions};
 pub use budget::TEXT_BUDGET;

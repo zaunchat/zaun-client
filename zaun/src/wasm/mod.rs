@@ -10,6 +10,7 @@ mod expressions_fetch;
 mod expressions_file;
 mod expressions_text;
 mod expressions_upload;
+mod history;
 mod keep;
 mod outbox;
 mod owner;

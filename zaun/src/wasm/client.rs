@@ -461,7 +461,9 @@ impl ZaunClient {
         )
     }
 
-    /// A page of `channel`'s messages before sequence `before` (the newest without it).
+    /// A page of `channel`'s messages before sequence `before` (the newest below it, or of
+    /// all), or with `after` the oldest above it; oldest first either way. With both, the
+    /// oldest between them (`after < before`).
     #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
     pub fn history(
         &self,
@@ -469,8 +471,13 @@ impl ZaunClient {
         channel: &str,
         before: Option<f64>,
         limit: u32,
+        after: Option<f64>,
     ) -> js_sys::Promise {
-        let body = json!({ "before": before.map(whole), "limit": limit });
+        let body = json!({
+            "before": before.map(whole),
+            "after": after.map(whole),
+            "limit": limit,
+        });
         self.in_channel(
             community,
             channel,

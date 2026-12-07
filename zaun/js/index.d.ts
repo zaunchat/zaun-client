@@ -3,6 +3,7 @@
 
 import type {
   ExpressionQuota,
+  HistoryWindow,
   OutboxEntry,
   PendingPostBody,
   PresenceStatus,
@@ -18,6 +19,7 @@ import type {
 // The types the raw client's methods take and answer, for an application that calls `raw`.
 export {
   ExpressionQuota,
+  HistoryWindow,
   OutboxEntry,
   PendingPostBody,
   PresenceStatus,
@@ -868,6 +870,18 @@ export interface PendingMessageOptions {
   stickers?: (Expression | string)[];
 }
 
+/** `messages.around`'s answer. */
+export interface MessageWindow {
+  /** Oldest first. */
+  messages: Collection<string, Message>;
+  hasMoreBefore: boolean;
+  hasMoreAfter: boolean;
+  /** The member's floor: nothing at or below it can be read. */
+  floor: number;
+  /** The sequence asked for is among `messages`. */
+  found: boolean;
+}
+
 /** Who a post notifies: ids, or the Member and Role objects. The host drops `everyone`, and
  * roles that are not mentionable, without `MENTION_EVERYONE`, and members not in the
  * community. */
@@ -962,7 +976,18 @@ export class Channel {
   readonly voiceCapacity: number | null;
   /** Who is in this voice channel now. */
   readonly members: Collection<string, Member>;
-  readonly messages: { fetch(options?: { before?: number; limit?: number }): Promise<Collection<string, Message>> };
+  readonly messages: {
+    /** A page, oldest first: the newest below `before` (or of all), or the oldest above
+     * `after`. */
+    fetch(options?: { before?: number | null; after?: number | null; limit?: number }): Promise<Collection<string, Message>>;
+    /** About `limit` (2–100, default 50) messages around sequence `sequence`, oldest first,
+     * to open the channel at it; read on with `fetch({ before })` and `fetch({ after })`.
+     * `found` is false for a deleted message or one at or below the member's floor (the
+     * window then starts at the oldest it may read). */
+    around(sequence: number, limit?: number): Promise<MessageWindow>;
+  };
+  /** `messages.around(sequence, limit)`. */
+  historyAround(sequence: number, limit?: number): Promise<MessageWindow>;
   readonly data: any;
   /** Who sees typing here (specification §10.5). */
   readonly typingMode: "named" | "anonymous" | "off";

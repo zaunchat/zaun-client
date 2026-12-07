@@ -1,5 +1,5 @@
-// The outbox with replies, mentions and stickers, over a stand-in for the WebAssembly client
-// (`node --test zaun/tests/js/*.test.mjs`).
+// The outbox with replies, mentions and stickers, and history around a sequence and after
+// one, over a stand-in for the WebAssembly client (`node --test zaun/tests/js/*.test.mjs`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { create } from "../../js/api.mjs";
@@ -64,4 +64,17 @@ test("the outbox refuses files, embeds and stickers that are not the community's
   refused({ content: "x", embeds: [{ title: "t" }] }, /send files and embeds with send/);
   refused({ stickers: ["G".repeat(22)] }, /not a sticker/);
   assert.equal(calls.length, 0, "nothing reached the outbox");
+});
+
+test("a window around a sequence, and pages after one", async () => {
+  const { calls, channel } = await client();
+  const w = await channel.historyAround(5, 30);
+  assert.deepEqual(calls.at(-1), ["historyAround", COMMUNITY, CHANNEL, 5, 30]);
+  assert.deepEqual([...w.messages.values()].map((m) => m.sequence), [4, 5, 6]);
+  assert.deepEqual([w.hasMoreBefore, w.hasMoreAfter, w.floor, w.found], [false, true, 3, true]);
+  const newer = await channel.messages.fetch({ after: 6, limit: 20 });
+  assert.deepEqual(calls.at(-1), ["history", COMMUNITY, CHANNEL, null, 20, 6]);
+  assert.deepEqual([...newer.values()].map((m) => m.sequence), [11, 12]);
+  await channel.messages.fetch({ before: 4 });
+  assert.deepEqual(calls.at(-1), ["history", COMMUNITY, CHANNEL, 4, 50, null]);
 });

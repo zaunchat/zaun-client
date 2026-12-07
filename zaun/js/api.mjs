@@ -803,14 +803,34 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       super(channel.client);
       this.channel = channel;
     }
-    /** A page of the channel's messages, newest first: `{ before, limit }`. */
-    async fetch({ before = null, limit = 50 } = {}) {
+    /** A page of the channel's messages, oldest first: `{ before, limit }` the newest below
+     * `before` (or of all), `{ after, limit }` the oldest above `after`. */
+    async fetch({ before = null, after = null, limit = 50 } = {}) {
       const page = await call(
-        this.client.raw.history(this.channel.community.id, this.channel.id, before, limit),
+        this.client.raw.history(this.channel.community.id, this.channel.id, before, limit, after),
       );
       const out = new Collection();
       for (const m of page.messages) out.set(m.message_id, new Message(this.channel, m));
       return out;
+    }
+    /** About `limit` (2–100) messages around sequence `sequence`, to open the channel at it
+     * (a search hit, a reply): `{ messages, hasMoreBefore, hasMoreAfter, floor, found }`,
+     * `messages` oldest first. Read on with `fetch({ before: first.sequence })` and
+     * `fetch({ after: last.sequence })`. `found` is false for a deleted message or one at or
+     * below the member's floor; the window then starts at the oldest it may read. */
+    async around(sequence, limit = 50) {
+      const w = await call(
+        this.client.raw.historyAround(this.channel.community.id, this.channel.id, sequence, limit),
+      );
+      const messages = new Collection();
+      for (const m of w.messages) messages.set(m.message_id, new Message(this.channel, m));
+      return {
+        messages,
+        hasMoreBefore: w.has_more_before,
+        hasMoreAfter: w.has_more_after,
+        floor: w.floor,
+        found: w.found,
+      };
     }
   }
 
@@ -951,6 +971,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       const stickers = stickerIdsFor(this.community, o.stickers, bad);
       if (stickers.length) body.sticker_ids = stickers;
       return now(() => this.client.raw.sendPending(this.community.id, this.id, body));
+    }
+    /** About `limit` messages around sequence `sequence` (`messages.around`). */
+    historyAround(sequence, limit = 50) {
+      return this.messages.around(sequence, limit);
     }
     /** typing: says this client views this channel, so others' typing here reaches it (the
      * host forwards typing only to viewers). One channel per community; `client.setViewing(

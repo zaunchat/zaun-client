@@ -59,6 +59,8 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
   assert.throws(() => client.raw.sendPending(COMMUNITY, CHANNEL, { reply_to: "nope" }), rawCode("bad_argument"));
   assert.throws(() => client.raw.sendPending(COMMUNITY, CHANNEL, { reply_to: "A".repeat(22) }), rawCode("unknown_community"));
   assert.throws(() => client.raw.expressionQuota(COMMUNITY), rawCode("unknown_community"));
+  await assert.rejects(client.raw.historyAround(COMMUNITY, CHANNEL, 1.5, 10), rawCode("bad_argument"));
+  await assert.rejects(stranger.channel(CHANNEL).historyAround(5, 10), code("unknown_community"));
   await assert.rejects(client.retryPost(5), (e) => e.code === "protocol");
   await assert.rejects(client.discardPost(5), (e) => e.code === "protocol");
   assert.equal(client.raw.syncStats().messages_out, 0);

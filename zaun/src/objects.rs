@@ -585,30 +585,76 @@ impl Channel {
     /// # Errors
     /// The host refused (no `READ_MESSAGE_HISTORY`) or did not answer.
     pub fn messages(&self, before: Option<u64>, limit: u32) -> Result<Vec<Message>> {
+        self.page(before, None, limit)
+    }
+
+    /// Up to `limit` messages after sequence `after` (the oldest above it), oldest first: to
+    /// read on towards the newest from a window ([`history_around`](Self::history_around)).
+    ///
+    /// # Errors
+    /// As [`messages`](Self::messages).
+    pub fn messages_after(&self, after: u64, limit: u32) -> Result<Vec<Message>> {
+        self.page(None, Some(after), limit)
+    }
+
+    /// About `limit` messages (2 to [`AROUND_MAX`](crate::AROUND_MAX)) around sequence
+    /// `sequence`, oldest first, to open the channel at it (a search hit, a reply): half at
+    /// and below it, the rest above, and more below when the channel ends sooner. Says
+    /// whether more exist either way (read on with [`messages`](Self::messages) before the
+    /// first and [`messages_after`](Self::messages_after) after the last) and whether the
+    /// message was there: one deleted, or at or below the member's floor, is not, and the
+    /// window then starts at the oldest message it may read.
+    ///
+    /// # Errors
+    /// The host refused (no `READ_MESSAGE_HISTORY`; a lockdown's `restrict_expensive` line,
+    /// `FORBIDDEN{reason:"lockdown"}`) or did not answer.
+    pub fn history_around(
+        &self,
+        sequence: u64,
+        limit: u32,
+    ) -> Result<crate::HistoryWindow<Message>> {
+        let window =
+            self.community
+                .client
+                .history_around(self.community.id, self.id, sequence, limit)?;
+        Ok(window.map(|m| self.message_of(m)))
+    }
+
+    fn page(&self, before: Option<u64>, after: Option<u64>, limit: u32) -> Result<Vec<Message>> {
+        let page = message::History {
+            before,
+            after,
+            limit,
+        };
         let page = self
             .community
             .client
-            .history(self.community.id, self.id, before, limit)?;
+            .history(self.community.id, self.id, page)?;
         Ok(page
             .messages
             .into_iter()
-            .map(|m| Message {
-                channel: self.clone(),
-                id: m.message_id,
-                sequence: m.sequence,
-                author: m.author_id,
-                content: m.content,
-                embeds: m.embeds,
-                components: m.components,
-                flags: m.flags,
-                interaction: m.interaction_metadata.map(|b| *b),
-                reply_to: m.reply_to,
-                mentions: m.mentions,
-                attachments: m.attachments,
-                stickers: m.sticker_ids,
-                timestamp: m.created_at,
-            })
+            .map(|m| self.message_of(m))
             .collect())
+    }
+
+    /// A message of `message.history` as this channel's.
+    fn message_of(&self, m: zaun_community_protocol::command::object::Message) -> Message {
+        Message {
+            channel: self.clone(),
+            id: m.message_id,
+            sequence: m.sequence,
+            author: m.author_id,
+            content: m.content,
+            embeds: m.embeds,
+            components: m.components,
+            flags: m.flags,
+            interaction: m.interaction_metadata.map(|b| *b),
+            reply_to: m.reply_to,
+            mentions: m.mentions,
+            attachments: m.attachments,
+            stickers: m.sticker_ids,
+            timestamp: m.created_at,
+        }
     }
 
     /// Deletes the channel or category.

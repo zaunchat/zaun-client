@@ -67,14 +67,25 @@ For zaun-host 0.7.0, as 0.9.0; no protocol change.
   max_bytes }` or `null`), raw `expressionQuota(community)`. The protocol crate's verified
   welcome leaves `expressions` out, so the client reads it from the welcome frame itself
   and takes it only once a welcome with the same `host_challenge` verified.
+- **History around a sequence**: `Channel::history_around(sequence, limit)` (2–100) and JS
+  `channel.messages.around(sequence, limit)` / `channel.historyAround(…)` (raw
+  `historyAround(community, channel, sequence, limit)`) answer a `HistoryWindow`: messages
+  oldest first, half at and below the sequence and the rest above it (more below when the
+  channel ends sooner), `has_more_before`, `has_more_after`, the member's `floor`, and
+  `found`. A deleted message, or one at or below the floor, is not found, and the window
+  starts at the oldest message the member may read. Pages the host cuts short at its byte
+  budget are continued, at most 8 pages a window. For opening a channel at a search hit.
+- **Reading forwards**: `Channel::messages_after(after, limit)`, JS
+  `messages.fetch({ after })`, and raw `history(community, channel, before, limit, after?)`
+  (`message.history`'s `after`).
 - **Stickers on the normal send path**: JS `send({ stickers })` (ids or Expressions, as Rust's
   `MessageOptions::sticker`) and `sendPending({ stickers })`. Up to 3, none twice, each a
   sticker of the community's catalogue, checked before anything is uploaded or sent (Rust,
   JS, and the raw `sendMessageWith`, `sendStickers` and `sendPending`). `sendStickers` is now
   `send({ content, stickers })` and resolves with the Message.
 - **Types for the raw client**: `index.d.ts` exports `UploadOptions`, `ExpressionQuota`,
-  `PendingPostBody`, `PresenceStatus`, `TypingMode`, `TypingNow`, `VoiceEventName` and
-  `ZaunEvent`.
+  `HistoryWindow`, `PendingPostBody`, `PresenceStatus`, `TypingMode`, `TypingNow`,
+  `VoiceEventName` and `ZaunEvent`.
 
 #### Changed
 
