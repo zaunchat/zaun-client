@@ -745,6 +745,9 @@ impl ZaunClient {
                 size,
                 mime,
                 sha3_256,
+                keep: true,
+                file: None,
+                media: command::object::MediaHints::default(),
             };
             let uploading = shared.command(c, Some(ch), body).await?;
             let id = uploading.attachment_id;

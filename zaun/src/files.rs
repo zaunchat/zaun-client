@@ -217,6 +217,8 @@ mod tests {
         HostAttachments {
             max_bytes: 100,
             file_servers: servers.iter().map(|s| (*s).to_owned()).collect(),
+            relay_ttl_s: 86_400,
+            keep: true,
         }
     }
 
@@ -245,6 +247,8 @@ mod tests {
         let theirs = HostAttachments {
             max_bytes: 100,
             file_servers: presets,
+            relay_ttl_s: 86_400,
+            keep: true,
         };
         assert!(check_upload(&upload_servers(&[]), &theirs, 1).is_ok());
         // Only some presets on the host's side: one of ours could be refused.
@@ -262,7 +266,9 @@ mod tests {
             mime: "text/plain".into(),
             sha3_256: content_hash(bytes).to_vec(),
             availability: Availability::Stored,
+            expires_at: None,
             failure: None,
+            media: zaun_community_protocol::command::object::MediaHints::default(),
         }
     }
 

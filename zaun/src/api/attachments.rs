@@ -109,6 +109,9 @@ impl Client {
                 size,
                 mime: mime.to_owned(),
                 sha3_256: hash.to_vec(),
+                keep: true,
+                file: None,
+                media: zaun_community_protocol::command::object::MediaHints::default(),
             },
         );
         let uploading = match declared {
