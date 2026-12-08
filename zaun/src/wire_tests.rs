@@ -46,7 +46,15 @@ fn a_received_files_percent_is_progress() {
     // Sending is this client's own file going up: not a download.
     let mut mine = received_file(FileState::Sending { percent: 42 });
     mine.author = MessageAuthor::Me;
-    assert_eq!(file_update(&mine), Wire::Ignored);
+    assert_eq!(
+        file_update(&mine),
+        Wire::FileSendProgress {
+            friend: 3,
+            caption: "zaun-attachment:x".into(),
+            percent: 42,
+            size: 1_000
+        }
+    );
 }
 
 #[test]
@@ -76,4 +84,28 @@ fn a_raw_upload_event_is_classified() {
         state: UploadState::Deleted,
     });
     assert!(matches!(classify(raw), Wire::Upload { .. }));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_relay_uploads_progress_reaches_the_driver_and_no_other_uploads() {
+    let raw = |name: String| {
+        classify(simplex_client::Event::Raw(
+            simplex_client::types::Event::UploadProgress {
+                name,
+                sent: 5,
+                total: 10,
+            },
+        ))
+    };
+    let ours = format!("{RELAY_PREFIX}abc");
+    assert_eq!(
+        raw(ours.clone()),
+        Wire::UploadProgress {
+            name: ours,
+            sent: 5,
+            total: 10
+        }
+    );
+    assert_eq!(raw("the-apps-own".into()), Wire::Ignored);
 }

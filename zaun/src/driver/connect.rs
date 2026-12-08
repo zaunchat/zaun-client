@@ -117,8 +117,9 @@ impl Driver {
                 community,
                 id,
                 staged,
+                progress,
                 reply,
-            } => self.upload(community, id, staged, reply),
+            } => self.upload(community, id, staged, progress, reply),
             Request::Expect {
                 community,
                 attachment,
@@ -143,8 +144,9 @@ impl Driver {
                 name,
                 staged,
                 deadline_ms,
+                progress,
                 reply,
-            } => self.relay_upload(name, staged, deadline_ms, reply),
+            } => self.relay_upload(name, staged, deadline_ms, progress, reply),
             Request::ForgetRelay(name) => self.forget_relay(&name),
             Request::Reclaim(file) => self.reclaim(
                 simplex_client::types::model::SenderDescription::new(file.description.clone()),

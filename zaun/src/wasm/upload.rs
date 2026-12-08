@@ -9,8 +9,8 @@ use zaun_community_protocol::ids::{AttachmentId, ChannelId, CommunityId};
 use super::client::{ZaunClient, id, rejected};
 use super::convert::error;
 use super::shared::{Shared, wall_ms};
-use super::upload_options::upload_options;
-use crate::driver::Request;
+use super::upload_options::{on_progress, upload_options};
+use crate::driver::{Request, UploadProgress};
 
 #[wasm_bindgen(js_class = RawClient)]
 impl ZaunClient {
@@ -20,7 +20,8 @@ impl ZaunClient {
     /// for good, `KEEP_FILES`; by default it is relay-only, on the file servers until
     /// `relay_ttl_s` of the host's welcome), and media hints for readers' placeholders:
     /// `width` and `height` (pixels, together), `durationMs`, and `preview`, a ThumbHash of
-    /// at most 64 bytes (a Uint8Array or base64url) that the application computes.
+    /// at most 64 bytes (a Uint8Array or base64url) that the application computes; and
+    /// `onProgress(sent, total)`, called with the file's bytes gone out as it goes up.
     #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
     pub fn upload(
         &self,
@@ -37,10 +38,11 @@ impl ZaunClient {
             Ok(t) => t,
             Err(e) => return rejected(&e),
         };
-        let options = match upload_options(&options) {
-            Ok(o) => o,
-            Err(e) => return rejected(&e),
-        };
+        let (options, call) =
+            match upload_options(&options).and_then(|o| Ok((o, on_progress(&options)?))) {
+                Ok(o) => o,
+                Err(e) => return rejected(&e),
+            };
         let shared = Rc::clone(&self.shared);
         let name = crate::files::safe_name(name);
         wasm_bindgen_futures::future_to_promise(async move {
@@ -55,10 +57,11 @@ impl ZaunClient {
             let hash = zaun_community_protocol::crypto::content_hash(&bytes);
             let body = crate::upload::declared(&name, (size, hash), &mime, &options)
                 .map_err(|e| error(&e))?;
+            let progress = shared.watch_upload(call, size);
             let id = if options.keeps() {
-                kept(&shared, (c, ch), body, bytes).await?
+                kept(&shared, (c, ch), body, bytes, progress).await?
             } else {
-                relay(&shared, (c, ch), body, bytes).await?
+                relay(&shared, (c, ch), body, bytes, progress).await?
             };
             Ok(id.to_b64().into())
         })
@@ -72,6 +75,7 @@ async fn relay(
     (c, ch): (CommunityId, ChannelId),
     body: Upload,
     bytes: Vec<u8>,
+    progress: Option<UploadProgress>,
 ) -> Result<AttachmentId, JsValue> {
     let name = crate::driver::relay_name().map_err(|e| error(&e))?;
     let memory = name.trim_start_matches(crate::wire::RELAY_PREFIX);
@@ -84,6 +88,7 @@ async fn relay(
                 name: name.clone(),
                 staged,
                 deadline_ms,
+                progress,
                 reply,
             },
             wait,
@@ -124,6 +129,7 @@ async fn kept(
     (c, ch): (CommunityId, ChannelId),
     body: Upload,
     bytes: Vec<u8>,
+    progress: Option<UploadProgress>,
 ) -> Result<AttachmentId, JsValue> {
     let uploading = shared.command(c, Some(ch), body).await?;
     let id = uploading.attachment_id;
@@ -137,6 +143,7 @@ async fn kept(
                 community: c,
                 id,
                 staged,
+                progress,
                 reply,
             },
             wait,

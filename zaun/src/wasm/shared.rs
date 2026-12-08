@@ -79,6 +79,9 @@ pub(super) struct Shared {
     pub(super) upload_servers: Vec<simplex_client::xftp::XftpServer>,
     /// Custom emoji and sticker images by hash, bounded ([`crate::expressions::ImageCache`]).
     pub(super) images: RefCell<crate::expressions::ImageCache>,
+    /// Uploads whose progress JS asked for. Eviction: each leaves once the driver let go of
+    /// its upload, and all when the client closes.
+    pub(super) uploads: RefCell<Vec<super::upload_progress::Watch>>,
     /// The saved communities were restored; the engine's `Ready` comes once per start.
     restored: Cell<bool>,
     busy: Cell<bool>,
@@ -117,6 +120,7 @@ impl Shared {
             transfer_timeout_ms,
             upload_servers,
             images: RefCell::default(),
+            uploads: RefCell::default(),
             pins,
             routes,
             voices: RefCell::new(std::collections::BTreeMap::new()),
@@ -305,6 +309,7 @@ impl Shared {
             if restored && let Some((resolve, client)) = self.started.borrow_mut().take() {
                 let _ = resolve.call1(&JsValue::NULL, &client);
             }
+            self.tell_progress();
             self.settle();
             self.tell();
             if !self.again.get() {
@@ -471,6 +476,7 @@ impl Shared {
         self.inbox.borrow_mut().clear();
         self.requests.borrow_mut().clear();
         self.started.borrow_mut().take();
+        self.uploads.borrow_mut().clear();
         let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
         for w in waiting {
             let _ = w
@@ -486,6 +492,6 @@ extern "C" {
     fn console_error2(message: &str, e: &JsValue);
 }
 
-fn web_error(message: &str, e: &JsValue) {
+pub(super) fn web_error(message: &str, e: &JsValue) {
     console_error2(message, e);
 }

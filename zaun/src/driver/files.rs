@@ -11,7 +11,7 @@ use zaun_community_protocol::command::object::{Attachment, Availability};
 use zaun_community_protocol::ids::{AttachmentId, CommunityId};
 
 use super::run::Driver;
-use super::state::{Delivery, DownloadWait, UploadWait};
+use super::state::{Delivery, DownloadWait, UploadProgress, UploadWait};
 use crate::error::{Error, Result};
 use crate::files;
 
@@ -64,6 +64,7 @@ impl Driver {
         community: CommunityId,
         id: AttachmentId,
         staged: PathBuf,
+        progress: Option<UploadProgress>,
         reply: Sender<Result<AttachmentId>>,
     ) {
         let Some(friend) = self.host_of(community) else {
@@ -89,6 +90,7 @@ impl Driver {
             UploadWait {
                 friend,
                 staged,
+                progress,
                 reply,
             },
         );

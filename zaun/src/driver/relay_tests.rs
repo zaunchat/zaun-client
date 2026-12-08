@@ -95,7 +95,7 @@ mod driven {
 
     fn start(d: &mut Driver, name: &str, staged: PathBuf) -> Receiver<Result<SenderFile>> {
         let (tx, rx) = bounded(1);
-        d.relay_upload(name.to_owned(), staged, 10_000, tx);
+        d.relay_upload(name.to_owned(), staged, 10_000, None, tx);
         rx
     }
 

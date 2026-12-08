@@ -860,7 +860,26 @@ export type MessageOptions =
        * against `community.stickers` before anything leaves. A message of stickers needs no
        * text. */
       stickers?: (Expression | string)[];
+      /** How far each upload got. The files go up one after another; each, in turn, tells
+       * `{ file, sent: 0, total }` as it starts, before any byte leaves, then steps in
+       * between (about every 1% of a relay-only file as its chunks leave, every 5% of a kept
+       * one), only ever further, and `{ file, sent: total, total }` exactly once, when it is
+       * up and the host has it. `file` is the index in `files` (a file given twice is told
+       * for both); an embed picture that is none of `files` counts on after them, in the
+       * order the embeds name them. `total` is the file's size in bytes. A call that throws
+       * is reported and the post goes on. */
+      onUploadProgress?: (progress: UploadProgress) => void;
     };
+
+/** `MessageOptions.onUploadProgress`'s argument. */
+export interface UploadProgress {
+  /** The index in `files`; an embed picture that is none of them counts on after them. */
+  file: number;
+  /** Bytes of the file gone out: `0` as it starts, `total` once it is up. */
+  sent: number;
+  /** The file's size in bytes. */
+  total: number;
+}
 
 /** What `sendPending` takes: `send`'s options without files and embeds. */
 export interface PendingMessageOptions {

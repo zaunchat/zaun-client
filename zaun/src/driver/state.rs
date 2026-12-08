@@ -62,6 +62,7 @@ pub(crate) enum Request {
         community: CommunityId,
         id: AttachmentId,
         staged: PathBuf,
+        progress: Option<UploadProgress>,
         reply: Sender<Result<AttachmentId>>,
     },
     /// Put the staged file on the file servers as relay upload `name`, release it here and
@@ -71,6 +72,7 @@ pub(crate) enum Request {
         name: String,
         staged: PathBuf,
         deadline_ms: u64,
+        progress: Option<UploadProgress>,
         reply: Sender<Result<zaun_community_protocol::command::attachment::SenderFile>>,
     },
     /// Receive the big expression image `sha3` (§8.16) the host is about to send as a file;
@@ -198,8 +200,14 @@ pub(crate) struct PendingPost {
 pub(crate) struct UploadWait {
     pub(crate) friend: i64,
     pub(crate) staged: PathBuf,
+    pub(crate) progress: Option<UploadProgress>,
     pub(crate) reply: Sender<Result<AttachmentId>>,
 }
+
+/// Where an upload's progress goes: bytes out and the total, in the units SimpleX counts
+/// them (a relay upload's encrypted bytes, a sent file's own). Bounded by SimpleX's
+/// throttle, about a hundred a file; the caller drains it while it waits.
+pub(crate) type UploadProgress = Sender<(u64, u64)>;
 
 /// A download asked for, waiting for the host's file.
 pub(crate) struct DownloadWait {

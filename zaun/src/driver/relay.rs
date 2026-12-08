@@ -9,6 +9,7 @@ use zaun_community_protocol::command::attachment::SenderFile;
 use zaun_community_protocol::limits::ATTACHMENT_SIZE_MAX;
 
 use super::run::Driver;
+use super::state::UploadProgress;
 use crate::error::{Error, Result};
 use crate::upload::expires_ms;
 use crate::wire::RELAY_PREFIX;
@@ -46,6 +47,7 @@ pub(crate) struct RelayWait {
     pub(crate) phase: Phase,
     /// Wall ms after which it is given up.
     pub(crate) deadline_ms: u64,
+    pub(crate) progress: Option<UploadProgress>,
     pub(crate) reply: Sender<Result<SenderFile>>,
 }
 
@@ -88,6 +90,7 @@ impl Driver {
         name: String,
         staged: PathBuf,
         deadline_ms: u64,
+        progress: Option<UploadProgress>,
         reply: Sender<Result<SenderFile>>,
     ) {
         let request = SxRequest::UploadFile {
@@ -103,6 +106,7 @@ impl Driver {
             staged,
             phase: Phase::Uploading,
             deadline_ms,
+            progress,
             reply,
         };
         self.relays.insert(name, wait);

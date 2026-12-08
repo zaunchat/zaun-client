@@ -40,6 +40,15 @@ pub(crate) enum Wire {
     FileProgress { friend: i64, item: i64, percent: u8 },
     /// What became of relay upload `name`.
     Upload { name: String, state: UploadState },
+    /// How far relay upload `name` got: `sent` of its `total` encrypted bytes.
+    UploadProgress { name: String, sent: u64, total: u64 },
+    /// Part of a file this client sends a friend went up: `percent` of its `size`.
+    FileSendProgress {
+        friend: i64,
+        caption: String,
+        percent: u8,
+        size: u64,
+    },
     /// A file this client was receiving failed or was cancelled.
     FileFailed { friend: i64, item: i64 },
     /// A file this client sent finished uploading (`ok`), or failed.
@@ -73,6 +82,9 @@ pub(crate) fn classify(event: simplex_client::Event) -> Wire {
         SxEvent::Offline(offline) => Wire::Offline(offline),
         SxEvent::Raw(simplex_client::types::Event::Exited { .. }) => Wire::Exited,
         SxEvent::Raw(simplex_client::types::Event::Upload { name, state }) => upload(name, state),
+        SxEvent::Raw(simplex_client::types::Event::UploadProgress { name, sent, total }) => {
+            upload_progress(name, sent, total)
+        }
         _ => Wire::Ignored,
     }
 }
@@ -96,7 +108,8 @@ pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
         Heard::Offline(offline) => Wire::Offline(offline),
         Heard::Exited => Wire::Exited,
         Heard::Upload { name, state } => upload(name, state),
-        Heard::Data { .. } | Heard::Ready | Heard::UploadProgress { .. } => Wire::Ignored,
+        Heard::UploadProgress { name, sent, total } => upload_progress(name, sent, total),
+        Heard::Data { .. } | Heard::Ready => Wire::Ignored,
     }
 }
 
@@ -104,6 +117,15 @@ pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
 fn upload(name: String, state: UploadState) -> Wire {
     if name.starts_with(RELAY_PREFIX) {
         Wire::Upload { name, state }
+    } else {
+        Wire::Ignored
+    }
+}
+
+/// A relay upload's progress; any other upload's is the application's own.
+fn upload_progress(name: String, sent: u64, total: u64) -> Wire {
+    if name.starts_with(RELAY_PREFIX) {
+        Wire::UploadProgress { name, sent, total }
     } else {
         Wire::Ignored
     }
@@ -156,6 +178,12 @@ fn file_update(info: &ChatMessage) -> Wire {
             path: path.clone(),
         },
         (FileState::Failed | FileState::Cancelled, false) => Wire::FileFailed { friend, item },
+        (FileState::Sending { percent }, true) => Wire::FileSendProgress {
+            friend,
+            caption: media.caption.clone(),
+            percent: *percent,
+            size: media.size,
+        },
         (FileState::Receiving { percent }, false) => Wire::FileProgress {
             friend,
             item,

@@ -111,3 +111,20 @@ fn a_relay_attachment_expires_at_its_time_and_a_kept_one_never() {
         u64::MAX
     ));
 }
+
+#[test]
+fn upload_progress_is_told_in_bytes_of_the_file_and_reaches_its_size_only_at_the_end() {
+    let (total, size) = (262_144, 200_000);
+    assert_eq!(sent_of(0, total, size), 0);
+    assert_eq!(sent_of(total / 2, total, size), 100_000);
+    assert_eq!(
+        sent_of(total - 1, total, size),
+        size - 1,
+        "short until the end"
+    );
+    assert_eq!(sent_of(total, total, size), size);
+    assert_eq!(sent_of(total * 2, total, size), size, "never past the file");
+    assert_eq!(sent_of(5, 0, size), 0, "nothing to count against");
+    let big = 1u64 << 30;
+    assert_eq!(sent_of(big, big + 4096, big), big - 4096, "no overflow");
+}

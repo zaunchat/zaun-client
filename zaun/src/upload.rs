@@ -137,6 +137,21 @@ pub(crate) fn expires_ms(expires: Option<i64>) -> Option<u64> {
         .map(|s| s.saturating_mul(1_000))
 }
 
+/// The bytes of a file of `size` that `sent` of `total` stand for: a relay upload counts its
+/// encrypted bytes, a little more than the file's. Short of `size` until `sent` is `total`.
+#[must_use]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(dead_code, reason = "JS callers hear progress; native ones do not yet")
+)]
+pub(crate) fn sent_of(sent: u64, total: u64, size: u64) -> u64 {
+    if total == 0 {
+        return 0;
+    }
+    let share = u128::from(sent.min(total)) * u128::from(size) / u128::from(total);
+    u64::try_from(share).unwrap_or(size)
+}
+
 /// Whether `a` can no longer be downloaded because it expired: the host said so, or a
 /// relay-only attachment's `expires_at` is past at `now_ms`.
 #[must_use]

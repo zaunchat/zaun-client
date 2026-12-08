@@ -1,5 +1,8 @@
-//! Download progress: a received file's `Receiving { percent }` as bytes of the attachment, reported once per change.
+//! Transfer progress: a received file's `Receiving { percent }` as bytes of the attachment, reported once per change; an upload's handed to whoever waits for it.
 
+use zaun_community_protocol::command::attachment::parse_caption;
+
+use super::relay::Phase;
 use super::run::Driver;
 use crate::event::Event;
 
@@ -31,7 +34,39 @@ impl Driver {
         };
         self.emit(event);
     }
+
+    /// A relay upload's encrypted bytes out, for its caller while it goes up.
+    pub(crate) fn relay_progress(&mut self, name: &str, sent: u64, total: u64) {
+        let Some(w) = self
+            .relays
+            .get(name)
+            .filter(|w| w.phase == Phase::Uploading)
+        else {
+            return;
+        };
+        if let Some(tx) = &w.progress {
+            let _ = tx.send((sent, total)); // the caller gave up
+        }
+    }
+
+    /// A kept upload's share sent to the host (`Sending { percent }`) as bytes of the file.
+    pub(crate) fn send_progress(&mut self, friend: i64, caption: &str, percent: u8, size: u64) {
+        let Some(id) = parse_caption(caption) else {
+            return;
+        };
+        let Some(u) = self.uploads.get(&id).filter(|u| u.friend == friend) else {
+            return;
+        };
+        if let Some(tx) = &u.progress {
+            let _ = tx.send((received(size, percent), size)); // the caller gave up
+        }
+    }
 }
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "progress_tests.rs"]
+mod driven;
 
 #[cfg(test)]
 mod tests {

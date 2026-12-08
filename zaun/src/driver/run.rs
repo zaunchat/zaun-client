@@ -226,6 +226,13 @@ impl Driver {
                 ok,
             } => self.file_sent(friend, &caption, ok),
             Wire::Upload { name, state } => self.upload_told(&name, state),
+            Wire::UploadProgress { name, sent, total } => self.relay_progress(&name, sent, total),
+            Wire::FileSendProgress {
+                friend,
+                caption,
+                percent,
+                size,
+            } => self.send_progress(friend, &caption, percent, size),
             Wire::FileProgress {
                 friend,
                 item,

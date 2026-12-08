@@ -24,6 +24,7 @@ mod timer;
 mod typing;
 mod upload;
 mod upload_options;
+mod upload_progress;
 mod voice;
 
 pub use client::ZaunClient;

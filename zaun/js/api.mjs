@@ -329,17 +329,21 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   /** Everything a post or an edit sends, checked before anything is uploaded: each file
    * once (`uploads`), and each embed's data with the upload each picture waits for.
    * `attachments` is the message's own (an edit), whose pictures are found by name and
-   * which uploads nothing. */
+   * which uploads nothing. Each upload names the `files` it stands for (`numbers`, for
+   * `onUploadProgress`): its indexes in `files`, or for an embed picture none of them is, the
+   * next number after them. */
   function plan(o, attachments = null) {
     const uploads = [];
     const add = (f) => {
       const i = uploads.findIndex((u) => u.source === f.source);
       if (i >= 0) return i;
-      uploads.push(f);
+      uploads.push({ ...f, numbers: [] });
       return uploads.length - 1;
     };
     if (attachments && o.files?.length) throw bad("an edit uploads nothing; post the files anew");
-    for (const f of o.files ?? []) add(fileOf(f));
+    const files = o.files ?? [];
+    files.forEach((f, n) => uploads[add(fileOf(f))].numbers.push(n));
+    let extra = files.length;
     const ids = new Set();
     const embeds = (o.embeds ?? []).map((e) => {
       const b = e instanceof EmbedBuilder ? e : new EmbedBuilder(e);
@@ -355,6 +359,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         if (attachments) throw bad(`embeds.${slot}: an edit uploads nothing; give one of the message's attachments`);
         const i = ref.name !== undefined ? uploads.findIndex((u) => u.name === ref.name) : add(ref.file);
         if (i < 0) throw bad(`embeds.${slot}: attachment://${ref.name} names none of the message's files`);
+        if (!uploads[i].numbers.length) uploads[i].numbers.push(extra++);
         if (!isPicture(typeOf(uploads[i]))) {
           throw bad(`embeds.${slot}: ${uploads[i].name} is not a PNG, JPEG, GIF or WebP picture`);
         }
@@ -367,6 +372,32 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       throw bad("attachments: at most 10 files and pictures in all");
     }
     return { uploads, embeds };
+  }
+
+  /** `onUploadProgress` for one upload standing for files `numbers` of `total` bytes: `start`
+   * (`sent: 0`) before it goes, `end` (`sent: total`) once it is up, and `step` passes on the
+   * upload's own steps in between, only ever further. A callback that throws does not stop
+   * the post. */
+  function uploadProgress(callback, numbers, total) {
+    const tell = (sent) => {
+      if (typeof callback !== "function") return;
+      for (const file of numbers) {
+        try {
+          callback({ file, sent, total });
+        } catch (e) {
+          console.error("zaun-client: onUploadProgress threw", e);
+        }
+      }
+    };
+    let last = 0;
+    const step = (sent) => {
+      if (sent > last && sent < total) tell((last = sent));
+    };
+    return {
+      start: () => tell(0),
+      end: () => tell(total),
+      step: typeof callback === "function" ? step : undefined,
+    };
   }
 
   /** The embeds with each waiting picture's id: `ids[i]` is `uploads[i]`'s. */
@@ -1000,8 +1031,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * Posts a message: a string, an EmbedBuilder, or `{ content, embeds, files, reply,
      * mentions, allowedMentions, stickers }` where each file is `{ name, data, contentType? }` (`data` a
      * Uint8Array, an ArrayBuffer or a Blob) or a Blob, and `reply` a Message. Embeds and files
-     * are checked first; then each file and embed picture is uploaded once, and one message
-     * names them all. Only `mentions` (`{ everyone, members, roles }`) and `allowedMentions`
+     * are checked first; then each file and embed picture is uploaded once, one after
+     * another (`onUploadProgress` tells how far), and one message names them all. Only `mentions` (`{ everyone, members, roles }`) and `allowedMentions`
      * (`{ parse, users, roles }`, applied to the mentions the content shows) notify anyone.
      */
     async send(options) {
@@ -1015,8 +1046,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       if (p.embeds.length) now(() => raw.checkEmbeds(c, fill(p.embeds, p.uploads.map(() => PLACEHOLDER))));
       const ids = [];
       for (const f of p.uploads) {
-        const options = { ...(f.hints ?? {}), keep: o.keep === true };
-        ids.push(await call(raw.upload(c, this.id, await bytesOf(f.data), f.name, f.contentType ?? null, options)));
+        const bytes = await bytesOf(f.data);
+        const progress = uploadProgress(o.onUploadProgress, f.numbers, bytes.byteLength);
+        const options = { ...(f.hints ?? {}), keep: o.keep === true, onProgress: progress.step };
+        progress.start();
+        ids.push(await call(raw.upload(c, this.id, bytes, f.name, f.contentType ?? null, options)));
+        progress.end();
       }
       const embeds = fill(p.embeds, ids);
       const attachments = [...ids];

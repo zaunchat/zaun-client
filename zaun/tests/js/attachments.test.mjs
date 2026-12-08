@@ -118,3 +118,55 @@ test("attachment updates and download progress become events; KeepFiles is bit 2
   const c = client.community(COMMUNITY);
   assert.deepEqual([c.relayTtlSeconds, c.keepsFiles], [172_800, true]);
 });
+
+test("onUploadProgress tells each file in turn: 0 as it starts, steps, then its size once", async () => {
+  const { raw, channel } = setup();
+  const log = [];
+  raw.upload = async (community, ch, bytes, name, mime, options) => {
+    log.push(["upload", name]);
+    const n = bytes.byteLength;
+    // The runtime's own steps: some repeated, backwards or at the ends, which the wrapper drops.
+    for (const sent of [0, 2, 2, 1, Math.floor(n / 2), n - 1, n, n + 5]) options.onProgress?.(sent, n);
+    return A;
+  };
+  const a = { name: "a.bin", data: new Uint8Array(10) };
+  const b = { name: "b.bin", data: new Uint8Array(4) };
+  const pic = { name: "p.png", data: new Uint8Array(6) };
+  const embed = new api.EmbedBuilder().setTitle("t").setImage(pic);
+  await channel.send({
+    content: "x",
+    files: [a, b, a],
+    embeds: [embed],
+    onUploadProgress: (p) => log.push([p.file, p.sent, p.total]),
+  });
+  assert.deepEqual(log, [
+    [0, 0, 10], [2, 0, 10], ["upload", "a.bin"],
+    [0, 2, 10], [2, 2, 10], [0, 5, 10], [2, 5, 10], [0, 9, 10], [2, 9, 10],
+    [0, 10, 10], [2, 10, 10],
+    [1, 0, 4], ["upload", "b.bin"], [1, 2, 4], [1, 3, 4], [1, 4, 4],
+    [3, 0, 6], ["upload", "p.png"], [3, 2, 6], [3, 3, 6], [3, 5, 6], [3, 6, 6],
+  ]);
+});
+
+test("a tiny file still tells its start and its end, and a throwing callback stops nothing", async () => {
+  const { raw, channel } = setup();
+  const seen = [];
+  raw.upload = async () => A;
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args);
+  try {
+    const m = await channel.send({
+      files: [{ name: "t.txt", data: new Uint8Array(1) }],
+      onUploadProgress: (p) => {
+        seen.push([p.file, p.sent, p.total]);
+        throw new Error("ui");
+      },
+    });
+    assert.ok(m);
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(seen, [[0, 0, 1], [0, 1, 1]]);
+  assert.equal(errors.length, 2);
+});
