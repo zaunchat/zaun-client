@@ -6,11 +6,20 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # One pull request a week for every crate update: one CI run and one cache instead of one each.
+    groups:
+      cargo:
+        patterns: ["*"]
     ignore:
       # The RustCrypto crates still pin getrandom 0.3; the 0.4 copy only exists to turn on
       # its JS backend, so a major bump of our 0.3 line cannot build.
       - dependency-name: getrandom
         update-types: ["version-update:semver-major"]
+      # Git dependencies pinned by hand, in the order of the pin chain: zaun-community's crates
+      # (zaun-community-*, zaun-host, zaun-bot-runtime, zaun-voice), zaun-registry's, and the
+      # simplex-client they ask for from this repository.
+      - dependency-name: "zaun-*"
+      - dependency-name: simplex-client
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -20,9 +29,15 @@ updates:
     ignore:
       # Pinned through its `toolchain` input; its tags are Rust versions, not action releases.
       - dependency-name: dtolnay/rust-toolchain
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /worker
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      worker:
+        patterns: ["*"]
