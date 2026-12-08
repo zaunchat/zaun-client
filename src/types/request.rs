@@ -66,6 +66,13 @@ pub enum Request {
         name: String,
         path: PathBuf,
     },
+    /// `UploadFile` with chunks cut by `plan`: `ChunkPlan::Streaming` for audio and video
+    /// read while they download.
+    UploadPlanned {
+        name: String,
+        path: PathBuf,
+        plan: crate::types::model::ChunkPlan,
+    },
     /// An ordinary file message to a friend from upload `name`, as `SendFile` sends one: the
     /// friend gets a recipient description of their own, and more recipients are added on
     /// the servers when the spare ones run out, so the file's bytes go up once. Sent before

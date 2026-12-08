@@ -1,10 +1,10 @@
 //! Uploading a file held in memory: encrypt it whole, then its chunks one by one, then the descriptions (Agent.hs `encryptFileForUpload`, send workers).
 use crate::crypto::{CbNonce, SbKey, random_array, sha512};
+use crate::types::model::ChunkPlan;
 
 use super::super::address::XftpServer;
-use super::super::chunks::{
-    ChunkSpec, FILE_SIZE_LEN, MAX_FILE_SIZE_HARD, prepare_chunk_sizes, prepare_chunk_specs,
-};
+use super::super::chunk_plan::plan_chunk_sizes;
+use super::super::chunks::{ChunkSpec, FILE_SIZE_LEN, MAX_FILE_SIZE_HARD, prepare_chunk_specs};
 use super::super::error::XftpError;
 use super::super::file_encrypt::encrypt_bytes;
 use super::super::file_header::FileHeader;
@@ -36,6 +36,19 @@ impl MemUpload {
         recipients: usize,
         storage_hours: Option<u32>,
     ) -> Result<Self, XftpError> {
+        let plan = ChunkPlan::Default;
+        Self::planned(content, name, servers, recipients, storage_hours, plan)
+    }
+
+    /// [`new`](Self::new), its chunks cut by `plan`.
+    pub fn planned(
+        content: &[u8],
+        name: &str,
+        servers: &[XftpServer],
+        recipients: usize,
+        storage_hours: Option<u32>,
+        plan: ChunkPlan,
+    ) -> Result<Self, XftpError> {
         if servers.is_empty() {
             return Err(XftpError::NoServers);
         }
@@ -50,7 +63,7 @@ impl MemUpload {
                 "the file is larger than XFTP allows".into(),
             ));
         }
-        let sizes = prepare_chunk_sizes(payload + FILE_SIZE_LEN + AUTH_TAG_SIZE as u64);
+        let sizes = plan_chunk_sizes(payload + FILE_SIZE_LEN + AUTH_TAG_SIZE as u64, plan);
         let enc_size = sizes.iter().map(|s| u64::from(*s)).sum();
         let (key, nonce) = (SbKey::random()?, CbNonce::random()?);
         let encrypted = encrypt_bytes(content, &header, &key, &nonce, enc_size)?;

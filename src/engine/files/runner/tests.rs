@@ -68,6 +68,8 @@ pub(super) struct Rig {
     pub(super) key: FileKey,
     /// The bytes told of a file put up once, in order.
     pub(super) told: Vec<(u64, u64)>,
+    /// How the next upload is cut into chunks.
+    pub(super) plan: crate::types::model::ChunkPlan,
 }
 
 impl Rig {
@@ -92,6 +94,7 @@ impl Rig {
             source: PathBuf::new(),
             key: FileKey { friend: 1, item: 7 },
             told: Vec::new(),
+            plan: crate::types::model::ChunkPlan::Default,
         }
     }
 
@@ -156,6 +159,7 @@ impl Rig {
             name: "cat.png".into(),
             work_dir: PathBuf::new(),
             servers: vec![fake.address.clone()],
+            plan: self.plan,
             cancel,
         };
         self.transfers.upload(req, self.tx.clone());
@@ -261,6 +265,7 @@ fn a_file_put_up_once_in_memory_hands_back_its_sender_description() {
         name: "cat.png".into(),
         work_dir: PathBuf::new(),
         servers: vec![fake.address.clone()],
+        plan: crate::types::model::ChunkPlan::Default,
         cancel: Arc::default(),
     };
     rig.transfers.upload(req, rig.tx.clone());

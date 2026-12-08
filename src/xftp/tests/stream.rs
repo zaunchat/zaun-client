@@ -2,14 +2,20 @@
 use super::fake_server::Fake;
 use super::rig::{Rig, T0};
 use crate::crypto::{random_vec, sha3_256};
+use crate::types::model::ChunkPlan;
 use crate::xftp::description::FileDescription;
 use crate::xftp::{MemStream, MemUpload, SessionEvent, Step, XftpError};
 
 const LIMIT: u64 = 64 << 20;
 
 fn upload(fake: &Fake, content: &[u8]) -> FileDescription {
+    upload_as(fake, content, ChunkPlan::Default)
+}
+
+/// Puts `content` up cut by `plan`; the recipient's description.
+pub(super) fn upload_as(fake: &Fake, content: &[u8], plan: ChunkPlan) -> FileDescription {
     let servers = [fake.address.clone()];
-    let mut up = MemUpload::new(content, "clip.mp4", &servers, 1, None).unwrap();
+    let mut up = MemUpload::planned(content, "clip.mp4", &servers, 1, None, plan).unwrap();
     let mut rig: Option<Rig> = None;
     loop {
         let call = match up.next_step().unwrap() {
@@ -44,7 +50,11 @@ fn answer(r: &mut Rig) -> crate::xftp::Answer {
 }
 
 /// Runs the stream's next FGET; `false` when it has none.
-fn step(fake: &Fake, rig: &mut Option<Rig>, m: &mut MemStream) -> Result<bool, XftpError> {
+pub(super) fn step(
+    fake: &Fake,
+    rig: &mut Option<Rig>,
+    m: &mut MemStream,
+) -> Result<bool, XftpError> {
     let Some(call) = m.next_call()? else {
         return Ok(false);
     };
@@ -62,7 +72,13 @@ fn step(fake: &Fake, rig: &mut Option<Rig>, m: &mut MemStream) -> Result<bool, X
 }
 
 /// Fetches until `len` bytes from `offset` are read (as several reads when they span chunks).
-fn read(fake: &Fake, rig: &mut Option<Rig>, m: &mut MemStream, offset: u64, len: u64) -> Vec<u8> {
+pub(super) fn read(
+    fake: &Fake,
+    rig: &mut Option<Rig>,
+    m: &mut MemStream,
+    offset: u64,
+    len: u64,
+) -> Vec<u8> {
     let mut out = Vec::new();
     while (out.len() as u64) < len {
         let at = offset + out.len() as u64;
@@ -78,7 +94,7 @@ fn read(fake: &Fake, rig: &mut Option<Rig>, m: &mut MemStream, offset: u64, len:
     out
 }
 
-fn fgets(fake: &Fake) -> usize {
+pub(super) fn fgets(fake: &Fake) -> usize {
     let seen = fake.store.lock().unwrap().seen.clone();
     seen.iter().filter(|c| *c == "FGET").count()
 }

@@ -36,7 +36,7 @@ pub(super) struct Job {
 fn upload(req: &super::super::transfers::UploadReq, mem: &MemFiles) -> Result<Work, XftpError> {
     let recipients = recipients_for(req.members);
     let made = mem.with_bytes(&req.source, |b| {
-        MemUpload::new(b, &req.name, &req.servers, recipients, None)
+        MemUpload::planned(b, &req.name, &req.servers, recipients, None, req.plan)
     });
     let machine =
         made.unwrap_or_else(|| Err(XftpError::File("the file is not in memory".into())))?;

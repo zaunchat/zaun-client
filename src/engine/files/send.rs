@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::types::model::{ChatRef, FileState, Media, MessageAuthor};
+use crate::types::model::{ChatRef, ChunkPlan, FileState, Media, MessageAuthor};
 use crate::types::{Event, FileKind};
 
 use super::body::{content, show};
@@ -127,6 +127,7 @@ impl<A: AgentPort> Engine<A> {
             name,
             work_dir: self.files.dir.join("xftp-tmp"),
             servers: self.files.servers.clone(),
+            plan: ChunkPlan::Default,
             cancel,
         };
         self.files.transfers.upload(req, self.jobs.tx.clone());

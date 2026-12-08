@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use crate::smp::{Clock, SystemClock};
+use crate::types::model::ChunkPlan;
 
 use super::address::XftpServer;
 use super::chunks::ChunkSpec;
@@ -26,6 +27,8 @@ pub struct UploadParams<'a> {
     /// How many recipients each chunk is made for (the chat uses 4 for a direct file).
     pub recipients: usize,
     pub storage_hours: Option<u32>,
+    /// How the file is cut into chunks.
+    pub plan: ChunkPlan,
 }
 
 fn read_chunk(file: &mut File, spec: ChunkSpec) -> Result<Vec<u8>, XftpError> {
@@ -50,6 +53,7 @@ pub fn upload(
         params.source,
         params.file_name,
         params.work_dir,
+        params.plan,
         CancelFlag(cancel),
     )?;
     let clock = SystemClock::new();

@@ -100,6 +100,7 @@ pub fn check(request: &Request) -> Result<(), Refusal> {
             text_fits(fallback_text)
         }
         Request::UploadFile { name, .. }
+        | Request::UploadPlanned { name, .. }
         | Request::DeleteUpload { name }
         | Request::AdoptUpload { name, .. }
         | Request::ReleaseUpload { name } => upload_name(name),

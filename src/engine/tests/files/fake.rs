@@ -22,6 +22,8 @@ pub struct Script {
     /// The name a download saves the file under.
     pub save_as: String,
     pub uploads: Vec<FileKey>,
+    /// How each upload was to be cut into chunks, in order.
+    pub plans: Vec<crate::types::model::ChunkPlan>,
     pub downloads: Vec<FileKey>,
     /// Downloads to read while they run; they stay running until the test posts a result.
     pub streams: Vec<FileKey>,
@@ -52,6 +54,7 @@ impl Transfers for Fake {
         let key = req.key;
         let (hold, fail, description) = self.with(|s| {
             s.uploads.push(key);
+            s.plans.push(req.plan);
             s.jobs.push(req.job);
             s.flags.push((key, req.cancel));
             (s.hold, s.fail, s.description.clone())

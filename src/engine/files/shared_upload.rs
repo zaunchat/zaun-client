@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::types::Event;
-use crate::types::model::UploadState;
+use crate::types::model::{ChunkPlan, UploadState};
 
 use super::send::file_name;
 use super::shared::{Phase, SharedUpload};
@@ -13,7 +13,7 @@ use crate::engine::error::{Code, Result, fail};
 use crate::engine::machine::Engine;
 
 impl<A: AgentPort> Engine<A> {
-    pub(crate) fn upload_file(&mut self, name: &str, path: &Path) -> Result<()> {
+    pub(crate) fn upload_file(&mut self, name: &str, path: &Path, plan: ChunkPlan) -> Result<()> {
         if self.files.servers.is_empty() {
             return Err(fail(Code::RequestFailed, "no file server"));
         }
@@ -63,6 +63,7 @@ impl<A: AgentPort> Engine<A> {
             name: file_name,
             work_dir: self.files.dir.join("xftp-tmp"),
             servers: self.files.servers.clone(),
+            plan,
             cancel,
         };
         self.files.transfers.upload(req, self.jobs.tx.clone());

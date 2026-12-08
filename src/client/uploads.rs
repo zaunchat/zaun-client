@@ -5,7 +5,7 @@ use std::path::Path;
 use super::error::Result;
 use super::handle::Client;
 use super::sending::SendHandle;
-use crate::types::model::{ChatRef, SenderDescription};
+use crate::types::model::{ChatRef, ChunkPlan, SenderDescription};
 use crate::types::{FileKind, Request};
 
 impl Client {
@@ -15,6 +15,21 @@ impl Client {
         self.request(Request::UploadFile {
             name: name.to_owned(),
             path: path.as_ref().to_owned(),
+        })
+    }
+
+    /// [`upload_file`](Self::upload_file) with chunks cut by `plan`: `ChunkPlan::Streaming`
+    /// for audio and video read while they download.
+    pub fn upload_file_planned(
+        &self,
+        name: &str,
+        path: impl AsRef<Path>,
+        plan: ChunkPlan,
+    ) -> Result<()> {
+        self.request(Request::UploadPlanned {
+            name: name.to_owned(),
+            path: path.as_ref().to_owned(),
+            plan,
         })
     }
 

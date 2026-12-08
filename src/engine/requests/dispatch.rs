@@ -1,5 +1,6 @@
 //! The request table: the limits first, then each request to its handler; a handler's error answers `Failed`.
 
+use crate::types::model::ChunkPlan;
 use crate::types::{Event, Request};
 
 use super::kind::kind_of;
@@ -62,7 +63,10 @@ impl<A: AgentPort> Engine<A> {
                 };
                 self.send_file(chat, &path, kind, meta)
             }
-            Request::UploadFile { name, path } => self.upload_file(&name, &path),
+            Request::UploadFile { name, path } => {
+                self.upload_file(&name, &path, ChunkPlan::Default)
+            }
+            Request::UploadPlanned { name, path, plan } => self.upload_file(&name, &path, plan),
             Request::SendUploaded {
                 chat,
                 name,

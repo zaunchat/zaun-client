@@ -152,6 +152,7 @@ fn run_upload(req: &UploadReq, tx: &Sender<JobDone>) -> Result<Uploaded, String>
         servers: &req.servers,
         recipients: recipients_for(req.members),
         storage_hours: None,
+        plan: req.plan,
     };
     let mut throttle = Throttle::new(req.key, req.job);
     let mut progress = |done, total| throttle.tell(done, total, tx);

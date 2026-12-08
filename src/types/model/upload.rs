@@ -51,3 +51,18 @@ impl Drop for SenderDescription {
         self.0.zeroize();
     }
 }
+
+/// How a file put up once is cut into chunks (`Request::UploadPlanned`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChunkPlan {
+    /// As the SimpleX apps cut it (Client.hs `prepareChunkSizes`): the biggest chunks the file
+    /// fills, up to 4 MiB. A 3–4 MB file is one chunk.
+    #[default]
+    Default,
+    /// For audio and video read while they download: a reader has no byte of a chunk before the
+    /// whole chunk arrived and its digest checked, so the first chunk is 256 KiB, then 1 MiB
+    /// ones to 8 MiB into the file, then 4 MiB ones, and the last few, where a player looks
+    /// for an MP4's index, at most 1 MiB. Never more bytes than `Default`.
+    Streaming,
+}

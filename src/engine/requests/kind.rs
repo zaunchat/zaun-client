@@ -18,6 +18,7 @@ pub fn kind_of(r: &Request) -> RequestKind {
         Request::Send { .. } => K::Send,
         Request::SendFile { .. } | Request::SendUploaded { .. } => K::SendFile,
         Request::UploadFile { .. }
+        | Request::UploadPlanned { .. }
         | Request::DeleteUpload { .. }
         | Request::AdoptUpload { .. }
         | Request::ReleaseUpload { .. } => K::File,

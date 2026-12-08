@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::types::model::ChatRef;
+use crate::types::model::{ChatRef, ChunkPlan};
 use crossbeam_channel::Sender;
 
 use crate::engine::jobs::JobDone;
@@ -82,6 +82,8 @@ pub struct UploadReq {
     pub name: String,
     pub work_dir: PathBuf,
     pub servers: Vec<XftpServer>,
+    /// How the file is cut into chunks.
+    pub plan: ChunkPlan,
     pub cancel: Arc<AtomicBool>,
 }
 

@@ -46,6 +46,19 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   has not acknowledged), so a single-chunk file moves too. WebAssembly:
   `Heard::UploadProgress`, and a `raw` event. Such progress used to be looked up as a
   message's file, not found, and dropped.
+- **`Request::UploadPlanned { name, path, plan }`** (`Client::upload_file_planned`) is
+  `UploadFile` with its chunks cut by a `ChunkPlan`. `ChunkPlan::Streaming`, for audio and
+  video read while they download: a reader has no byte of a chunk before the whole chunk
+  arrived and its digest checked, and the apps' plan (`Default`) puts a 3–4 MB file in one
+  4 MiB chunk. Streaming cuts 256 KiB first, then 1 MiB chunks to 8 MiB into the file, then
+  4 MiB ones, and a tail of at most 1 MiB in the fewest chunks that hold it exactly (where a
+  player looks for an MP4's index). Its total is the payload rounded up to 64 KiB, never more
+  than the apps' plan, so a host's `AdoptUpload` size check takes it. Encrypted bytes, old →
+  new: 200 KB `[256K]` → `[256K]`; 1 MB `[1M]` → `[256K ×4]`; 3.5 MB `[4M]` →
+  `[256K, 1M ×3, 64K ×2]`; 10 MB `[4M ×2, 1M ×2]` → `[256K, 1M ×9, 256K, 64K]`; 100 MB
+  `[4M ×24]` → `[256K, 1M ×8, 4M ×21, 1M ×3, 64K ×2]`. A 1 GiB file's description
+  grows from 257 to 269 chunks, about 7%. `UploadFile`, `SendFile` and `MemUpload::new` keep
+  the apps' plan; `MemUpload::planned` and `UploadParams::plan` choose.
 
 #### Changed
 

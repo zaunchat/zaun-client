@@ -272,3 +272,34 @@ fn an_upload_goes_to_friends_only_and_its_name_has_a_limit() {
     assert!(out.iter().any(|e| matches!(e, Event::Failed { .. })));
     assert_eq!(fake.with(|s| s.uploads.len()), 1);
 }
+
+#[test]
+fn a_file_put_up_once_is_cut_as_its_request_asks_and_a_message_file_as_the_apps_cut_it() {
+    use crate::types::model::ChunkPlan;
+    let (mut t, fake) = setup();
+    fake.with(|s| s.hold = true);
+    let (bob, _) = t.friend("bob");
+    let path = put(&t, "clip.mp4");
+    t.req(Request::UploadPlanned {
+        name: "clip".into(),
+        path: path.clone(),
+        plan: ChunkPlan::Streaming,
+    });
+    t.req(Request::UploadFile {
+        name: "plain".into(),
+        path: put(&t, "a.bin"),
+    });
+    t.req(Request::SendFile {
+        chat: ChatRef::Direct(bob),
+        path,
+        kind: FileKind::File,
+        preview: None,
+        duration: None,
+        text: String::new(),
+    });
+    let plans = fake.with(|s| s.plans.clone());
+    assert_eq!(
+        plans,
+        [ChunkPlan::Streaming, ChunkPlan::Default, ChunkPlan::Default]
+    );
+}

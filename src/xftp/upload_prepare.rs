@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use crate::crypto::{CbNonce, SbKey, random_array};
 use crate::encoding::b64_encode;
+use crate::types::model::ChunkPlan;
 
-use super::chunks::{
-    ChunkSpec, FILE_SIZE_LEN, MAX_FILE_SIZE_HARD, prepare_chunk_sizes, prepare_chunk_specs,
-};
+use super::chunk_plan::plan_chunk_sizes;
+use super::chunks::{ChunkSpec, FILE_SIZE_LEN, MAX_FILE_SIZE_HARD, prepare_chunk_specs};
 use super::error::XftpError;
 use super::file_digest::sha512_files;
 use super::file_encrypt::{EncryptParams, encrypt_file};
@@ -33,6 +33,7 @@ pub(super) fn prepare(
     source: &Path,
     file_name: &str,
     work_dir: &Path,
+    plan: ChunkPlan,
     cancel: CancelFlag<'_>,
 ) -> Result<Prepared, XftpError> {
     let content_len = fs::metadata(source)?.len();
@@ -47,7 +48,7 @@ pub(super) fn prepare(
             "the file is larger than XFTP allows".into(),
         ));
     }
-    let sizes = prepare_chunk_sizes(payload + FILE_SIZE_LEN + AUTH_TAG_SIZE as u64);
+    let sizes = plan_chunk_sizes(payload + FILE_SIZE_LEN + AUTH_TAG_SIZE as u64, plan);
     let enc_size = sizes.iter().map(|s| u64::from(*s)).sum();
     let (key, nonce) = (SbKey::random()?, CbNonce::random()?);
     fs::create_dir_all(work_dir)?;

@@ -6,6 +6,7 @@ mod add;
 mod address;
 mod call;
 mod chunk_open;
+mod chunk_plan;
 mod chunks;
 #[cfg(feature = "native")]
 mod client;
@@ -61,6 +62,7 @@ pub use add::add_recipients;
 pub use address::XftpServer;
 pub use call::{decode_answer, encode_call, post};
 pub use chunk_open::{fetched_len, open_fetched};
+pub use chunk_plan::plan_chunk_sizes;
 pub use chunks::{
     CHUNK_SIZE_0, CHUNK_SIZE_1, CHUNK_SIZE_2, CHUNK_SIZE_3, ChunkSpec, FILE_SIZE_LEN, GB, KB,
     MAX_FILE_SIZE, MAX_FILE_SIZE_HARD, MB, SERVER_CHUNK_SIZES, encrypted_size, prepare_chunk_sizes,
