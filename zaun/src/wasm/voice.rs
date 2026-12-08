@@ -122,6 +122,9 @@ pub(super) struct VoiceInner {
     /// The transport's hooks; they live as long as the stay.
     hooks: RefCell<Vec<Box<dyn std::any::Any>>>,
     handlers: RefCell<HashMap<String, Vec<js_sys::Function>>>,
+    /// Each open connection's member, by session: a link that closes after its peer left
+    /// (its videos end then) still names whose it was. Goes when the link closes.
+    links: RefCell<HashMap<String, MemberId>>,
     ended: Cell<bool>,
     /// What the join decided, carried out on the first run, once the application has had
     /// the `Voice` and could add its handlers.
@@ -164,7 +167,12 @@ impl VoiceInner {
                 return;
             }
             match a {
-                Act::Open { session, offer, .. } => {
+                Act::Open {
+                    session,
+                    member,
+                    offer,
+                } => {
+                    self.links.borrow_mut().insert(session.to_b64(), member);
                     if let Some(p) = self.peers.borrow().as_ref() {
                         drop(p.open(&session.to_b64(), offer));
                     }
@@ -173,6 +181,7 @@ impl VoiceInner {
                     if let Some(p) = self.peers.borrow().as_ref() {
                         p.close(&session.to_b64());
                     }
+                    self.links.borrow_mut().remove(&session.to_b64());
                 }
                 Act::Signal(session, signal) => {
                     let json = serde_json::to_string(&signal).unwrap_or_default();
@@ -443,8 +452,10 @@ impl VoiceInner {
     }
 
     fn member_of(&self, session: &str) -> JsValue {
-        let session: Option<VoiceSessionId> = serde_json::from_value(session.into()).ok();
-        let member = session.and_then(|s| self.stay.try_borrow().ok()?.member(&s));
+        let id: Option<VoiceSessionId> = serde_json::from_value(session.into()).ok();
+        let member = id
+            .and_then(|s| self.stay.try_borrow().ok()?.member(&s))
+            .or_else(|| self.links.borrow().get(session).copied());
         member.map_or(JsValue::NULL, |m| m.to_b64().into())
     }
 }
@@ -915,6 +926,7 @@ pub(super) async fn join(
         peers: RefCell::new(None),
         hooks: RefCell::new(Vec::new()),
         handlers: RefCell::new(HashMap::new()),
+        links: RefCell::new(HashMap::new()),
         ended: Cell::new(false),
         pending: RefCell::new(Vec::new()),
         sent: Cell::new(0.0),
