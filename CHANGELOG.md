@@ -60,6 +60,24 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client 0.9.3 (zaun-v0.9.3, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.2)
+
+#### Fixed
+
+- **Joining voice no longer waits for ICE gathering to complete.** In browsers and Node.js
+  (werift), the relay probe, each offer and each answer waited for gathering to complete, for
+  up to 8 s. A browser that holds TURN allocations may never get there: Chromium never did
+  against Cloudflare's TURN with UDP, TCP and TLS URLs. So a join waited 8 s for the probe and
+  8 s more for each description, and a hosted bot that joined a member's channel waited 8 s for
+  the member's answer.
+  - The probe now answers at the first relay candidate.
+  - A description goes out 300 ms after the first candidate that can carry the call (relay when
+    the host lists a TURN server, server-reflexive with only STUN), once the description holds
+    it; a runtime that writes candidates into it only at the end (werift) waits as before.
+  - Measured in headless Chromium between two relay-only peers on Cloudflare's TURN: offer to
+    connected went from 16.2 s to 1.1 s, and the probe from 8 s to 0.15 s. werift completed
+    gathering in about 0.1 s before and after.
+
 ### zaun-client 0.9.2 (zaun-v0.9.2, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.1)
 
 #### Fixed
