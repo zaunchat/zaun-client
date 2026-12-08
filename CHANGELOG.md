@@ -84,6 +84,30 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client 0.10.0 (zaun-v0.10.0, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.3)
+
+#### Added
+
+- **Upload progress on `send`.** `MessageOptions.onUploadProgress({ file, sent, total })`:
+  the files go up one after another, and each in turn tells `sent: 0` as it starts, before
+  any byte leaves, then steps only ever further (about every 1% of a relay-only file as its
+  chunks leave, every 5% of a kept one), and `sent: total` exactly once when its upload
+  resolved, so a UI can show queued, uploading and done. `file` is the index in `files` (a
+  file given twice is told for both); an embed picture that is none of them counts on after
+  them. `total` is the file's size. A callback that throws is reported and the post goes on.
+- **`raw.upload`'s `onProgress(sent, total)`** (`UploadOptions`): the SimpleX client's
+  `Event::UploadProgress` for a relay-only upload, or a kept upload's `Sending` percent,
+  scaled to the file's own bytes.
+
+#### Changed
+
+- **Relay-only audio and video go up cut for streaming** (`ChunkPlan::Streaming`): 256 KiB
+  first, then 1 MiB chunks, then 4 MiB ones, and a small tail. A reader's stream has no byte
+  of a chunk before all of it arrived, so a 3.5 MB video that was one 4 MiB chunk now plays
+  from its first 256 KiB, and a seek to an MP4's index at the end fetches 256 KiB and the
+  small chunks of the tail (at most 1 MiB each), not the whole file. Other files, and kept ones (the host makes the copy
+  readers fetch), are cut as before.
+
 ### zaun-client 0.9.3 (zaun-v0.9.3, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.2)
 
 #### Fixed
