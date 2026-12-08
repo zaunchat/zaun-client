@@ -8,6 +8,27 @@
 
 /** How long ICE gathering may take before the description goes out as it is. */
 const GATHER_MS = 8000;
+/** How long the other candidates get once the first one that can carry the call is in (as in
+ * voice.js). */
+const SETTLE_MS = 300;
+
+// voice.js is a wasm-bindgen snippet, copied on its own into the package, so these two are
+// repeated here rather than imported from it.
+
+/** The candidate type a description waits for: a relay one when `config` has a TURN server
+ * (or allows only relays), a server-reflexive one when it has only STUN, else any. */
+function wantedCandidate(config) {
+  const urls = (config?.iceServers ?? []).flatMap((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]));
+  if (config?.iceTransportPolicy === "relay" || urls.some((u) => /^turns?:/i.test(u ?? ""))) return "relay";
+  if (urls.some((u) => /^stuns?:/i.test(u ?? ""))) return "srflx";
+  return null;
+}
+
+/** Whether `line` (a candidate, with or without `a=`) is of the type `want` (null: any). */
+function candidateFits(line, want) {
+  const typ = / typ (\w+)/.exec(line ?? "")?.[1];
+  return typ !== undefined && (want === null || typ === want);
+}
 /** RTP sequence numbers wrap at 16 bits, timestamps at 32. */
 const SEQ = 0x10000;
 const TS = 0x100000000;
@@ -38,26 +59,55 @@ export function nodeVoice(werift) {
     },
   });
 
-  const gathered = (pc) =>
+  /** Resolves once `pc`'s description can go out: gathering is complete, or `settle` ms after
+   * the first candidate of the type `config` waits for once the description holds one, or
+   * after GATHER_MS. With `seenIsEnough` (the relay probe) the candidate's event is enough.
+   * Resolves to whether such a candidate came. */
+  const gathered = (pc, config, settle = SETTLE_MS, seenIsEnough = false) =>
     new Promise((done) => {
-      if (pc.iceGatheringState === "complete") return done();
+      const want = wantedCandidate(config);
+      const inDescription = () =>
+        (pc.localDescription?.sdp ?? "")
+          .split(/\r?\n/)
+          .some((l) => l.startsWith("a=candidate:") && candidateFits(l, want));
+      if (pc.iceGatheringState === "complete") return done(inDescription());
+      let seen = false;
+      let soon = null;
+      let settled = false;
       const timer = setTimeout(finish, GATHER_MS);
-      const sub = pc.iceGatheringStateChange.subscribe((state) => state === "complete" && finish());
+      const subs = [
+        pc.iceGatheringStateChange.subscribe((state) => state === "complete" && finish()),
+        pc.onIceCandidate?.subscribe((c) => c && candidateFits(c.candidate, want) && found()),
+      ];
+      if (inDescription()) found();
+      // After the settle time, the first moment the description holds a fitting candidate.
+      function check() {
+        if (settled && (seenIsEnough || inDescription())) finish();
+      }
+      function found() {
+        seen = true;
+        soon ??= setTimeout(() => {
+          settled = true;
+          check();
+        }, settle);
+        check();
+      }
       function finish() {
         clearTimeout(timer);
-        sub.unSubscribe?.();
-        done();
+        clearTimeout(soon);
+        for (const sub of subs) sub?.unSubscribe?.();
+        done(seen || inDescription());
       }
     });
 
-  /** Whether a relay candidate can be had with `config` within `ms`. */
+  /** Whether a relay candidate can be had with `config` within `ms`: the first one answers. */
   async function probeRelay(config, ms) {
-    const pc = new RTCPeerConnection({ ...settings(config), iceTransportPolicy: "relay" });
+    const relayOnly = { ...settings(config), iceTransportPolicy: "relay" };
+    const pc = new RTCPeerConnection(relayOnly);
     try {
       pc.addTransceiver("audio", { direction: "sendrecv" });
       await pc.setLocalDescription(await pc.createOffer());
-      await Promise.race([gathered(pc), new Promise((done) => setTimeout(done, ms))]);
-      return / typ relay /.test(pc.localDescription?.sdp ?? "");
+      return await Promise.race([gathered(pc, relayOnly, 0, true), new Promise((done) => setTimeout(() => done(false), ms))]);
     } catch {
       return false;
     } finally {
@@ -111,7 +161,7 @@ export function nodeVoice(werift) {
       try {
         link.transceiver = link.pc.addTransceiver("audio", { direction: "sendrecv" });
         await link.pc.setLocalDescription(await link.pc.createOffer());
-        await gathered(link.pc);
+        await gathered(link.pc, this.config);
         this.hooks.signal(session, JSON.stringify({ t: "offer", sdp: link.pc.localDescription.sdp }));
       } catch {
         this.hooks.failed(session, "an offer could not be made");
@@ -128,7 +178,7 @@ export function nodeVoice(werift) {
           link.transceiver = link.pc.getTransceivers().find((t) => t.kind === "audio") ?? null;
           if (link.transceiver) link.transceiver.direction = "sendrecv";
           await link.pc.setLocalDescription(await link.pc.createAnswer());
-          await gathered(link.pc);
+          await gathered(link.pc, this.config);
           this.hooks.signal(session, JSON.stringify({ t: "answer", sdp: link.pc.localDescription.sdp }));
         } else if (s.t === "answer") {
           await link.pc.setRemoteDescription({ type: "answer", sdp: s.sdp });

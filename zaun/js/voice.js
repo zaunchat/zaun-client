@@ -11,6 +11,12 @@
 
 /** How long ICE gathering may take before the description goes out as it is. */
 const GATHER_MS = 8000;
+/** How long the other candidates get once the first one that can carry the call is in. A
+ * browser can take many seconds to call gathering complete (some never do while a TURN server
+ * holds an allocation open), but a relay's UDP, TCP and TLS candidates come within about
+ * 100 ms of each other. Later candidates are not sent: the ones in the description carry the
+ * call. */
+const SETTLE_MS = 300;
 
 /** Where a runtime without WebRTC (Node.js, Bun) puts the transport it brings (voice-node.mjs),
  * or why it has none. */
@@ -101,28 +107,81 @@ function transformWorker(hooks) {
   return worker;
 }
 
-function gathered(pc) {
-  if (pc.iceGatheringState === "complete") return Promise.resolve();
+/** The candidate type a description waits for: a relay one when `config` has a TURN server
+ * (or allows only relays), a server-reflexive one when it has only STUN, else any. */
+export function wantedCandidate(config) {
+  const urls = (config?.iceServers ?? []).flatMap((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]));
+  if (config?.iceTransportPolicy === "relay" || urls.some((u) => /^turns?:/i.test(u ?? ""))) return "relay";
+  if (urls.some((u) => /^stuns?:/i.test(u ?? ""))) return "srflx";
+  return null;
+}
+
+/** Whether `line` (a candidate, with or without `a=`) is of the type `want` (null: any). */
+export function candidateFits(line, want) {
+  const typ = / typ (\w+)/.exec(line ?? "")?.[1];
+  return typ !== undefined && (want === null || typ === want);
+}
+
+/**
+ * Resolves once `pc`'s description can go out: gathering is complete, or `settle` ms after the
+ * first candidate of the type `config` waits for (wantedCandidate) once the description holds
+ * one (a runtime that writes candidates into it only at the end waits for that), or after
+ * GATHER_MS. With `seenIsEnough` (the relay probe) the candidate's event is enough. Resolves to
+ * whether such a candidate came.
+ */
+export function gathered(pc, config, settle = SETTLE_MS, seenIsEnough = false) {
+  const want = wantedCandidate(config);
+  const inDescription = () =>
+    (pc.localDescription?.sdp ?? "")
+      .split(/\r?\n/)
+      .some((l) => l.startsWith("a=candidate:") && candidateFits(l, want));
+  if (pc.iceGatheringState === "complete") return Promise.resolve(inDescription());
   return new Promise((done) => {
-    const timer = setTimeout(done, GATHER_MS);
-    pc.addEventListener("icegatheringstatechange", () => {
-      if (pc.iceGatheringState === "complete") {
-        clearTimeout(timer);
-        done();
-      }
-    });
+    let seen = false;
+    let soon = null;
+    let settled = false;
+    const finish = () => {
+      clearTimeout(timer);
+      clearTimeout(soon);
+      pc.removeEventListener("icegatheringstatechange", onState);
+      pc.removeEventListener("icecandidate", onCandidate);
+      done(seen || inDescription());
+    };
+    // After the settle time, the first moment the description holds a fitting candidate.
+    const check = () => {
+      if (settled && (seenIsEnough || inDescription())) finish();
+    };
+    const found = () => {
+      seen = true;
+      soon ??= setTimeout(() => {
+        settled = true;
+        check();
+      }, settle);
+      check();
+    };
+    const onState = () => {
+      if (pc.iceGatheringState === "complete") finish();
+    };
+    const onCandidate = (e) => {
+      if (e.candidate && candidateFits(e.candidate.candidate, want)) found();
+    };
+    const timer = setTimeout(finish, GATHER_MS);
+    pc.addEventListener("icegatheringstatechange", onState);
+    pc.addEventListener("icecandidate", onCandidate);
+    // Candidates gathered before this was called are in the description already.
+    if (inDescription()) found();
   });
 }
 
-/** Whether a relay candidate can be had with `config` within `ms`. */
+/** Whether a relay candidate can be had with `config` within `ms`: the first one answers. */
 export async function probeRelay(config, ms) {
   if (typeof RTCPeerConnection !== "function") return other().probeRelay(config, ms);
-  const pc = new RTCPeerConnection({ ...config, iceTransportPolicy: "relay" });
+  const relayOnly = { ...config, iceTransportPolicy: "relay" };
+  const pc = new RTCPeerConnection(relayOnly);
   try {
     pc.addTransceiver("audio", { direction: "sendrecv" });
     await pc.setLocalDescription(await pc.createOffer());
-    await Promise.race([gathered(pc), new Promise((done) => setTimeout(done, ms))]);
-    return / typ relay /.test(pc.localDescription?.sdp ?? "");
+    return await Promise.race([gathered(pc, relayOnly, 0, true), new Promise((done) => setTimeout(() => done(false), ms))]);
   } catch {
     return false;
   } finally {
@@ -269,7 +328,7 @@ export class Peers {
     try {
       this.guard(session, link, link.pc.addTransceiver("audio", { direction: "sendrecv" }));
       await setLocalStereo(link.pc, await link.pc.createOffer());
-      await gathered(link.pc);
+      await gathered(link.pc, this.config);
       this.hooks.signal(session, JSON.stringify({ t: "offer", sdp: link.pc.localDescription.sdp }));
     } catch {
       this.hooks.failed(session, "an offer could not be made");
@@ -287,7 +346,7 @@ export class Peers {
           if (t.receiver.track.kind === "audio") this.guard(session, link, t);
         }
         await setLocalStereo(link.pc, await link.pc.createAnswer());
-        await gathered(link.pc);
+        await gathered(link.pc, this.config);
         this.hooks.signal(session, JSON.stringify({ t: "answer", sdp: link.pc.localDescription.sdp }));
       } else if (s.t === "answer") {
         await link.pc.setRemoteDescription({ type: "answer", sdp: s.sdp });
