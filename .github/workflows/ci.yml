@@ -18,10 +18,72 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # Which parts of the tree a push or pull request touches, so a job its files cannot affect is
+  # skipped (a skipped job passes a required check). simplex-client's jobs skip a change to
+  # zaun/ alone; the Rust jobs skip a change to worker/ alone; nothing skips for a file this
+  # does not know, a workflow change, a run by hand or a diff it cannot read. A push to main is
+  # compared with the last commit CI passed on main, not the previous push, so a cancelled or
+  # failed run's changes are tested again.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      simplex: ${{ steps.paths.outputs.simplex }}
+      zaun: ${{ steps.paths.outputs.zaun }}
+      worker: ${{ steps.paths.outputs.worker }}
+    steps:
+      - id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          everything() {
+            echo "$1: every job runs"
+            printf '%s=true\n' simplex zaun worker >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          [ "$EVENT" != workflow_dispatch ] || everything "a run by hand"
+          if [ "$EVENT" = push ]; then
+            BASE=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') || everything "no CI history"
+          fi
+          case "$BASE" in "" | 0000000000000000000000000000000000000000) everything "no base commit" ;; esac
+          # The comparison lists at most 300 files.
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '
+            if (.files | length) >= 300 then error("300 files or more")
+            else .files[] | .filename, (.previous_filename // empty) end') || everything "no file list"
+          [ -n "$files" ] || everything "no changed files"
+          simplex=false zaun=false worker=false
+          while IFS= read -r f; do
+            echo "changed: $f"
+            # Prose: docs/ and the Markdown files at the top (no test reads them).
+            if [[ $f == docs/* || $f == .github/dependabot.yml || ($f != */* && $f == *.md) ]]; then
+              continue
+            fi
+            case "$f" in
+              .github/*) everything "a workflow changed" ;;
+              worker/*) worker=true ;;
+              zaun/*) zaun=true ;;
+              # simplex-client, the lockfile, the toolchain and the scripts: zaun-client builds on
+              # all of them, and the worker's tests read limits and hosts from src/.
+              *) simplex=true zaun=true worker=true ;;
+            esac
+          done <<< "$files"
+          echo "simplex=$simplex zaun=$zaun worker=$worker"
+          printf 'simplex=%s\nzaun=%s\nworker=%s\n' "$simplex" "$zaun" "$worker" >> "$GITHUB_OUTPUT"
+
   # fmt and deny cover the whole workspace; clippy and rustdoc cover simplex-client (the
   # default member). One job, one cache: clippy and rustdoc check the same dependencies.
   lint:
+    needs: changes
+    if: needs.changes.outputs.simplex == 'true' || needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
+    env:
+      SIMPLEX: ${{ needs.changes.outputs.simplex }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,20 +98,22 @@ jobs:
       - run: cargo fmt --all --check
       - if: ${{ !cancelled() }}
         run: cargo deny --workspace check
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
         run: cargo clippy --all-targets -- -D warnings
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
         run: cargo clippy --features testing --all-targets -- -D warnings
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
         run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
 
   test:
+    needs: changes
+    if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +129,8 @@ jobs:
       - run: cargo test --features testing --test in_memory
 
   wasm:
+    needs: changes
+    if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,6 +151,8 @@ jobs:
       - run: cargo test --target wasm32-unknown-unknown --no-default-features --features wasm
 
   js:
+    needs: changes
+    if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +191,8 @@ jobs:
   # release's test job runs the same commands from this job's cache (shared-key `zaun`), so this
   # job is the only one that saves it.
   zaun:
+    needs: changes
+    if: needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,6 +211,8 @@ jobs:
       - run: cargo test --locked -p zaun-client
 
   zaun-js:
+    needs: changes
+    if: needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,6 +240,8 @@ jobs:
         working-directory: zaun
 
   msrv:
+    needs: changes
+    if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
     env:
       # Overrides rust-toolchain.toml, which pins the newer development toolchain.
@@ -185,6 +259,8 @@ jobs:
       - run: cargo check
 
   worker:
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
