@@ -70,3 +70,18 @@ fn preparing_strips_metadata_and_refuses_what_the_host_would() {
     assert!(prepare(ExpressionKind::Sticker, &png(200, 200, 1), "image/png").is_ok());
     assert!(prepare(ExpressionKind::Sticker, &raw, "image/gif").is_err());
 }
+
+#[test]
+fn avatars_strip_metadata_and_enforce_square_and_size_limits() {
+    use crate::expressions::prepare_avatar;
+    let raw = png(64, 64, 1);
+    let prepared = prepare_avatar(&raw, "image/png").unwrap();
+    assert!(prepared.bytes.len() < raw.len());
+    assert_eq!(prepared.sha3_256, content_hash(&prepared.bytes));
+    assert_eq!((prepared.image.width, prepared.image.height), (64, 64));
+    assert!(prepare_avatar(&png(512, 512, 1), "image/png").is_ok());
+    assert!(prepare_avatar(&png(32, 32, 1), "image/png").is_err());
+    assert!(prepare_avatar(&png(513, 513, 1), "image/png").is_err());
+    assert!(prepare_avatar(&png(64, 65, 1), "image/png").is_err());
+    assert!(prepare_avatar(&raw, "image/jpeg").is_err());
+}

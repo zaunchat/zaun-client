@@ -87,15 +87,9 @@ impl Community {
         Ok(arrived)
     }
 
-    /// The catalogue's size of image `sha3`, if it has one.
+    /// The size of image `sha3` as the catalogue or a member's avatar says, if either has it.
     fn image_size(&self, sha3: &[u8; 32]) -> Option<u64> {
-        self.read(|c| {
-            c.expressions
-                .values()
-                .find(|e| e.sha3_256 == sha3)
-                .map(|e| e.size)
-        })
-        .flatten()
+        self.read(|c| c.image_size(sha3)).flatten()
     }
 
     /// Fetches a big image as the host's file: the client waits for it before asking, so

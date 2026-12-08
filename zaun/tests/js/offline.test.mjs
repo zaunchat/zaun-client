@@ -63,6 +63,15 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
   await assert.rejects(stranger.channel(CHANNEL).historyAround(5, 10), code("unknown_community"));
   await assert.rejects(client.retryPost(5), (e) => e.code === "protocol");
   await assert.rejects(client.discardPost(5), (e) => e.code === "protocol");
+  assert.equal(client.linkEmbeds, true);
+  assert.throws(() => stranger.prepareAvatarImage(new Uint8Array([1]), "image/png"), code("bad_image"));
+  await assert.rejects(stranger.setAvatar(new Blob([new Uint8Array([1])], { type: "image/png" })), code("bad_image"));
+  await assert.rejects(stranger.setAvatar(null), code("unknown_community"));
+  await assert.rejects(stranger.channel(CHANNEL).pins(), code("unknown_community"));
+  await assert.rejects(stranger.automod.list(), code("unknown_community"));
+  await assert.rejects(stranger.commandPermissions(CHANNEL), code("unknown_community"));
+  await assert.rejects(stranger.botLogs(CHANNEL), code("unknown_community"));
+  await assert.rejects(stranger.channel(CHANNEL).bulkDelete([CHANNEL]), code("unknown_community"));
   assert.equal(client.raw.syncStats().messages_out, 0);
   await assert.rejects(
     client.raw.joinVoice(COMMUNITY, CHANNEL, {}),

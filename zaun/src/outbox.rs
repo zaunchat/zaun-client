@@ -12,7 +12,7 @@ use zaun_community_protocol::ids::{ChannelId, CommunityId, ExpressionId, Message
 /// outbox (they are uploaded first, from bytes the outbox does not keep).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboxEntry {
-    /// The number [`MessageSent`](crate::event::Event::Sent) and the failure name it by.
+    /// The number `MessageSent` and the failure name it by.
     pub pending: u64,
     /// Where it goes.
     pub community: CommunityId,

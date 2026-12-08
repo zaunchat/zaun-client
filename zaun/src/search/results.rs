@@ -140,6 +140,9 @@ fn wrap(community: &Community, m: object::Message) -> Message {
         mentions: m.mentions,
         attachments: m.attachments,
         stickers: m.sticker_ids,
+        kind: m.kind,
+        reference: m.reference,
+        pinned: m.pinned,
         timestamp: m.created_at,
     }
 }

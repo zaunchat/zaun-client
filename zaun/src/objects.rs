@@ -12,7 +12,7 @@ use zaun_community_protocol::command::member::Banned;
 use zaun_community_protocol::command::message;
 use zaun_community_protocol::command::object::{
     Attachment as AttachmentData, Channel as ChannelData, Embed, Member as MemberData, Mentions,
-    Role as RoleData, VoiceParticipant,
+    MessageKind, Role as RoleData, VoiceParticipant,
 };
 use zaun_community_protocol::ids::{
     AttachmentId, ChannelId, CommunityId, HostId, MemberId, MessageId, RoleId,
@@ -638,7 +638,10 @@ impl Channel {
     }
 
     /// A message of `message.history` as this channel's.
-    fn message_of(&self, m: zaun_community_protocol::command::object::Message) -> Message {
+    pub(crate) fn message_of(
+        &self,
+        m: zaun_community_protocol::command::object::Message,
+    ) -> Message {
         Message {
             channel: self.clone(),
             id: m.message_id,
@@ -653,6 +656,9 @@ impl Channel {
             mentions: m.mentions,
             attachments: m.attachments,
             stickers: m.sticker_ids,
+            kind: m.kind,
+            reference: m.reference,
+            pinned: m.pinned,
             timestamp: m.created_at,
         }
     }
@@ -733,6 +739,9 @@ impl Channel {
             mentions,
             attachments: Vec::new(),
             stickers: Vec::new(),
+            kind: MessageKind::Default,
+            reference: None,
+            pinned: false,
             timestamp: sent.timestamp,
         }
     }
@@ -1021,6 +1030,9 @@ pub struct Message {
     pub(crate) mentions: Mentions,
     pub(crate) attachments: Vec<AttachmentData>,
     pub(crate) stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
+    pub(crate) kind: MessageKind,
+    pub(crate) reference: Option<MessageId>,
+    pub(crate) pinned: bool,
     pub(crate) timestamp: u64,
 }
 

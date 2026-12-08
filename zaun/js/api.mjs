@@ -11,6 +11,7 @@
 //   const voice = await lounge.join({ track });
 
 import * as ui from "./components.mjs";
+import { withCommunityTools } from "./community-tools.mjs";
 // DM: direct messages with bots.
 import { dmEvents, withDms } from "./dm.mjs";
 import { emojiMarkup, findEmoji, stickerIdsFor, withExpressions } from "./expressions.mjs";
@@ -56,7 +57,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
    * `closed`, …) or the host's own (`FORBIDDEN`, …), with the `command` it refused. */
   class ZaunError extends Error {
     constructor(e) {
-      super(e?.detail ?? String(e));
+      super(e?.detail ?? String(e), { cause: e });
       this.name = "ZaunError";
       this.code = e?.code ?? "unknown";
       if (e?.command) this.command = e.command;
@@ -79,7 +80,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     ManageNicknames: 14, ApproveMembers: 15, SendMessages: 16, ReadMessageHistory: 17,
     ManageMessages: 18, AttachFiles: 19, EmbedLinks: 20, AddReactions: 21, MentionEveryone: 22,
     CreateThreads: 23, ManageThreads: 24, SendMessagesInThreads: 25, BypassSlowmode: 26,
-    UseApplicationCommands: 27, KeepFiles: 28,
+    UseApplicationCommands: 27, KeepFiles: 28, PinMessages: 29,
     Connect: 32, Speak: 33, Stream: 34, Video: 35, MuteMembers: 36, DeafenMembers: 37,
     MoveMembers: 38, ManageReports: 48, ManageSafety: 49,
   };
@@ -345,7 +346,15 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     files.forEach((f, n) => uploads[add(fileOf(f))].numbers.push(n));
     let extra = files.length;
     const ids = new Set();
-    const embeds = (o.embeds ?? []).map((e) => {
+    const inputs = [...(o.embeds ?? [])];
+    if (o.linkPreview != null) {
+      if (inputs.length) throw bad("linkPreview is the message's one embed; omit embeds");
+      const { url, title, description, siteName, color, image, large, video } = o.linkPreview;
+      const b = new EmbedBuilder({ type: "link", url, title, description, site_name: siteName, color, large, video });
+      if (image != null) b.setImage(image);
+      inputs.push(b);
+    }
+    const embeds = inputs.map((e) => {
       const b = e instanceof EmbedBuilder ? e : new EmbedBuilder(e);
       const data = b.toJSON();
       const waits = [];
@@ -685,6 +694,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get color() {
       return this.data.color ?? null;
     }
+    get type() { return this.data.type ?? "rich"; }
+    get siteName() { return this.data.site_name ?? null; }
+    get large() { return this.data.large ?? false; }
+    get video() { return this.data.video ?? null; }
     get hexColor() {
       return this.data.color == null ? null : `#${this.data.color.toString(16).padStart(6, "0")}`;
     }
@@ -728,6 +741,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.createdAt = date(data.timestamp ?? data.created_at);
       this.editedAt = date(data.edited_at);
       this.replyTo = data.reply_to ?? null;
+      this.kind = data.kind ?? "default";
+      this.reference = data.reference ?? null;
+      this.pinned = data.pinned ?? false;
       this.attachments = new Collection();
       for (const a of data.attachments ?? []) this.attachments.set(a.attachment_id, new Attachment(this, a));
       this.reactions = data.reactions ?? [];
@@ -990,7 +1006,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * refused: they go through `send`. */
     sendPending(options) {
       const o = messageOptions(options);
-      if (o.files?.length || o.embeds?.length) {
+      if (o.files?.length || o.embeds?.length || o.linkPreview != null) {
         throw bad("the outbox carries text, a reply, mentions and stickers; send files and embeds with send()");
       }
       const content = o.content ?? "";
@@ -1508,6 +1524,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       finished.catch(() => {});
       return { finished, stop };
     }
+    /** Announces camera and screen sharing; media is managed by the app. */
+    async setVideo({ video = null, stream = null } = {}) {
+      await call(this.#raw.setVideo(video, stream));
+    }
     async mute(on = true) {
       await call(this.#raw.setSelf(on, null));
     }
@@ -1628,6 +1648,14 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   }
 
   const UPDATES = {
+    "channel.pins_updated": "pinsUpdated",
+    "member.banned": "memberBanned",
+    "member.unbanned": "memberUnbanned",
+    "invite.created": "inviteCreated",
+    "invite.used": "inviteUsed",
+    "automod.rules_updated": "automodRulesUpdated",
+    "automod.alert": "automodAlert",
+    "command.permissions_updated": "commandPermissionsUpdated",
     "message.updated": "messageUpdate",
     "message.deleted": "messageDelete",
     "messages.bulk_deleted": "messageDeleteBulk",
@@ -1665,6 +1693,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   };
 
   class Client {
+    /** This SDK supports sender-made link previews. */
+    get linkEmbeds() { return true; }
     #raw;
     #handlers = new Map();
     #snapshots = new Map();
@@ -1881,6 +1911,16 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.#emit("raw", u);
       if (!name) return;
       switch (name) {
+        case "pinsUpdated":
+          return this.#emit(name, { community, channel: community.channel(e.channel_id ?? u.channel), ...e });
+        case "memberBanned":
+        case "memberUnbanned":
+        case "inviteCreated":
+        case "inviteUsed":
+        case "automodRulesUpdated":
+        case "automodAlert":
+        case "commandPermissionsUpdated":
+          return this.#emit(name, { community, channel, actor, data: e });
         case "messageUpdate":
           return this.#emit(name, new Message(channel, { ...e, author: u.actor, partial: true }));
         case "attachmentUpdate":
@@ -1956,6 +1996,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
             reason: left ? (e.reason ?? null) : null,
             movedTo: left && e.moved_to ? new Channel(community, e.moved_to) : null,
             selfMute: flag(p.self_mute),
+            selfVideo: flag(p.self_video),
+            selfStream: flag(p.self_stream),
             selfDeaf: flag(p.self_deaf),
             serverMute: flag(p.server_mute),
             serverDeaf: flag(p.server_deaf),
@@ -2008,6 +2050,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   // DM: direct-message calls on Community, Member and Channel.
   withDms({ Community, Channel, Member, call });
   withExpressions({ Community, Channel, Message, call });
+  withCommunityTools({ Community, Channel, Message, Member, call, bytesOf, fileOf, typeOf, now });
   const { MessageMentions } = mention.mentionClasses({ Collection, Member, Role });
 
   /** The question to ask before joining voice under `policy` (`"relay"`, `"all"`,

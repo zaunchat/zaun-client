@@ -121,6 +121,8 @@ impl Driver {
                 mentions: item.entry.mentions,
                 attachments: Vec::new(),
                 stickers: item.entry.stickers,
+                kind: zaun_community_protocol::command::object::MessageKind::Default,
+                reference: None,
                 timestamp: sent.timestamp,
                 is_dm,
             },

@@ -13,6 +13,94 @@ use crate::objects::{Channel, Community, Member, Message, PartialMessage, Role};
 /// One thing that happened.
 #[derive(Debug, Clone)]
 pub enum Event {
+    /// A channel's pins changed.
+    PinsUpdate {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::PinsUpdated>,
+    },
+    /// A member was banned.
+    MemberBan {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::MemberBanChanged>,
+    },
+    /// A member was unbanned.
+    MemberUnban {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::MemberBanChanged>,
+    },
+    /// An invitation was created.
+    InviteCreate {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::InviteCreated>,
+    },
+    /// An invitation was redeemed.
+    InviteUse {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::InviteUsed>,
+    },
+    /// An AutoMod rule changed.
+    AutomodRulesUpdate {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::AutomodRulesUpdated>,
+    },
+    /// An AutoMod rule matched.
+    AutomodAlert {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::event::AutomodAlert>,
+    },
+    /// Command overrides changed.
+    CommandPermissionsUpdate {
+        /// The community.
+        community: Community,
+        /// Its channel, when the event belongs to one.
+        channel: Option<Channel>,
+        /// Who caused it, when the host names one.
+        actor: Option<Member>,
+        /// The protocol body.
+        data: Box<zaun_community_protocol::command::object::CommandPermissions>,
+    },
     /// A community is connected and its cache loaded: after a join, a creation, a restart, or
     /// the host coming back.
     Ready(Community),
@@ -310,13 +398,17 @@ pub struct VoiceLeave {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "four independent flags, as the host sends them"
+    reason = "independent flags, as the host sends them"
 )]
 pub struct VoiceMute {
     /// Muted by themselves.
     pub self_mute: bool,
     /// Deafened by themselves.
     pub self_deaf: bool,
+    /// Camera enabled.
+    pub self_video: bool,
+    /// Screen sharing enabled.
+    pub self_stream: bool,
     /// Muted by a moderator.
     pub server_mute: bool,
     /// Deafened by a moderator.
@@ -347,6 +439,9 @@ impl Client {
                     mentions: m.mentions,
                     attachments: m.attachments,
                     stickers: m.stickers,
+                    kind: m.kind,
+                    reference: m.reference,
+                    pinned: false,
                     timestamp: m.timestamp,
                 })
             }
@@ -422,6 +517,9 @@ impl Client {
                         mentions: m.mentions,
                         attachments: m.attachments,
                         stickers: m.stickers,
+                        kind: m.kind,
+                        reference: m.reference,
+                        pinned: false,
                         timestamp: m.timestamp,
                     },
                 }
@@ -459,6 +557,56 @@ impl Client {
     ) -> Event {
         let member = |id| community.member(id);
         match (event, channel) {
+            (Catalogue::PinsUpdated(data), channel) => Event::PinsUpdate {
+                community,
+                channel,
+                actor,
+                data: Box::new(data),
+            },
+            (Catalogue::MemberBanned(data), channel) => Event::MemberBan {
+                community,
+                channel,
+                actor,
+                data: Box::new(data),
+            },
+            (Catalogue::MemberUnbanned(data), channel) => Event::MemberUnban {
+                community,
+                channel,
+                actor,
+                data: Box::new(data),
+            },
+            (Catalogue::InviteCreated(data), channel) => Event::InviteCreate {
+                community,
+                channel,
+                actor,
+                data: Box::new(data),
+            },
+            (Catalogue::InviteUsed(data), channel) => Event::InviteUse {
+                community,
+                channel,
+                actor,
+                data: Box::new(data),
+            },
+            (Catalogue::AutomodRulesUpdated(data), channel) => Event::AutomodRulesUpdate {
+                community,
+                channel,
+                actor,
+                data,
+            },
+            (Catalogue::AutomodAlert(data), channel) => Event::AutomodAlert {
+                community,
+                channel,
+                actor,
+                data,
+            },
+            (Catalogue::CommandPermissionsUpdated(data), channel) => {
+                Event::CommandPermissionsUpdate {
+                    community,
+                    channel,
+                    actor,
+                    data: Box::new(data),
+                }
+            }
             (Catalogue::MessageUpdated(m), Some(channel)) => Event::MessageUpdate {
                 message: channel.message(m.message_id),
                 author: actor,
@@ -623,6 +771,8 @@ fn voice(
         mute: Some(VoiceMute {
             self_mute: p.self_mute,
             self_deaf: p.self_deaf,
+            self_video: p.self_video,
+            self_stream: p.self_stream,
             server_mute: p.server_mute,
             server_deaf: p.server_deaf,
         }),

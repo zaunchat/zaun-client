@@ -1,7 +1,7 @@
 //! What a [`Client`](crate::Client) reports. The cache is already updated when an event arrives.
 
 use zaun_community_protocol::command::object::{
-    Attachment, Component, Embed, InteractionMetadata, Mentions,
+    Attachment, Component, Embed, InteractionMetadata, Mentions, MessageKind,
 };
 use zaun_community_protocol::event::{Event as Catalogue, RemovalReason};
 use zaun_community_protocol::ids::{ChannelId, CommunityId, HostId, MemberId, MessageId};
@@ -38,6 +38,11 @@ pub struct Message {
     /// Stickers (specification §8.16), in order; an id the catalogue no longer has is a
     /// deleted sticker, shown as a placeholder.
     pub stickers: Vec<zaun_community_protocol::ids::ExpressionId>,
+    /// A system message's kind (`MessageKind::Pin`: "pinned a message"); `Default` for an
+    /// ordinary one.
+    pub kind: MessageKind,
+    /// The message a system message is about (for a pin notice, the pinned message).
+    pub reference: Option<MessageId>,
     /// When the host accepted it, ms since the epoch.
     pub timestamp: u64,
     /// DM: it is in a direct message, not a community channel.

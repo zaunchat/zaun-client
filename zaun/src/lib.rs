@@ -109,6 +109,8 @@ mod registry_tests;
 mod typing_tests;
 
 pub use api::HandOff;
+#[cfg(not(target_arch = "wasm32"))]
+pub use api::{PinnedMessage, PinsPage};
 pub use around::{AROUND_MAX, HistoryWindow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use bots::{EphemeralReply, Interaction, InteractionFailure, ModalOpen, Response, Suggestions};

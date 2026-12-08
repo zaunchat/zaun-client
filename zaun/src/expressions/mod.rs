@@ -9,6 +9,7 @@
 //! its hash, so it is cached for good, within the cache's byte bound.
 
 mod assemble;
+mod avatar;
 mod catalogue;
 mod images;
 mod prepare;
@@ -18,6 +19,7 @@ pub mod render;
 mod tests;
 
 pub use assemble::Pieces;
+pub use avatar::{AvatarImage, PreparedAvatar, prepare_avatar};
 pub use images::{IMAGE_CACHE_BYTES, ImageCache};
 pub use prepare::{Prepared, prepare};
 pub use quota::{ExpressionQuota, STICKERS_PER_MESSAGE};

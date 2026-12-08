@@ -10,14 +10,9 @@ use zaun_community_protocol::ids::CommunityId;
 use super::shared::Shared;
 use crate::driver::Request;
 
-/// The catalogue's size of image `sha3`.
+/// The size of image `sha3` as the catalogue or a member's avatar says.
 pub(super) fn size_of(shared: &Shared, c: CommunityId, sha3: &[u8; 32]) -> Option<u64> {
-    let cache = shared.cache.lock().ok()?;
-    let data = cache.get(&c)?;
-    data.expressions
-        .values()
-        .find(|e| e.sha3_256 == sha3)
-        .map(|e| e.size)
+    shared.cache.lock().ok()?.get(&c)?.image_size(sha3)
 }
 
 /// Fetches a big image as the host's file (§8.16): the wait for it is registered before the

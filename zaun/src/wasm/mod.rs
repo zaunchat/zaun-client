@@ -2,6 +2,7 @@
 //! SimpleX runtime built into the same module and driven by its timers. Voice needs a
 //! browser's WebRTC (`voice.rs`).
 
+mod avatar;
 mod client;
 mod consent;
 mod convert;

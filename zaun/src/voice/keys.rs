@@ -308,6 +308,8 @@ mod tests {
             server_mute: false,
             server_deaf: false,
             can_speak: true,
+            self_video: false,
+            self_stream: false,
         }
     }
 

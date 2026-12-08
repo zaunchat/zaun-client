@@ -540,6 +540,7 @@ impl WebVoice {
             let body = Update {
                 self_mute: mute,
                 self_deaf: deaf,
+                ..Update::default()
             };
             // Undeafened before the host hears it: peers rekey for this stay once it
             // announces the change, and keys that came while it was still deafened would be
@@ -554,6 +555,25 @@ impl WebVoice {
             if let Ok(mut stay) = inner.stay.try_borrow_mut() {
                 stay.set_self(mute, deaf);
             }
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Announces camera and screen-share flags; no media is sent by this command.
+    #[wasm_bindgen(js_name = setVideo, unchecked_return_type = "Promise<void>")]
+    pub fn set_video(&self, video: Option<bool>, stream: Option<bool>) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let shared = inner
+                .shared
+                .upgrade()
+                .ok_or_else(|| error(&Error::Closed))?;
+            let body = Update {
+                self_video: video,
+                self_stream: stream,
+                ..Update::default()
+            };
+            shared.command(inner.community, None, body).await?;
             Ok(JsValue::UNDEFINED)
         })
     }

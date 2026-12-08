@@ -35,6 +35,9 @@ fn message(sequence: u64) -> Message {
         attachments: Vec::new(),
         sticker_ids: Vec::new(),
         reactions: Vec::new(),
+        kind: Default::default(),
+        reference: None,
+        pinned: false,
     }
 }
 

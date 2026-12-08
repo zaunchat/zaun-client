@@ -44,7 +44,7 @@ impl Community {
     /// metadata is stripped first. Needs `MANAGE_EMOJIS`.
     ///
     /// # Errors
-    /// [`Error::Image`] before anything is sent; the host's refusal (`FORBIDDEN`,
+    /// [`crate::Error::Image`] before anything is sent; the host's refusal (`FORBIDDEN`,
     /// `CONFLICT{name_taken | limit_reached}`, …).
     pub fn create_emoji(&self, name: &str, bytes: &[u8], mime: &str) -> Result<Expression> {
         let image = prepare(ExpressionKind::Emoji, bytes, mime)?;

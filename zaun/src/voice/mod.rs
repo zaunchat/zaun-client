@@ -243,6 +243,7 @@ impl VoiceSession {
         let body = Update {
             self_mute: mute,
             self_deaf: deaf,
+            ..Update::default()
         };
         // Undeafened before the host hears it: peers rekey for this stay once it announces
         // the change, and keys that came while the stay was still deafened would be dropped.
@@ -256,6 +257,22 @@ impl VoiceSession {
         self.client.command(self.community, None, body)?;
         let _ = self.input.send(Input::SetSelf { mute, deaf });
         Ok(())
+    }
+
+    /// Says whether this member sends camera video (`video`) and shares a screen (`stream`)
+    /// (`voice.update`; `None` leaves one as it is). Only the flags: everyone in the channel
+    /// sees them in [`VoiceParticipant`](zaun_community_protocol::command::object::VoiceParticipant),
+    /// and turning one on needs `VIDEO` in the channel. No media goes with them.
+    ///
+    /// # Errors
+    /// The host refused (no `VIDEO`) or did not answer.
+    pub fn set_media(&self, video: Option<bool>, stream: Option<bool>) -> Result<()> {
+        let body = Update {
+            self_video: video,
+            self_stream: stream,
+            ..Update::default()
+        };
+        self.client.command(self.community, None, body).map(drop)
     }
 
     /// Leaves the channel (`voice.leave`) and closes every media connection.

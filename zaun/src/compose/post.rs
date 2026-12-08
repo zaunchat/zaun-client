@@ -219,6 +219,8 @@ impl Client {
                             mentions: post.mentions,
                             attachments: Vec::new(),
                             stickers: post.stickers,
+                            kind: zaun_community_protocol::command::object::MessageKind::Default,
+                            reference: None,
                             timestamp: sent.timestamp,
                             // DM: whether the post went to a direct message.
                             is_dm: client

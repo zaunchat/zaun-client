@@ -127,6 +127,8 @@ impl Driver {
                     mentions: m.mentions,
                     attachments: m.attachments,
                     stickers: m.sticker_ids,
+                    kind: m.kind,
+                    reference: m.reference,
                     timestamp: envelope.timestamp,
                     is_dm,
                 })

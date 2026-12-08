@@ -237,7 +237,80 @@ export function findEmoji(
   text: string,
 ): Array<{ index: number; length: number; animated: boolean; name: string; id: string }>;
 
+/** A member's avatar; fetch its image by `hash` through the shared image cache. */
+export interface Avatar {
+  hash: string;
+  mime: string;
+  width: number;
+  height: number;
+  animated: boolean;
+  size: number;
+}
+/** A preview the sender prepared; readers load only its attachment. */
+export interface LinkPreview {
+  url: string;
+  title?: string;
+  description?: string;
+  siteName?: string;
+  color?: number;
+  image?: FileToSend | Blob;
+  large?: boolean;
+  video?: { kind: "youtube" | "vimeo"; id: string };
+}
+export type AutomodTrigger =
+  | { t: "keyword" | "member_profile"; keywords?: string[]; regex?: string[]; allow?: string[] }
+  | { t: "mention_spam"; max_mentions: number }
+  | { t: "links"; domains?: string[]; allow?: string[] };
+export type AutomodAction =
+  | { t: "block"; message?: string }
+  | { t: "alert"; channel_id: string }
+  | { t: "timeout"; duration_s: number };
+export interface AutomodRuleInput {
+  name: string;
+  enabled?: boolean;
+  trigger: AutomodTrigger;
+  actions: AutomodAction[];
+  exempt_roles?: string[];
+  exempt_channels?: string[];
+}
+export interface AutomodRule extends AutomodRuleInput {
+  rule_id: string;
+  enabled: boolean;
+  exempt_roles: string[];
+  exempt_channels: string[];
+  creator_id: string;
+  created_at: number;
+  updated_at: number;
+}
+export interface CommandOverride { kind: "role" | "member" | "channel"; id: string; allow: boolean }
+export interface CommandPermissions { bot_id: string; command_id: string | null; overrides: CommandOverride[] }
+export type BotLogLevel = "trace" | "debug" | "info" | "warn" | "error";
+export interface BotLogPage {
+  entries: { cursor: string; at: number; level: BotLogLevel; source: "bot" | "host"; kind?: string; text: string }[];
+  next?: string;
+}
+/** Manager events retain their exact protocol body in `data`. */
+export interface CommunityToolEvent<T> {
+  community: Community;
+  channel: Channel | null;
+  actor: Member | null;
+  data: T;
+}
+
 export class Community {
+  /** Checked and metadata-stripped before uploading; null removes the avatar. */
+  setAvatar(file: FileToSend | Blob | null): Promise<unknown>;
+  prepareAvatarImage(bytes: Uint8Array, mime: string): PreparedImage;
+  avatarBytes(avatar: Avatar | string): Promise<Uint8Array>;
+  readonly automod: {
+    list(): Promise<AutomodRule[]>;
+    create(rule: AutomodRuleInput): Promise<AutomodRule>;
+    update(id: string, patch: Partial<AutomodRuleInput>): Promise<AutomodRule>;
+    delete(id: string): Promise<void>;
+  };
+  commandPermissions(botId: string): Promise<CommandPermissions[]>;
+  setCommandPermissions(botId: string, commandId: string | null, overrides: CommandOverride[]): Promise<CommandPermissions>;
+  botLogs(botId: string, options?: { before?: string; limit?: number; level?: BotLogLevel }): Promise<BotLogPage>;
   readonly client: Client;
   readonly id: string;
   /** Custom emoji and stickers (specification §8.16), by name; `emojis` and `stickers` by kind. */
@@ -772,6 +845,10 @@ export type PictureSource = FileToSend | Blob | Attachment | string;
 
 /** An embed as the protocol has it; pictures are attachment ids of the same message. */
 export interface EmbedData {
+  type?: "rich" | "link";
+  site_name?: string;
+  large?: boolean;
+  video?: { kind: "youtube" | "vimeo"; id: string };
   title?: string;
   description?: string;
   /** The title's link, `https://` only. */
@@ -820,6 +897,10 @@ export class EmbedBuilder {
 /** An embed on a message, as received. Pictures are the message's attachments (`null` when
  * the message object does not have them, as on an edit's event; `data` has their ids). */
 export class Embed {
+  readonly type: "rich" | "link";
+  readonly siteName: string | null;
+  readonly large: boolean;
+  readonly video: { kind: "youtube" | "vimeo"; id: string } | null;
   readonly message: Message;
   readonly data: EmbedData;
   readonly title: string | null;
@@ -844,6 +925,8 @@ export type MessageOptions =
   | {
       content?: string;
       embeds?: (EmbedBuilder | EmbedData)[];
+      /** One sender-made link preview, in place of embeds. Its image uploads after files. */
+      linkPreview?: LinkPreview;
       files?: (FileToSend | Blob)[];
       reply?: Message | string;
       /** Who it notifies (each once; ≤ 50 members, ≤ 20 roles). The content only shows
@@ -976,6 +1059,10 @@ export type MessageEditOptions =
     };
 
 export class Channel {
+  /** Newest pins first; use the last pinned_at as the next before cursor. */
+  pins(options?: { before?: number; limit?: number }): Promise<{ pins: { pinned_at: number; pinned_by: string; message: Message }[]; hasMore: boolean }>;
+  /** Up to 100 ids, in this channel; needs ManageMessages. */
+  bulkDelete(ids: (string | Message)[], reason?: string): Promise<string[]>;
   /** Posts up to 3 of the community's stickers, with optional text (`send({ content,
    * stickers })`). */
   sendStickers(stickers: Array<Expression | string>, content?: string): Promise<Message>;
@@ -1111,6 +1198,11 @@ export class AttachmentReader {
 }
 
 export class Message {
+  readonly kind: "default" | "pin";
+  readonly reference: string | null;
+  pinned: boolean;
+  pin(): Promise<this>;
+  unpin(): Promise<this>;
   readonly client: Client;
   readonly community: Community;
   readonly channel: Channel;
@@ -1167,6 +1259,11 @@ export class Message {
 }
 
 export class Member {
+  readonly avatar: Avatar | null;
+  resetAvatar(reason?: string): Promise<unknown>;
+  avatarBytes(): Promise<Uint8Array | null>;
+  /** Uses the expression URL cache; releaseExpressionUrls frees these URLs too. */
+  avatarUrl(): Promise<string | null>;
   readonly client: Client;
   readonly community: Community;
   readonly id: string;
@@ -1247,6 +1344,8 @@ export class VoiceConnection {
   sendAudio(frame: Uint8Array): number;
   /** Node.js and Bun: plays an Ogg Opus file (bytes, or a path in Node.js) in real time. */
   play(file: Uint8Array | string): { finished: Promise<void>; stop(): void };
+  /** Announces flags only; the app manages media. */
+  setVideo(options?: { video?: boolean | null; stream?: boolean | null }): Promise<void>;
   mute(on?: boolean): Promise<void>;
   unmute(): Promise<void>;
   deafen(on?: boolean): Promise<void>;
@@ -1265,12 +1364,22 @@ export interface VoiceState {
   movedTo: Channel | null;
   /** Mute and deafen: null when they left (a leave does not say). */
   selfMute: boolean | null;
+  selfVideo: boolean | null;
+  selfStream: boolean | null;
   selfDeaf: boolean | null;
   serverMute: boolean | null;
   serverDeaf: boolean | null;
 }
 
 export interface ClientEvents {
+  pinsUpdated: [event: { community: Community; channel: Channel; message_id: string; pinned: boolean; pinned_at?: number; pinned_by?: string }];
+  memberBanned: [event: CommunityToolEvent<{ member_id: string; reason?: string }>];
+  memberUnbanned: [event: CommunityToolEvent<{ member_id: string; reason?: string }>];
+  inviteCreated: [event: CommunityToolEvent<{ invite_id: string; channel_id?: string; max_uses?: number; expires_at?: number }>];
+  inviteUsed: [event: CommunityToolEvent<{ invite_id: string; member_id: string }>];
+  automodRulesUpdated: [event: CommunityToolEvent<{ rule_id: string; rule?: AutomodRule }>];
+  automodAlert: [event: CommunityToolEvent<{ rule_id: string; rule_name: string; trigger: AutomodTrigger["t"]; member_id: string; source: string; source_channel_id?: string; message_id?: string; matched: string; actions: string[]; timeout_until?: number }>];
+  commandPermissionsUpdated: [event: CommunityToolEvent<CommandPermissions>];
   ready: [community: Community];
   messageCreate: [message: Message];
   messageUpdate: [message: Message];
@@ -1356,6 +1465,7 @@ export interface ClientEvents {
 }
 
 export class Client {
+  readonly linkEmbeds: true;
   static start(options: StartOptions): Promise<Client>;
   /** presence: status and activity in every community; `false` when either is not valid. */
   setPresence(status: "online" | "idle" | "dnd" | "invisible", activity?: Activity | null): boolean;

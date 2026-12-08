@@ -71,3 +71,25 @@ fn events_change_the_catalogue_and_its_revision() {
     assert!(d.expressions.is_empty());
     assert_eq!(d.expressions_rev.as_deref(), Some("b"));
 }
+
+#[test]
+fn image_fetch_sizes_include_large_avatars_and_follow_member_updates() {
+    use zaun_community_protocol::{b64, command::object::Member, crypto::content_hash};
+    let mut d = data();
+    let hash = content_hash(b"avatar");
+    let member: Member = serde_json::from_value(serde_json::json!({
+        "member_id": d.me, "display_name": "Member", "joined_at": 1, "role_ids": [],
+        "avatar": {"hash": b64::encode(&hash), "mime": "image/gif", "size": 1_000_000,
+            "width": 256, "height": 256, "animated": true}
+    }))
+    .unwrap();
+    d.apply(&Event::MemberUpdated(member.clone()));
+    assert_eq!(d.image_size(&hash), Some(1_000_000));
+    let mut removed = member;
+    removed.avatar = None;
+    d.apply(&Event::MemberUpdated(removed));
+    assert_eq!(d.image_size(&hash), None);
+    let e = expression(3, ExpressionKind::Sticker, "Avatar", b"avatar");
+    d.expressions.insert(e.expression_id, e.clone());
+    assert_eq!(d.image_size(&hash), Some(e.size));
+}

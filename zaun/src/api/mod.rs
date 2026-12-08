@@ -2,6 +2,10 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod attachments;
+#[cfg(not(target_arch = "wasm32"))]
+mod automod;
+#[cfg(not(target_arch = "wasm32"))]
+mod avatar;
 // DM: direct messages with bots.
 #[cfg(not(target_arch = "wasm32"))]
 mod dm;
@@ -23,6 +27,8 @@ mod moves;
 #[cfg(not(target_arch = "wasm32"))]
 mod owner;
 #[cfg(not(target_arch = "wasm32"))]
+mod pins;
+#[cfg(not(target_arch = "wasm32"))]
 mod presence;
 #[cfg(not(target_arch = "wasm32"))]
 mod structure;
@@ -32,3 +38,5 @@ mod typing;
 mod upload;
 
 pub use moves::HandOff;
+#[cfg(not(target_arch = "wasm32"))]
+pub use pins::{PinnedMessage, PinsPage};

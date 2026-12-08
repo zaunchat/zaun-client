@@ -91,6 +91,19 @@ pub struct CommunityData {
 }
 
 impl CommunityData {
+    /// The byte size of image `sha3` (an expression's, or a member's avatar, §8.3), so a
+    /// fetch knows whether it comes inline or as a file.
+    pub(crate) fn image_size(&self, sha3: &[u8; 32]) -> Option<u64> {
+        let expression = self.expressions.values().find(|e| e.sha3_256 == sha3);
+        expression.map(|e| e.size).or_else(|| {
+            self.members
+                .values()
+                .filter_map(|m| m.avatar.as_ref())
+                .find(|a| a.hash == sha3)
+                .map(|a| a.size)
+        })
+    }
+
     pub(crate) fn new(id: CommunityId, me: MemberId, is_owner: bool) -> Self {
         Self {
             id,
@@ -340,7 +353,20 @@ impl CommunityData {
             | Event::InteractionMessage(_)
             | Event::InteractionModal(_)
             | Event::InteractionAutocomplete(_)
-            | Event::InteractionFailed(_) => {}
+            | Event::InteractionFailed(_)
+            // Pins live with the messages, which the cache does not keep.
+            | Event::PinsUpdated(_)
+            // Moderation and invitations: `member.removed`/`member.left` carry the cache's
+            // part; these are for moderators' views.
+            | Event::MemberBanned(_)
+            | Event::MemberUnbanned(_)
+            | Event::InviteCreated(_)
+            | Event::InviteUsed(_)
+            // Owner and manager views, listed on demand (`command.permissions.get`,
+            // `automod.rules.list`).
+            | Event::CommandPermissionsUpdated(_)
+            | Event::AutomodRulesUpdated(_)
+            | Event::AutomodAlert(_) => {}
             Event::BotUpdated(card) => {
                 self.bots.insert(card.bot_id, (**card).clone());
             }

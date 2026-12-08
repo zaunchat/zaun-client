@@ -100,6 +100,8 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
                 "mentions": m.mentions,
                 "attachments": m.attachments,
                 "sticker_ids": m.stickers,
+                "kind": m.kind,
+                "reference": m.reference,
                 "timestamp": m.timestamp,
                 "is_dm": m.is_dm,
             }),

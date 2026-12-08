@@ -19,7 +19,7 @@ use crate::expressions::Prepared;
 impl Client {
     /// Sends every body at once, then waits for each answer in order: the host runs them in
     /// order, and they travel packed together (specification §5.4).
-    fn pipelined(
+    pub(crate) fn pipelined(
         &self,
         community: CommunityId,
         sends: Vec<(SendFn, &'static str)>,
