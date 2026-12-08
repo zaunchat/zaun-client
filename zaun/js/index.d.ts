@@ -88,6 +88,10 @@ export type IcePolicy = "relay" | "all" | "direct";
 /** The question to ask before joining voice under `policy` (specification §8.12, "Consent");
  * `null` for another value. */
 export function voiceConsentText(policy: IcePolicy): Promise<string | null>;
+/** Why this runtime cannot send or show end-to-end encrypted camera and screen video in voice
+ * (no WebRTC, no Encoded Transform, no VP8; always a reason in Node.js and Bun), or `null`
+ * when it can. */
+export function videoSupport(): string | null;
 
 /** What `has:` takes (specification §8.5). `sticker` matches nothing yet. */
 export type SearchHas = "link" | "embed" | "file" | "image" | "video" | "sound" | "sticker";
@@ -1322,6 +1326,11 @@ export interface VoiceEvents {
   connected: [event: { member: Member }];
   /** Browsers: a participant's audio, to play. */
   track: [event: { member: Member; stream: MediaStream }];
+  /** Browsers: a participant's camera or screen share started (`stream`, its one video
+   * track, once its first frame opened), or ended (null: its flag went off, it left, or the
+   * connection closed). Only from a participant whose `self_video` (camera) or `self_stream`
+   * (screen) is on; frames that come without it are dropped unopened. */
+  video: [event: { member: Member; kind: "camera" | "screen"; stream: MediaStream | null }];
   /** Node.js and Bun: one opened Opus frame (48 kHz) from a participant. */
   audio: [event: { member: Member; frame: Uint8Array }];
   rekeyed: [event: { epoch: number }];
@@ -1334,7 +1343,16 @@ export class VoiceConnection {
   readonly channel: Channel;
   readonly community: Community;
   readonly canSend: boolean;
-  stats(): { sent: number; received: number; refused: number };
+  /** Audio frames sealed and sent, opened and refused since the join; `video*` count camera
+   * and screen frames together. */
+  stats(): {
+    sent: number;
+    received: number;
+    refused: number;
+    videoSent: number;
+    videoReceived: number;
+    videoRefused: number;
+  };
   on<E extends keyof VoiceEvents>(name: E, f: (...args: VoiceEvents[E]) => void): this;
   off<E extends keyof VoiceEvents>(name: E, f: (...args: VoiceEvents[E]) => void): this;
   /** Browsers: sends `track`, or nothing with null. */
@@ -1344,8 +1362,17 @@ export class VoiceConnection {
   sendAudio(frame: Uint8Array): number;
   /** Node.js and Bun: plays an Ogg Opus file (bytes, or a path in Node.js) in real time. */
   play(file: Uint8Array | string): { finished: Promise<void>; stop(): void };
-  /** Announces flags only; the app manages media. */
+  /** Announces flags only (`self_video`, `self_stream`); turning one off also stops what
+   * `setVideoTrack` sends for it. */
   setVideo(options?: { video?: boolean | null; stream?: boolean | null }): Promise<void>;
+  /** Browsers: sends `track` as this member's camera or screen share (sealed for each peer,
+   * like audio), or stops it with null. Announces the matching flag first (self_video /
+   * self_stream); rejects with the host's error (e.g. FORBIDDEN without the Video
+   * permission) and sends nothing. A track that ends (the browser's "Stop sharing", an
+   * unplugged camera) stops it as null would. The host clearing the flag (Video lost) stops
+   * it too, with an `updated` event for this member. Peers on zaun-client 0.11.0 or older and
+   * bots are sent no video. */
+  setVideoTrack(kind: "camera" | "screen", track: MediaStreamTrack | null): Promise<void>;
   mute(on?: boolean): Promise<void>;
   unmute(): Promise<void>;
   deafen(on?: boolean): Promise<void>;
@@ -1466,6 +1493,10 @@ export interface ClientEvents {
 
 export class Client {
   readonly linkEmbeds: true;
+  /** This SDK carries end-to-end encrypted camera and screen video in voice
+   * (`VoiceConnection.setVideoTrack`, the `video` event); `videoSupport()` says whether this
+   * runtime can. */
+  readonly voiceVideo: true;
   static start(options: StartOptions): Promise<Client>;
   /** presence: status and activity in every community; `false` when either is not valid. */
   setPresence(status: "online" | "idle" | "dnd" | "invisible", activity?: Activity | null): boolean;

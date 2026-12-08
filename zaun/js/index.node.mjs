@@ -18,6 +18,9 @@ const prepareVoice = () =>
 
 const api = create(raw, async () => {}, prepareVoice);
 
+/** Node.js and Bun carry voice audio only (voice.js's videoSupport in a browser). */
+export const videoSupport = () => "video needs a browser's WebRTC (Node.js and Bun carry audio only)";
+
 export const {
   Client, Community, Channel, Message, Member, Role, Attachment, Embed, EmbedBuilder,
   VoiceConnection, Collection, Permissions, ZaunError, RawClient, SimplexClient, Interaction,

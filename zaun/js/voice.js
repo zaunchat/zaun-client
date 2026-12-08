@@ -1,8 +1,17 @@
 // The browser's side of a voice stay, for zaun-client's WebAssembly build: one
-// RTCPeerConnection per other participant, Opus only, and every encoded frame passed through
-// the stay's hooks, which seal outgoing frames and open incoming ones in WebAssembly (SFrame
-// with keys that never leave it). A frame the hooks give nothing for is dropped: muted,
-// deafened, no key yet, or one that does not open. Signalling, keys and policy are the stay's.
+// RTCPeerConnection per other participant, and every encoded frame passed through the stay's
+// hooks, which seal outgoing frames and open incoming ones in WebAssembly (SFrame with keys
+// that never leave it). A frame the hooks give nothing for is dropped: muted, deafened, a
+// video flag off, no key yet, or one that does not open. Signalling, keys and policy are the
+// stay's.
+//
+// Each connection is negotiated once, with three m-lines in a fixed order: audio (Opus), the
+// camera and the screen (VP8). Turning a camera or a share on or off is replaceTrack, with no
+// renegotiation. The newcomer's offer says `video: true`; an answer that says it too takes
+// video. An older client answers without it (and takes the video m-lines receive-only), a
+// bot rejects them (port 0): neither is ever sent a video frame. The three m-lines share one
+// stream id, so an older client that plays whatever stream its track event names still plays
+// the audio.
 //
 // Frames reach the hooks through WebRTC Encoded Transform: the standard RTCRtpScriptTransform
 // (Firefox, Safari, recent Chromium), whose worker hands each frame to this thread and back,
@@ -35,6 +44,18 @@ function transformApi() {
   return script ? "script" : streams ? "streams" : null;
 }
 
+/** Why this runtime cannot send or show encrypted camera and screen video, or null when it
+ * can: voice works, and the browser has VP8. */
+export function videoSupport() {
+  if (typeof RTCPeerConnection !== "function") {
+    return "video needs a browser's WebRTC (Node.js and Bun carry audio only)";
+  }
+  const why = voiceSupport();
+  if (why) return why;
+  if (!vp8Codecs().length) return "this browser cannot send VP8 video";
+  return null;
+}
+
 /** Why this runtime cannot carry an encrypted voice stay, or null when it can. */
 export function voiceSupport() {
   if (typeof RTCPeerConnection !== "function") {
@@ -65,7 +86,7 @@ onmessage = (e) => {
 };
 onrtctransform = (event) => {
   const t = event.transformer;
-  const { side, session } = t.options;
+  const { side, session, kind } = t.options;
   t.readable
     .pipeThrough(
       new TransformStream({
@@ -74,7 +95,7 @@ onrtctransform = (event) => {
           const data = new Uint8Array(frame.data);
           const result = await new Promise((done) => {
             waiting.set(id, done);
-            postMessage({ id, side, session, data }, [data.buffer]);
+            postMessage({ id, side, session, kind, data }, [data.buffer]);
           });
           if (result) {
             frame.data = result.buffer;
@@ -88,19 +109,14 @@ onrtctransform = (event) => {
 };
 `;
 
-/** The page's end of the transform worker: answers each frame with the hooks. */
-function transformWorker(hooks) {
+/** The page's end of the transform worker: answers each frame with `answer` (Peers.frame). */
+function transformWorker(answer) {
   const url = URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
   const worker = new Worker(url);
   URL.revokeObjectURL(url);
   worker.onmessage = (e) => {
-    const { id, side, session, data } = e.data;
-    let out;
-    try {
-      out = side === "send" ? hooks.seal(session, data) : hooks.open(session, data);
-    } catch {
-      out = undefined;
-    }
+    const { id, side, session, kind, data } = e.data;
+    const out = answer(side, session, kind, data);
     const copy = out ? new Uint8Array(out) : undefined;
     worker.postMessage({ id, out: copy }, copy ? [copy.buffer] : []);
   };
@@ -233,6 +249,68 @@ function opusOnly(transceiver) {
   if (opus.length > 0) transceiver.setCodecPreferences?.(opus);
 }
 
+/** VP8 and its retransmission format: the one video codec, which every browser with encoded
+ * transforms sends and decodes in software, and whose depacketizer needs only the frame's
+ * first bit (video.rs in the stay). */
+function vp8Codecs() {
+  const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.("video")?.codecs ?? [];
+  const vp8 = codecs.filter((c) => c.mimeType.toLowerCase() === "video/vp8");
+  if (vp8.length === 0) return [];
+  return [...vp8, ...codecs.filter((c) => c.mimeType.toLowerCase() === "video/rtx")];
+}
+
+/** The two video kinds, in their m-line order. */
+const VIDEO_KINDS = ["camera", "screen"];
+
+/** RTP header extensions that say something about the video itself (screen or camera, colour
+ * space, capture and encode times, layer structure) to whoever sees the RTP headers, which
+ * SRTP leaves in the clear: none is needed to send or show it. */
+const VIDEO_EXTENSIONS_DROPPED = [
+  "http://www.webrtc.org/experiments/rtp-hdrext/video-content-type",
+  "http://www.webrtc.org/experiments/rtp-hdrext/video-timing",
+  "http://www.webrtc.org/experiments/rtp-hdrext/color-space",
+  "http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time",
+  "http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00",
+  "https://aomedia.org/experiments/rtp-hdrext/dependency-descriptor",
+  "urn:3gpp:video-orientation",
+  "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id",
+  "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id",
+];
+
+/** `sdp` without the video header extensions above, so the far side never agrees to them. */
+export function quietVideoSdp(sdp) {
+  if (typeof sdp !== "string") return sdp;
+  const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+  return sdp
+    .split(eol)
+    .filter((line) => {
+      const ext = /^a=extmap:\d+(?:\/\w+)? (\S+)/.exec(line);
+      return !ext || !VIDEO_EXTENSIONS_DROPPED.includes(ext[1]);
+    })
+    .join(eol);
+}
+
+/**
+ * The encoding limits for `kind` video sent to each of `peers` other participants, from a
+ * track of `width` × `height`: in a mesh every peer gets its own encode and its own copy, so
+ * both bitrate and frame rate come down as the call grows. A camera is sent at most 640×360
+ * (motion first); a screen at most 1920×1080 at a low frame rate, its detail kept
+ * (`maintain-resolution`) and only lowered past four peers.
+ */
+export function videoLimits(kind, peers, width = 0, height = 0) {
+  const n = Math.max(1, peers);
+  const fit = (w, h) => Math.max(1, width > 0 && height > 0 ? Math.max(width / w, height / h) : 1);
+  if (kind === "camera") {
+    const maxBitrate = n <= 2 ? 600_000 : n <= 4 ? 400_000 : 250_000;
+    const maxFramerate = n <= 2 ? 30 : n <= 4 ? 24 : 15;
+    return { maxBitrate, maxFramerate, scaleResolutionDownBy: fit(640, 360), degradationPreference: "balanced" };
+  }
+  const maxBitrate = n <= 2 ? 1_500_000 : n <= 4 ? 1_000_000 : 600_000;
+  const maxFramerate = n <= 2 ? 15 : n <= 4 ? 10 : 5;
+  const [w, h] = n <= 4 ? [1920, 1080] : [1280, 720];
+  return { maxBitrate, maxFramerate, scaleResolutionDownBy: fit(w, h), degradationPreference: "maintain-resolution" };
+}
+
 /** Passes each encoded frame through `f`; nothing goes on when `f` gives nothing. */
 function pipe(streams, f) {
   streams.readable
@@ -255,8 +333,9 @@ export class Peers {
   /**
    * `config` is the RTCPeerConnection configuration the stay decided (ICE servers and
    * policy); `hooks` are the stay's: signal(session, json), seal(session, bytes),
-   * open(session, bytes),
-   * connected(session), track(session, stream), failed(session, text).
+   * open(session, bytes), sealVideo(session, kind, bytes), openVideo(session, kind, bytes),
+   * connected(session), track(session, stream), video(session, kind, stream | null),
+   * failed(session, text).
    */
   constructor(config, hooks, track) {
     // Without WebRTC, the runtime's own transport (frames in and out, no tracks).
@@ -267,29 +346,72 @@ export class Peers {
     if (this.api === "streams") this.config.encodedInsertableStreams = true;
     this.hooks = hooks;
     this.track = track ?? null;
+    /** This member's camera and screen tracks, sent to every link that takes video. */
+    this.video = { camera: null, screen: null };
+    /** One stream id for the three m-lines (see the top of this file). */
+    this.msid = new MediaStream();
     this.links = new Map();
-    this.worker = this.api === "script" ? transformWorker(hooks) : null;
+    this.worker = this.api === "script" ? transformWorker((...a) => this.frame(...a)) : null;
+  }
+
+  /** One frame through the hooks: sealed on the way out, opened on the way in; a video frame
+   * that opens shows its stream, the first time since it was hidden. */
+  frame(side, session, kind, data) {
+    try {
+      if (kind === "audio") return side === "send" ? this.hooks.seal(session, data) : this.hooks.open(session, data);
+      if (side === "send") return this.hooks.sealVideo(session, kind, data);
+      const out = this.hooks.openVideo(session, kind, data);
+      if (out) this.show(session, kind);
+      return out;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** `session`'s `kind` video is coming in: the application hears of its stream once. */
+  show(session, kind) {
+    const link = this.links.get(session);
+    const v = link?.incoming[kind];
+    if (!v || v.shown || !v.stream) return;
+    v.shown = true;
+    this.hooks.video(session, kind, v.stream);
+  }
+
+  /** `session`'s `kind` video ended (its flag went off, or the link closes). */
+  hideVideo(session, kind) {
+    const v = this.links.get(session)?.incoming[kind];
+    if (!v?.shown) return;
+    v.shown = false;
+    this.hooks.video(session, kind, null);
+  }
+
+  /** The kind of `transceiver` on `pc`: "audio", or the camera and the screen by the order of
+   * the video m-lines; null for any further one. */
+  kindOf(pc, transceiver) {
+    if (transceiver.receiver.track.kind === "audio") return "audio";
+    const at = pc.getTransceivers().filter((t) => t.receiver.track.kind === "video").indexOf(transceiver);
+    return VIDEO_KINDS[at] ?? null;
   }
 
   /** Frames from `receiver` are opened before they are decoded. With the standard API this
    * is done when the transceiver is made: Chromium never runs a receiver transform that the
    * offering side sets on `track`. */
-  guardReceiver(session, link, receiver) {
+  guardReceiver(session, link, receiver, kind) {
     if (link.receivers.has(receiver)) return;
     link.receivers.add(receiver);
     if (this.api === "script") {
-      receiver.transform = new RTCRtpScriptTransform(this.worker, { side: "recv", session });
+      receiver.transform = new RTCRtpScriptTransform(this.worker, { side: "recv", session, kind });
     } else {
-      pipe(receiver.createEncodedStreams(), (bytes) => this.hooks.open(session, bytes));
+      pipe(receiver.createEncodedStreams(), (bytes) => this.frame("recv", session, kind, bytes));
     }
   }
 
   /** Frames to `sender` are sealed before they are sent. */
-  guardSender(session, sender) {
+  guardSender(session, sender, kind) {
     if (this.api === "script") {
-      sender.transform = new RTCRtpScriptTransform(this.worker, { side: "send", session });
+      sender.transform = new RTCRtpScriptTransform(this.worker, { side: "send", session, kind });
     } else {
-      pipe(sender.createEncodedStreams(), (bytes) => this.hooks.seal(session, bytes));
+      pipe(sender.createEncodedStreams(), (bytes) => this.frame("send", session, kind, bytes));
     }
   }
 
@@ -297,11 +419,22 @@ export class Peers {
     let link = this.links.get(session);
     if (link) return link;
     const pc = new RTCPeerConnection(this.config);
-    link = { pc, guarded: new Set(), receivers: new Set() };
+    link = {
+      pc,
+      guarded: new Set(),
+      receivers: new Set(),
+      /** Both sides said video: this member's camera and screen are sent on it. */
+      video: false,
+      /** The peer's camera and screen: their stream, and whether the application has it. */
+      incoming: { camera: { stream: null, shown: false }, screen: { stream: null, shown: false } },
+    };
     this.links.set(session, link);
     pc.ontrack = (e) => {
-      this.guardReceiver(session, link, e.receiver);
-      this.hooks.track(session, e.streams[0] ?? new MediaStream([e.track]));
+      const kind = this.kindOf(pc, e.transceiver);
+      if (!kind) return;
+      this.guardReceiver(session, link, e.receiver, kind);
+      if (kind === "audio") this.hooks.track(session, new MediaStream([e.track]));
+      else link.incoming[kind].stream ??= new MediaStream([e.track]);
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") this.hooks.connected(session);
@@ -312,24 +445,75 @@ export class Peers {
 
   /** The sender's frames go through `seal` before anything can be sent: the transform is in
    * place before any track is. */
-  guard(session, link, transceiver) {
+  guard(session, link, transceiver, kind) {
     if (link.guarded.has(transceiver)) return;
     link.guarded.add(transceiver);
-    this.guardSender(session, transceiver.sender);
-    if (this.api === "script") this.guardReceiver(session, link, transceiver.receiver);
-    opusOnly(transceiver);
+    this.guardSender(session, transceiver.sender, kind);
+    if (this.api === "script") this.guardReceiver(session, link, transceiver.receiver, kind);
+    if (kind === "audio") {
+      opusOnly(transceiver);
+    } else {
+      transceiver.setCodecPreferences?.(vp8Codecs());
+      link.incoming[kind].stream ??= new MediaStream([transceiver.receiver.track]);
+    }
     transceiver.direction = "sendrecv";
-    if (this.track) transceiver.sender.replaceTrack(this.track).catch(() => {});
+    if (kind === "audio" && this.track) transceiver.sender.replaceTrack(this.track).catch(() => {});
+  }
+
+  /** The link's sender for `kind` video, once both sides took video on it. */
+  videoSender(link, kind) {
+    if (!link.video) return null;
+    const t = link.pc.getTransceivers().find((t) => !t.stopped && this.kindOf(link.pc, t) === kind);
+    return t && link.guarded.has(t) ? t.sender : null;
+  }
+
+  /** Sends this member's camera and screen on `link`, now that it takes video. */
+  sendVideo(link) {
+    for (const kind of VIDEO_KINDS) {
+      const sender = this.videoSender(link, kind);
+      if (sender && this.video[kind]) sender.replaceTrack(this.video[kind]).catch(() => {});
+    }
+    this.limit();
+  }
+
+  /** Each video sender's limits for the size of the call (videoLimits). */
+  limit() {
+    const peers = [...this.links.values()].filter((l) => l.video).length;
+    for (const link of this.links.values()) {
+      for (const kind of VIDEO_KINDS) {
+        const sender = this.videoSender(link, kind);
+        const track = this.video[kind];
+        if (!sender || !track) continue;
+        const { width, height } = track.getSettings?.() ?? {};
+        const { degradationPreference, ...encoding } = videoLimits(kind, peers, width, height);
+        const params = sender.getParameters();
+        if (!params.encodings?.length) continue;
+        params.encodings[0] = { ...params.encodings[0], ...encoding };
+        // A browser that refuses the preference still takes the limits.
+        sender
+          .setParameters({ ...params, degradationPreference })
+          .catch(() => sender.setParameters(params))
+          .catch(() => {});
+      }
+    }
   }
 
   async open(session, offer) {
     const link = this.link(session);
     if (!offer) return;
     try {
-      this.guard(session, link, link.pc.addTransceiver("audio", { direction: "sendrecv" }));
-      await setLocalStereo(link.pc, await link.pc.createOffer());
-      await gathered(link.pc, this.config);
-      this.hooks.signal(session, JSON.stringify({ t: "offer", sdp: link.pc.localDescription.sdp }));
+      const pc = link.pc;
+      this.guard(session, link, pc.addTransceiver("audio", { direction: "sendrecv", streams: [this.msid] }), "audio");
+      const video = !videoSupport();
+      if (video) {
+        for (const kind of VIDEO_KINDS) {
+          this.guard(session, link, pc.addTransceiver("video", { direction: "sendrecv", streams: [this.msid] }), kind);
+        }
+      }
+      await setLocalStereo(pc, await pc.createOffer());
+      await gathered(pc, this.config);
+      const sdp = quietVideoSdp(pc.localDescription.sdp);
+      this.hooks.signal(session, JSON.stringify(video ? { t: "offer", sdp, video: true } : { t: "offer", sdp }));
     } catch {
       this.hooks.failed(session, "an offer could not be made");
     }
@@ -339,28 +523,54 @@ export class Peers {
     const link = this.links.get(session);
     if (!link) return;
     const s = JSON.parse(json);
+    const pc = link.pc;
     try {
       if (s.t === "offer") {
-        await link.pc.setRemoteDescription({ type: "offer", sdp: s.sdp });
-        for (const t of link.pc.getTransceivers()) {
-          if (t.receiver.track.kind === "audio") this.guard(session, link, t);
+        await pc.setRemoteDescription({ type: "offer", sdp: s.sdp });
+        let video = 0;
+        for (const t of pc.getTransceivers()) {
+          const kind = this.kindOf(pc, t);
+          if (kind === "audio") this.guard(session, link, t, kind);
+          // Video only from a peer that said so, in a browser that can: any other video
+          // m-line is rejected, so nothing arrives on it unopened.
+          else if (kind && s.video && !videoSupport()) {
+            this.guard(session, link, t, kind);
+            video++;
+          } else t.stop();
         }
-        await setLocalStereo(link.pc, await link.pc.createAnswer());
-        await gathered(link.pc, this.config);
-        this.hooks.signal(session, JSON.stringify({ t: "answer", sdp: link.pc.localDescription.sdp }));
+        await setLocalStereo(pc, await pc.createAnswer());
+        await gathered(pc, this.config);
+        link.video = video === VIDEO_KINDS.length;
+        const sdp = quietVideoSdp(pc.localDescription.sdp);
+        this.hooks.signal(session, JSON.stringify(link.video ? { t: "answer", sdp, video: true } : { t: "answer", sdp }));
+        if (link.video) this.sendVideo(link);
       } else if (s.t === "answer") {
-        await link.pc.setRemoteDescription({ type: "answer", sdp: s.sdp });
+        await pc.setRemoteDescription({ type: "answer", sdp: s.sdp });
+        // An older client takes the video m-lines without sending (no `video`), a bot rejects
+        // them: either way this member's video is never sent to it.
+        link.video = Boolean(s.video) && VIDEO_KINDS.every((k) => this.videoSenderOf(pc, link, k));
+        if (link.video) this.sendVideo(link);
       } else if (s.t === "candidate") {
-        await link.pc.addIceCandidate({ candidate: s.c, sdpMLineIndex: 0 });
+        await pc.addIceCandidate({ candidate: s.c, sdpMLineIndex: 0 });
       }
     } catch {
       this.hooks.failed(session, `a peer's ${s.t} was refused`);
     }
   }
 
+  /** Whether `pc` has a live, guarded `kind` video transceiver. */
+  videoSenderOf(pc, link, kind) {
+    const t = pc.getTransceivers().find((t) => this.kindOf(pc, t) === kind);
+    return Boolean(t && !t.stopped && t.currentDirection !== "stopped" && link.guarded.has(t));
+  }
+
   close(session) {
-    this.links.get(session)?.pc.close();
+    const link = this.links.get(session);
+    if (!link) return;
+    for (const kind of VIDEO_KINDS) this.hideVideo(session, kind);
+    link.pc.close();
     this.links.delete(session);
+    this.limit();
   }
 
   sendFrame() {
@@ -370,13 +580,29 @@ export class Peers {
   setTrack(track) {
     this.track = track ?? null;
     for (const { pc } of this.links.values()) {
-      for (const t of pc.getTransceivers()) t.sender.replaceTrack(this.track).catch(() => {});
+      for (const t of pc.getTransceivers()) {
+        if (!t.stopped && this.kindOf(pc, t) === "audio") t.sender.replaceTrack(this.track).catch(() => {});
+      }
     }
   }
 
+  /** Sends `track` as this member's `kind` video on every link that takes video, or stops it
+   * with null. The stay has announced the flag first (and clears it after a stop). */
+  setVideo(kind, track) {
+    if (!VIDEO_KINDS.includes(kind)) throw new Error(`no video kind ${kind}`);
+    if (track && track.kind !== "video") throw new Error("not a video track");
+    // A screen share keeps its detail: text and lines over motion.
+    if (track && kind === "screen" && !track.contentHint) track.contentHint = "detail";
+    this.video[kind] = track ?? null;
+    for (const link of this.links.values()) {
+      const sender = this.videoSender(link, kind);
+      if (sender) sender.replaceTrack(this.video[kind]).catch(() => {});
+    }
+    this.limit();
+  }
+
   closeAll() {
-    for (const { pc } of this.links.values()) pc.close();
-    this.links.clear();
+    for (const session of [...this.links.keys()]) this.close(session);
     this.worker?.terminate();
     this.worker = null;
   }

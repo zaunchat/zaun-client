@@ -19,6 +19,13 @@
 //! deafened itself it installs no peer's keys and says it has none. The audio of a peer that
 //! is server-muted or may not speak is dropped before it is opened (specification §8.12).
 //!
+//! Video (camera and screen share, [`super::video`]) is sealed with the same keys, so it goes
+//! only where audio may go: to the peers the sealing epoch was made for, never to a deafened
+//! one. Muting, `SPEAK` and server mute are about audio and leave video alone. A peer's camera
+//! frames are opened only while it says `self_video`, its screen frames only while it says
+//! `self_stream` (the host clears both when it loses `STREAM`); this stay seals its own only
+//! while its own flag is on.
+//!
 //! Key changes are coalesced: an epoch is sent at most once per [`COALESCE_MS`]; joins, leaves
 //! and deafen changes that land within that time after one go into a single next epoch, made
 //! when it is over. Two changes rekey at once regardless: a leave while an epoch is pending
@@ -46,6 +53,7 @@ use zaun_community_protocol::ids::{ChannelId, MemberId, VoiceSessionId};
 
 use super::keys::{AddError, StayKeys};
 use super::signal::Signal;
+use super::video::{self, VideoKind};
 
 /// The longest a new epoch waits for its peers to say they installed it (RFC 9605 §4.4.1)
 /// before it seals anyway: a peer that never says so (an older client) still has the keys.
@@ -78,6 +86,30 @@ pub enum VoiceEvent {
     Joined(VoiceParticipant),
     /// Someone changed mute or deafen, or a moderator did.
     Updated(VoiceParticipant),
+    /// A VP8 frame of a participant's camera or screen share, opened (natively; a browser
+    /// decodes its own).
+    Video {
+        /// Whose.
+        member: MemberId,
+        /// Camera or screen.
+        kind: VideoKind,
+        /// The VP8 frame.
+        frame: Vec<u8>,
+    },
+    /// A participant's camera or screen share ended: its flag went off. Frames that still
+    /// arrive for it are dropped. (Its leaving ends both, as [`VoiceEvent::Left`].)
+    VideoEnded {
+        /// Whose.
+        member: MemberId,
+        /// Camera or screen.
+        kind: VideoKind,
+    },
+    /// A peer cannot decode this member's `kind` video until a key frame: encode the next
+    /// frame given to [`VoiceSession::send_video`](super::VoiceSession::send_video) as one.
+    KeyframeWanted {
+        /// Camera or screen.
+        kind: VideoKind,
+    },
     /// Someone left the channel.
     Left {
         /// The member.
@@ -160,6 +192,25 @@ pub(crate) enum Act {
     Keys(KeysBody),
     /// Ask a peer to send its keys again (`voice.keys.request`).
     RequestKeys(MemberId),
+    /// `session`'s `kind` video ended (its flag went off): show it no more.
+    VideoEnded {
+        #[cfg_attr(
+            not(target_arch = "wasm32"),
+            allow(dead_code, reason = "str0m's connection is found by member")
+        )]
+        session: VoiceSessionId,
+        member: MemberId,
+        kind: VideoKind,
+    },
+    /// This member's own `kind` flag went off (the host cleared it: `STREAM` lost): stop
+    /// sending that video.
+    StopVideo(
+        #[cfg_attr(
+            not(target_arch = "wasm32"),
+            allow(dead_code, reason = "natively the stay drops the frames")
+        )]
+        VideoKind,
+    ),
     /// Tell the application.
     Event(VoiceEvent),
     /// The stay is over; tell the application and stop.
@@ -173,6 +224,10 @@ struct Peer {
     listens: bool,
     /// Neither server-muted nor without `SPEAK`: its audio is played.
     audible: bool,
+    /// It says it sends its camera (`self_video`).
+    camera: bool,
+    /// It says it shares a screen (`self_stream`).
+    screen: bool,
 }
 
 impl Peer {
@@ -181,6 +236,15 @@ impl Peer {
             member: p.member_id,
             listens: listens(p),
             audible: audible(p),
+            camera: p.self_video,
+            screen: p.self_stream,
+        }
+    }
+
+    const fn shows(&self, kind: VideoKind) -> bool {
+        match kind {
+            VideoKind::Camera => self.camera,
+            VideoKind::Screen => self.screen,
         }
     }
 }
@@ -208,6 +272,10 @@ pub(crate) struct Stay {
     server_mute: bool,
     server_deaf: bool,
     can_speak: bool,
+    /// This member's own `self_video` and `self_stream`: its frames of each are sealed only
+    /// while it is on.
+    camera: bool,
+    screen: bool,
     /// Never undeafened, whatever it is told: a hosted bot's stay (ADR-0020).
     never_listen: bool,
     /// The newest epoch, waiting for its peers before it seals.
@@ -274,6 +342,8 @@ impl Stay {
             server_mute: mine.is_some_and(|p| p.server_mute),
             server_deaf: mine.is_some_and(|p| p.server_deaf),
             can_speak: mine.is_none_or(|p| p.can_speak),
+            camera: mine.is_some_and(|p| p.self_video),
+            screen: mine.is_some_and(|p| p.self_stream),
             never_listen,
             pending: None,
             deferred: false,
@@ -348,6 +418,15 @@ impl Stay {
                     self.server_mute = p.server_mute;
                     self.server_deaf = p.server_deaf;
                     self.can_speak = p.can_speak;
+                    for (kind, on) in [
+                        (VideoKind::Camera, p.self_video),
+                        (VideoKind::Screen, p.self_stream),
+                    ] {
+                        if self.video_on(kind) && !on {
+                            acts.push(Act::StopVideo(kind));
+                        }
+                        self.set_video(kind, on);
+                    }
                 } else {
                     self.peer_updated(&p, wall, &mut acts);
                 }
@@ -452,7 +531,9 @@ impl Stay {
         let mut due = Vec::new();
         let mut next: Option<u64> = None;
         for (session, since) in &self.missing {
-            if !self.plays(session) {
+            // Only frames that were to be played or shown start a wait (see `open` and
+            // `open_video`); deafened, this stay installs no keys to ask for.
+            if self.deafened() || !self.peers.contains_key(session) {
                 continue;
             }
             let after_ask = self
@@ -531,6 +612,17 @@ impl Stay {
             return;
         };
         peer.audible = audible(p);
+        for kind in VideoKind::ALL {
+            if peer.shows(kind) && !Peer::of(p).shows(kind) {
+                acts.push(Act::VideoEnded {
+                    session: p.voice_session,
+                    member: peer.member,
+                    kind,
+                });
+            }
+        }
+        peer.camera = p.self_video;
+        peer.screen = p.self_stream;
         let now = listens(p);
         if peer.listens == now {
             return;
@@ -678,6 +770,76 @@ impl Stay {
                 self.missing.remove(session);
                 Some((member, frame))
             }
+            Err(VoiceError::UnknownKid) => {
+                self.missing.entry(*session).or_insert(wall);
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// Whether this member's own `kind` flag is on: its frames of that kind are sealed.
+    pub(crate) const fn video_on(&self, kind: VideoKind) -> bool {
+        match kind {
+            VideoKind::Camera => self.camera,
+            VideoKind::Screen => self.screen,
+        }
+    }
+
+    /// This member's own `kind` flag, as the host accepted it.
+    pub(crate) const fn set_video(&mut self, kind: VideoKind, on: bool) {
+        match kind {
+            VideoKind::Camera => self.camera = on,
+            VideoKind::Screen => self.screen = on,
+        }
+    }
+
+    /// A VP8 frame of this member's `kind` video sealed for every peer (its clear byte first,
+    /// [`super::video`]); `None` while its flag is off, before the first epoch is active, or
+    /// for an empty frame. Mute and `SPEAK` do not apply: they are about audio.
+    pub(crate) fn seal_video(&mut self, kind: VideoKind, frame: &[u8]) -> Option<Vec<u8>> {
+        if !self.video_on(kind) {
+            return None;
+        }
+        let clear = video::clear_byte(frame)?;
+        let sealed = self
+            .keys
+            .seal_bound(&video::metadata(kind, clear), frame)
+            .ok()?;
+        Some(video::join(clear, &sealed))
+    }
+
+    /// Whether `session`'s `kind` frames are opened: it says it sends that video. Deafened,
+    /// this stay has no keys to open them with (and peers send it none).
+    pub(crate) fn shows(&self, session: &VoiceSessionId, kind: VideoKind) -> bool {
+        !self.deafened() && self.peers.get(session).is_some_and(|p| p.shows(kind))
+    }
+
+    /// A `kind` frame from `session`, opened (the VP8 frame), and who sent it; `None` when it
+    /// is not shown ([`Self::shows`]), or for a frame that does not open or whose clear byte
+    /// is not the frame's. A missing key starts the wait before the peer is asked again, as
+    /// for audio.
+    pub(crate) fn open_video(
+        &mut self,
+        session: &VoiceSessionId,
+        kind: VideoKind,
+        data: &[u8],
+        wall: u64,
+    ) -> Option<(MemberId, Vec<u8>)> {
+        if !self.shows(session, kind) {
+            return None;
+        }
+        let member = self.peers.get(session)?.member;
+        let (clear, sealed) = video::split(data)?;
+        match self
+            .keys
+            .open_bound(session, &video::metadata(kind, clear), sealed)
+        {
+            Ok(frame) if video::clear_byte(&frame) == Some(clear) => {
+                self.missing.remove(session);
+                Some((member, frame))
+            }
+            Ok(_) => None,
             Err(VoiceError::UnknownKid) => {
                 self.missing.entry(*session).or_insert(wall);
                 None
@@ -1189,7 +1351,10 @@ mod tests {
     #[test]
     fn signals_are_sealed_for_their_peer_and_nothing_else_is_taken() {
         let (a, b, mut sa, mut sb) = keyed_pair();
-        let offer = Signal::Offer { sdp: SDP.into() };
+        let offer = Signal::Offer {
+            sdp: SDP.into(),
+            video: false,
+        };
         let sealed = sa.seal_signal(&b.session, &offer).unwrap();
         // The host sees neither the SDP nor the address in it.
         assert!(!sealed.windows(9).any(|w| w == b"192.0.2.7"));
@@ -1215,7 +1380,10 @@ mod tests {
         let (mut sa, _) = join(&a, ka, &[], 0);
         // b joins and offers to a before a hears that b joined.
         let (mut sb, _) = join(&b, kb, &[&a], 10);
-        let offer = Signal::Offer { sdp: SDP.into() };
+        let offer = Signal::Offer {
+            sdp: SDP.into(),
+            video: false,
+        };
         let sealed = sb.seal_signal(&a.session, &offer).unwrap();
         let keyed = sb
             .seal_signal(&a.session, &Signal::Keyed { epoch: 0 })
@@ -1375,4 +1543,5 @@ mod tests {
     }
 
     mod recover;
+    mod video;
 }

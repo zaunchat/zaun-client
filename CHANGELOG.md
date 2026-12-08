@@ -84,6 +84,59 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.11.0)
+
+#### Added
+
+- **End-to-end encrypted camera and screen share in voice** (browsers).
+  `VoiceConnection.setVideoTrack(kind, track)` (`"camera"` or `"screen"`, a
+  `MediaStreamTrack`, or `null` to stop) announces the flag first (`self_video` or
+  `self_stream`; the host needs `STREAM` and refuses with `FORBIDDEN`, and nothing is sent),
+  then sends the track to every peer that takes video. A track that ends (the browser's "Stop
+  sharing") stops it. The `video` event (`{ member, kind, stream }`) gives a participant's
+  camera or screen once its first frame opened, and `stream: null` when its flag goes off,
+  it leaves or the connection closes. `videoSupport()` says why a runtime cannot (always, in
+  Node.js and Bun), and `client.voiceVideo` is `true`. `setVideoTrack` rejects with
+  `unsupported` in a browser that cannot, before announcing anything.
+- **How it travels.** One negotiation per peer, as before, now with three m-lines in a fixed
+  order: audio, camera, screen (VP8 and RTX), all on one stream id; turning video on or off is
+  `replaceTrack`, with no renegotiation. The sealed offer and answer say `"video": true`;
+  only a peer whose answer says so is sent video. zaun-client 0.11.0 and older take the video
+  m-lines receive-only (and still play the audio: the shared stream id gives their `track`
+  event the same stream each time), the host's bots and Node.js (werift) reject them; neither
+  is sent a frame. Each VP8 frame is one clear byte (key frame or not, which a browser's
+  depacketizer needs) and then SFrame under the stay's media keys, its kind and that byte
+  authenticated as SFrame metadata; dimensions and picture data stay sealed. RTP header
+  extensions that describe the video (`video-content-type`, `color-space`, `video-timing`,
+  `abs-capture-time`, `video-orientation`, `dependency-descriptor`, RID) are not negotiated.
+- **Policy.** A participant's camera frames open only while its `self_video` is on, its
+  screen frames only while `self_stream` is (the host clears both when `STREAM` is lost);
+  others are dropped unopened. Mute, server mute and `SPEAK` are about audio and never stop
+  video; this member's own video is sealed only while its flag is on, and the host clearing
+  it stops the track (`updated` tells the app). A deafened stay holds no keys (as before), so
+  it gets no video either. Video whose key is missing asks for keys like audio does, from
+  server-muted senders too.
+- **Limits for a mesh.** A camera goes out at most 640×360 (30 fps and 600 kbps to one or two
+  peers, 24 fps and 400 kbps to three or four, 15 fps and 250 kbps past that), a screen at
+  most 1920×1080 with `contentHint` `detail` (15, 10, 5 fps; 1.5, 1, 0.6 Mbps; 720p past four
+  peers).
+- `VoiceConnection.stats()` adds `videoSent`, `videoReceived` and `videoRefused`.
+- **Rust (native, str0m).** `VoiceOptions::video` (off by default: the stay stays audio
+  only and browsers send it nothing) offers and takes the camera and screen m-lines (VP8);
+  `VoiceSession::send_video(kind, frame)` sends one encoded VP8 frame sealed as above while
+  its flag is on; `VoiceEvent::Video { member, kind, frame }` gives an opened frame,
+  `VoiceEvent::VideoEnded { member, kind }` says a peer's flag went off, and
+  `VoiceEvent::KeyframeWanted { kind }` passes on a peer's PLI or FIR. `VideoKind`.
+  `set_media` now also lets the stay seal by the flags it set (and stops at once when one is
+  turned off).
+
+#### Changed
+
+- The `track` event's stream holds the participant's audio track alone.
+- `setVideo({ video: false })` (or `stream: false`) also stops what `setVideoTrack` sends.
+- A peer's missing keys are asked for whenever its played audio or shown video does not
+  open, not only for audio from a peer that is not server-muted.
+
 ### zaun-client 0.10.0 (zaun-v0.10.0, 2026-12-08: the `zaun` crate and its JS package, since zaun-v0.9.3)
 
 #### Added

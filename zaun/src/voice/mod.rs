@@ -40,6 +40,7 @@ mod policy;
 mod relay;
 mod signal;
 mod stay;
+pub(crate) mod video;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -61,6 +62,7 @@ use crate::store::Store;
 
 use keys::StayKeys;
 use media::Input;
+use video::VideoKind;
 
 pub use player::{AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, FfmpegOptions};
 
@@ -132,6 +134,10 @@ pub struct VoiceOptions {
     /// Join deafened: incoming audio is dropped, peers wrap this stay none of their keys, and
     /// keys that reach it anyway are not installed.
     pub self_deaf: bool,
+    /// Carry camera and screen video (VP8): offer and take the video m-lines, send what
+    /// [`VoiceSession::send_video`] is given, and deliver [`VoiceEvent::Video`]. Off by
+    /// default: the stay is audio only, and browsers send it no video.
+    pub video: bool,
     /// Certificate authorities (DER) to trust for `turns:` relays besides the Mozilla roots,
     /// for a host whose relay has a certificate from a private authority.
     pub turn_tls_roots: Vec<Vec<u8>>,
@@ -260,19 +266,44 @@ impl VoiceSession {
     }
 
     /// Says whether this member sends camera video (`video`) and shares a screen (`stream`)
-    /// (`voice.update`; `None` leaves one as it is). Only the flags: everyone in the channel
-    /// sees them in [`VoiceParticipant`](zaun_community_protocol::command::object::VoiceParticipant),
-    /// and turning one on needs `VIDEO` in the channel. No media goes with them.
+    /// (`voice.update`; `None` leaves one as it is): everyone in the channel sees them in
+    /// [`VoiceParticipant`](zaun_community_protocol::command::object::VoiceParticipant), and
+    /// turning one on needs `STREAM` in the channel. Frames given to
+    /// [`send_video`](Self::send_video) go out only while their flag is on, so turn it on
+    /// first, and off once the frames stopped.
     ///
     /// # Errors
-    /// The host refused (no `VIDEO`) or did not answer.
+    /// The host refused (no `STREAM`) or did not answer; the flags are as they were.
     pub fn set_media(&self, video: Option<bool>, stream: Option<bool>) -> Result<()> {
+        // Off at once: nothing more of it is sealed, even before the host hears.
+        for (kind, on) in [(VideoKind::Camera, video), (VideoKind::Screen, stream)] {
+            if on == Some(false) {
+                let _ = self.input.send(Input::SetVideo { kind, on: false });
+            }
+        }
         let body = Update {
             self_video: video,
             self_stream: stream,
             ..Update::default()
         };
-        self.client.command(self.community, None, body).map(drop)
+        self.client.command(self.community, None, body)?;
+        for (kind, on) in [(VideoKind::Camera, video), (VideoKind::Screen, stream)] {
+            if let Some(on) = on {
+                let _ = self.input.send(Input::SetVideo { kind, on });
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends one encoded VP8 frame of this member's `kind` video to every participant whose
+    /// connection takes video ([`VoiceOptions::video`] on both sides), sealed, now; the caller
+    /// keeps the time. Dropped while that flag is off ([`set_media`](Self::set_media)); mute
+    /// does not apply. Answer [`VoiceEvent::KeyframeWanted`] with a key frame.
+    pub fn send_video(&self, kind: VideoKind, frame: &[u8]) {
+        let _ = self.input.send(Input::Video {
+            kind,
+            frame: frame.to_vec(),
+        });
     }
 
     /// Leaves the channel (`voice.leave`) and closes every media connection.
@@ -440,6 +471,7 @@ impl Client {
             host_ip: options.host_ip,
             self_mute: options.self_mute,
             self_deaf: options.self_deaf,
+            video: options.video,
             wall: {
                 let c = self.clone();
                 Box::new(move || c.now_ms())

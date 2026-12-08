@@ -255,6 +255,27 @@ impl StayKeys {
         self.group.seal(METADATA, frame)
     }
 
+    /// Seals one of this member's frames bound to `metadata` (a video frame's kind and clear
+    /// byte, [`super::video`]); it opens only with the same metadata.
+    pub(crate) fn seal_bound(
+        &mut self,
+        metadata: &[u8],
+        frame: &[u8],
+    ) -> Result<Vec<u8>, VoiceError> {
+        self.group.seal(metadata, frame)
+    }
+
+    /// Opens a frame sealed with [`Self::seal_bound`] that arrived on `from`'s connection.
+    pub(crate) fn open_bound(
+        &mut self,
+        from: &VoiceSessionId,
+        metadata: &[u8],
+        frame: &[u8],
+    ) -> Result<Vec<u8>, VoiceError> {
+        let peer = self.peers.get(from).ok_or(VoiceError::UnknownPeer)?;
+        self.group.open_from(&peer.keys, metadata, frame)
+    }
+
     /// Opens a frame that arrived on `from`'s connection; another peer's key is refused.
     pub(crate) fn open(
         &mut self,

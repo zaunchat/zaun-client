@@ -27,6 +27,7 @@ use crate::voice::keys::StayKeys;
 use crate::voice::policy::{self, Paths};
 use crate::voice::signal::Signal;
 use crate::voice::stay::{Act, HostInput, Stay, public};
+use crate::voice::video::VideoKind;
 
 /// How long the TURN relay has to give a candidate before the join fails.
 const RELAY_PROBE_MS: u32 = 8_000;
@@ -35,6 +36,8 @@ const RELAY_PROBE_MS: u32 = 8_000;
 extern "C" {
     #[wasm_bindgen(js_name = voiceSupport)]
     fn voice_support() -> Option<String>;
+    #[wasm_bindgen(js_name = videoSupport)]
+    fn video_support() -> Option<String>;
     #[wasm_bindgen(js_name = probeRelay)]
     fn probe_relay(config: &JsValue, ms: u32) -> js_sys::Promise;
 
@@ -49,6 +52,10 @@ extern "C" {
     fn close(this: &Peers, session: &str);
     #[wasm_bindgen(method, js_name = setTrack, catch)]
     fn set_track(this: &Peers, track: &JsValue) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, js_name = setVideo, catch)]
+    fn set_video_track(this: &Peers, kind: &str, track: &JsValue) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, js_name = hideVideo)]
+    fn hide_video(this: &Peers, session: &str, kind: &str);
     #[wasm_bindgen(method, js_name = sendFrame, catch)]
     fn send_frame(this: &Peers, frame: &[u8], samples: u32) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, js_name = closeAll)]
@@ -59,11 +66,12 @@ extern "C" {
 const TYPES: &str = r#"
 /** What a `Voice`'s `on` takes: `joined` and `updated` (a participant), `left`
  * (`{member, reason}`), `connected` (`{member}`: media is up), `track` (`{member, stream}`:
- * play it; browsers), `audio` (`{member, frame}`: one opened Opus frame; Node.js and Bun),
- * `rekeyed` (`{epoch}`), `keyChanged` (`{member}`: not the pinned key; no connection),
- * `ended` (`{reason, moved_to}`) and `warning` (`{detail}`). */
+ * play it; browsers), `video` (`{member, kind, stream}`: a camera or screen share started, or
+ * ended with `stream: null`; browsers), `audio` (`{member, frame}`: one opened Opus frame;
+ * Node.js and Bun), `rekeyed` (`{epoch}`), `keyChanged` (`{member}`: not the pinned key; no
+ * connection), `ended` (`{reason, moved_to}`) and `warning` (`{detail}`). */
 export type VoiceEventName =
-  | "joined" | "updated" | "left" | "connected" | "track" | "audio" | "rekeyed"
+  | "joined" | "updated" | "left" | "connected" | "track" | "video" | "audio" | "rekeyed"
   | "keyChanged" | "ended" | "warning";
 "#;
 
@@ -121,6 +129,10 @@ pub(super) struct VoiceInner {
     sent: Cell<f64>,
     received: Cell<f64>,
     refused: Cell<f64>,
+    /// The same for video frames (camera and screen together).
+    video_sent: Cell<f64>,
+    video_received: Cell<f64>,
+    video_refused: Cell<f64>,
 }
 
 impl VoiceInner {
@@ -196,6 +208,16 @@ impl VoiceInner {
                         }
                     });
                 }
+                Act::VideoEnded { session, kind, .. } => {
+                    if let Some(p) = self.peers.borrow().as_ref() {
+                        p.hide_video(&session.to_b64(), kind.name());
+                    }
+                }
+                Act::StopVideo(kind) => {
+                    if let Some(p) = self.peers.borrow().as_ref() {
+                        let _ = p.set_video_track(kind.name(), &JsValue::NULL);
+                    }
+                }
                 Act::Event(e) => self.emit_event(&e),
                 Act::End(e) => {
                     self.finish();
@@ -218,6 +240,36 @@ impl VoiceInner {
         }
     }
 
+    /// Stops sending `kind` video and clears this stay's own flag, so no frame of it is sealed
+    /// even before the host hears.
+    fn stop_video(&self, kind: VideoKind) {
+        if let Some(p) = self.peers.borrow().as_ref() {
+            let _ = p.set_video_track(kind.name(), &JsValue::NULL);
+        }
+        if let Ok(mut stay) = self.stay.try_borrow_mut() {
+            stay.set_video(kind, false);
+        }
+    }
+
+    /// `voice.update` with the video flags; once the host took it, the stay seals by them.
+    async fn announce(&self, video: Option<bool>, stream: Option<bool>) -> Result<(), JsValue> {
+        let shared = self.shared.upgrade().ok_or_else(|| error(&Error::Closed))?;
+        let body = Update {
+            self_video: video,
+            self_stream: stream,
+            ..Update::default()
+        };
+        shared.command(self.community, None, body).await?;
+        if let Ok(mut stay) = self.stay.try_borrow_mut() {
+            for (kind, on) in [(VideoKind::Camera, video), (VideoKind::Screen, stream)] {
+                if let Some(on) = on {
+                    stay.set_video(kind, on);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn warn(&self, text: &str) {
         self.emit("warning", &to_js(&json!({ "detail": text })));
     }
@@ -231,7 +283,13 @@ impl VoiceInner {
                 to_js(&json!({ "member": member, "reason": reason })),
             ),
             VoiceEvent::Connected(m) => ("connected", to_js(&json!({ "member": m }))),
-            VoiceEvent::Audio { .. } => return,
+            // The browser's own: frames stay in its pipeline, and `video` comes from it.
+            VoiceEvent::Audio { .. }
+            | VoiceEvent::Video { .. }
+            | VoiceEvent::VideoEnded { .. }
+            | VoiceEvent::KeyframeWanted { .. } => {
+                return;
+            }
             VoiceEvent::Rekeyed(epoch) => ("rekeyed", to_js(&json!({ "epoch": epoch }))),
             VoiceEvent::KeyChanged { member } => {
                 ("keyChanged", to_js(&json!({ "member": member })))
@@ -265,7 +323,7 @@ impl VoiceInner {
         let Ok(mut signal) = serde_json::from_str::<Signal>(json) else {
             return self.warn("the browser gave a signal that does not decode");
         };
-        if let Signal::Offer { sdp } | Signal::Answer { sdp } = &mut signal {
+        if let Signal::Offer { sdp, .. } | Signal::Answer { sdp, .. } = &mut signal {
             *sdp = policy::filter_browser_sdp(self.paths, sdp);
             if !self.paths.host && !policy::has_relay(sdp) {
                 return self.warn("no relayed path to a participant; nothing was offered");
@@ -343,6 +401,47 @@ impl VoiceInner {
         }
     }
 
+    /// A VP8 frame of this member's `kind` video, sealed for `session`'s peer.
+    fn seal_video(&self, session: &str, kind: &str, frame: &[u8]) -> Option<Vec<u8>> {
+        if self.ended.get() {
+            return None;
+        }
+        let kind = VideoKind::from_name(kind)?;
+        let session: VoiceSessionId = serde_json::from_value(session.into()).ok()?;
+        let mut stay = self.stay.try_borrow_mut().ok()?;
+        if !stay.sends_to(&session) {
+            return None;
+        }
+        let sealed = stay.seal_video(kind, frame)?;
+        self.video_sent.set(self.video_sent.get() + 1.0);
+        Some(sealed)
+    }
+
+    /// A `kind` frame from `session`, opened; `None` for one not shown (its flag is off) or
+    /// that does not open.
+    fn open_video(&self, session: &str, kind: &str, data: &[u8]) -> Option<Vec<u8>> {
+        if self.ended.get() {
+            return None;
+        }
+        let kind = VideoKind::from_name(kind)?;
+        let session: VoiceSessionId = serde_json::from_value(session.into()).ok()?;
+        let mut stay = self.stay.try_borrow_mut().ok()?;
+        // Not shown (its flag is off, or this stay is deafened): dropped unopened, uncounted.
+        if !stay.shows(&session, kind) {
+            return None;
+        }
+        match stay.open_video(&session, kind, data, now()) {
+            Some((_, frame)) => {
+                self.video_received.set(self.video_received.get() + 1.0);
+                Some(frame)
+            }
+            None => {
+                self.video_refused.set(self.video_refused.get() + 1.0);
+                None
+            }
+        }
+    }
+
     fn member_of(&self, session: &str) -> JsValue {
         let session: Option<VoiceSessionId> = serde_json::from_value(session.into()).ok();
         let member = session.and_then(|s| self.stay.try_borrow().ok()?.member(&s));
@@ -393,6 +492,44 @@ fn hooks(inner: &Rc<VoiceInner>) -> (js_sys::Object, Vec<Box<dyn std::any::Any>>
     );
     set("open", open.as_ref());
     keep.push(Box::new(open));
+    let w = Rc::downgrade(inner);
+    let seal_video = Closure::<dyn FnMut(String, String, Vec<u8>) -> JsValue>::new(
+        move |session: String, kind: String, frame: Vec<u8>| {
+            w.upgrade()
+                .and_then(|v| v.seal_video(&session, &kind, &frame))
+                .map_or(JsValue::UNDEFINED, |b| {
+                    js_sys::Uint8Array::from(b.as_slice()).into()
+                })
+        },
+    );
+    set("sealVideo", seal_video.as_ref());
+    keep.push(Box::new(seal_video));
+    let w = Rc::downgrade(inner);
+    let open_video = Closure::<dyn FnMut(String, String, Vec<u8>) -> JsValue>::new(
+        move |session: String, kind: String, data: Vec<u8>| {
+            w.upgrade()
+                .and_then(|v| v.open_video(&session, &kind, &data))
+                .map_or(JsValue::UNDEFINED, |b| {
+                    js_sys::Uint8Array::from(b.as_slice()).into()
+                })
+        },
+    );
+    set("openVideo", open_video.as_ref());
+    keep.push(Box::new(open_video));
+    let w = Rc::downgrade(inner);
+    let video = Closure::<dyn FnMut(String, String, JsValue)>::new(
+        move |session: String, kind: String, stream: JsValue| {
+            if let Some(v) = w.upgrade() {
+                let arg = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(&arg, &"member".into(), &v.member_of(&session));
+                let _ = js_sys::Reflect::set(&arg, &"kind".into(), &kind.into());
+                let _ = js_sys::Reflect::set(&arg, &"stream".into(), &stream);
+                v.emit("video", &arg);
+            }
+        },
+    );
+    set("video", video.as_ref());
+    keep.push(Box::new(video));
     let w = Rc::downgrade(inner);
     let connected = Closure::<dyn FnMut(String)>::new(move |session: String| {
         if let Some(v) = w.upgrade() {
@@ -489,11 +626,14 @@ impl WebVoice {
         self.inner.stay.try_borrow().is_ok_and(|s| s.can_send())
     }
 
-    /// Frames sealed and sent, opened, and refused (that did not open), since the join.
+    /// Audio frames sealed and sent, opened, and refused (that did not open), since the join;
+    /// `videoSent`, `videoReceived` and `videoRefused` count camera and screen frames.
     pub fn stats(&self) -> JsValue {
         let s = &self.inner;
         to_js(&json!({
             "sent": s.sent.get(), "received": s.received.get(), "refused": s.refused.get(),
+            "videoSent": s.video_sent.get(), "videoReceived": s.video_received.get(),
+            "videoRefused": s.video_refused.get(),
         }))
     }
 
@@ -559,21 +699,62 @@ impl WebVoice {
         })
     }
 
-    /// Announces camera and screen-share flags; no media is sent by this command.
+    /// Announces camera and screen-share flags (`null` leaves one as it is). A flag turned off
+    /// also stops that video, if `setVideoTrack` sent one.
     #[wasm_bindgen(js_name = setVideo, unchecked_return_type = "Promise<void>")]
     pub fn set_video(&self, video: Option<bool>, stream: Option<bool>) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         wasm_bindgen_futures::future_to_promise(async move {
-            let shared = inner
-                .shared
-                .upgrade()
-                .ok_or_else(|| error(&Error::Closed))?;
-            let body = Update {
-                self_video: video,
-                self_stream: stream,
-                ..Update::default()
+            for (kind, on) in [(VideoKind::Camera, video), (VideoKind::Screen, stream)] {
+                if on == Some(false) {
+                    inner.stop_video(kind);
+                }
+            }
+            inner.announce(video, stream).await?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Sends `track` as this member's `kind` (`"camera"` or `"screen"`) video, sealed for each
+    /// peer, or stops it with `null`. The flag (`self_video` or `self_stream`) is announced
+    /// first, and nothing is sent if the host refuses it; stopping sends nothing more, then
+    /// clears the flag. Browsers only.
+    #[wasm_bindgen(js_name = setVideoTrack, unchecked_return_type = "Promise<void>")]
+    pub fn set_video_track(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "\"camera\" | \"screen\"")] kind: &str,
+        #[wasm_bindgen(unchecked_param_type = "MediaStreamTrack | null")] track: JsValue,
+    ) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        let kind = VideoKind::from_name(kind);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let kind = kind.ok_or_else(|| failure("voice", "kind is \"camera\" or \"screen\""))?;
+            if inner.peers.borrow().is_none() {
+                return Err(error(&Error::Closed));
+            }
+            let flag = |on| match kind {
+                VideoKind::Camera => (Some(on), None),
+                VideoKind::Screen => (None, Some(on)),
             };
-            shared.command(inner.community, None, body).await?;
+            if track.is_null() || track.is_undefined() {
+                inner.stop_video(kind);
+                let (video, stream) = flag(false);
+                inner.announce(video, stream).await?;
+                return Ok(JsValue::UNDEFINED);
+            }
+            // Nothing is announced that this browser could not send.
+            if let Some(why) = video_support() {
+                return Err(failure("unsupported", why));
+            }
+            let on = inner.stay.try_borrow().is_ok_and(|s| s.video_on(kind));
+            if !on {
+                let (video, stream) = flag(true);
+                inner.announce(video, stream).await?;
+            }
+            match inner.peers.borrow().as_ref() {
+                Some(p) => p.set_video_track(kind.name(), &track)?,
+                None => return Err(error(&Error::Closed)),
+            }
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -739,6 +920,9 @@ pub(super) async fn join(
         sent: Cell::new(0.0),
         received: Cell::new(0.0),
         refused: Cell::new(0.0),
+        video_sent: Cell::new(0.0),
+        video_received: Cell::new(0.0),
+        video_refused: Cell::new(0.0),
     });
     let (obj, keep) = hooks(&inner);
     let peers = Peers::new(&rtc_config(paths, &joined.ice_servers), &obj, &o.track);
@@ -756,6 +940,14 @@ pub(super) async fn join(
     *inner.pending.borrow_mut() = acts;
     shared.wake();
     Ok(WebVoice { inner }.into())
+}
+
+/// Why this runtime cannot send or show end-to-end encrypted camera and screen video, or
+/// `null` when it can (a browser with WebRTC Encoded Transform and VP8).
+#[wasm_bindgen(js_name = videoSupport)]
+#[must_use]
+pub fn video_support_now() -> Option<String> {
+    video_support()
 }
 
 /// The Opus packets of an Ogg Opus file (`.opus`, or `.ogg` with Opus), in order: what

@@ -139,6 +139,7 @@ pub use sync_stats::SyncStats;
 pub use typing::{TYPING_SHOWN_MS, TypingNow, TypingSeen};
 pub use upload::UploadOptions;
 pub use voice::consent::{consent_text, consented};
+pub use voice::video::VideoKind;
 #[cfg(not(target_arch = "wasm32"))]
 pub use voice::{
     AudioPlayer, AudioPlayerEvent, AudioPlayerStatus, AudioResource, FfmpegOptions, VoiceEvent,

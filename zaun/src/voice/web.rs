@@ -9,6 +9,7 @@ pub(crate) mod ogg;
 pub(crate) mod policy;
 pub(crate) mod signal;
 pub(crate) mod stay;
+pub(crate) mod video;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};

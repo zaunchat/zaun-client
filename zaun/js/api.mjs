@@ -1454,6 +1454,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   class VoiceConnection extends Base {
     #raw;
     #wrapped = new Map();
+    /** This member's camera and screen tracks, and what stops each when it ends. */
+    #video = new Map();
     constructor(channel, raw) {
       super(channel.client);
       this.channel = channel;
@@ -1466,9 +1468,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     stats() {
       return this.#raw.stats();
     }
-    /** `joined`, `updated`, `left`, `connected`, `track` (browsers), `audio` (`{member,
-     * frame}`: an opened Opus frame; Node.js and Bun), `rekeyed`, `keyChanged`, `ended`,
-     * `warning`; `member` fields are Member objects. */
+    /** `joined`, `updated`, `left`, `connected`, `track` (browsers), `video` (`{member,
+     * kind, stream}`: a camera or screen share started, or ended with `stream: null`;
+     * browsers), `audio` (`{member, frame}`: an opened Opus frame; Node.js and Bun),
+     * `rekeyed`, `keyChanged`, `ended`, `warning`; `member` fields are Member objects. */
     on(name, f) {
       const g = (e) => {
         const ev = e && typeof e === "object" ? { ...e } : e;
@@ -1524,9 +1527,40 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       finished.catch(() => {});
       return { finished, stop };
     }
-    /** Announces camera and screen sharing; media is managed by the app. */
+    /** Announces camera and screen sharing flags only; turning one off also stops what
+     * `setVideoTrack` sends for it. */
     async setVideo({ video = null, stream = null } = {}) {
+      if (video === false) this.#forget("camera");
+      if (stream === false) this.#forget("screen");
       await call(this.#raw.setVideo(video, stream));
+    }
+    /** Browsers: sends `track` as this member's camera or screen share (sealed for each peer,
+     * like audio), or stops it with null. Announces the matching flag first (`self_video` or
+     * `self_stream`); rejects with the host's error (`FORBIDDEN` without the Video
+     * permission) and sends nothing. A track that ends (the browser's "Stop sharing", an
+     * unplugged camera) stops the share as `null` would. */
+    async setVideoTrack(kind, track) {
+      if (kind !== "camera" && kind !== "screen") {
+        throw new ZaunError({ code: "voice", detail: 'kind is "camera" or "screen"' });
+      }
+      if (track != null && track.kind !== "video") {
+        throw new ZaunError({ code: "voice", detail: "not a video track" });
+      }
+      this.#forget(kind);
+      await call(this.#raw.setVideoTrack(kind, track ?? null));
+      if (!track) return;
+      const ended = () => {
+        if (this.#video.get(kind)?.track !== track) return;
+        this.setVideoTrack(kind, null).catch(() => {});
+      };
+      track.addEventListener("ended", ended);
+      this.#video.set(kind, { track, ended });
+    }
+    #forget(kind) {
+      const v = this.#video.get(kind);
+      if (!v) return;
+      v.track.removeEventListener("ended", v.ended);
+      this.#video.delete(kind);
     }
     async mute(on = true) {
       await call(this.#raw.setSelf(on, null));
@@ -1695,6 +1729,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
   class Client {
     /** This SDK supports sender-made link previews. */
     get linkEmbeds() { return true; }
+    /** This SDK sends and shows end-to-end encrypted camera and screen video in voice
+     * (`VoiceConnection.setVideoTrack`, the `video` event); whether this browser can is
+     * `videoSupport()`. */
+    get voiceVideo() { return true; }
     #raw;
     #handlers = new Map();
     #snapshots = new Map();

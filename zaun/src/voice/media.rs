@@ -32,6 +32,7 @@ use super::policy::{self, Paths};
 use super::relay::{Leg, Relay, RelayNews, TurnServer, Wire};
 use super::signal::Signal;
 use super::stay::{Act, HostInput, Stay};
+use super::video::{self, VideoKind};
 use super::worker::Cmd;
 /// The longest the thread sleeps without a reason.
 const IDLE: Duration = Duration::from_millis(500);
@@ -74,6 +75,16 @@ pub(crate) enum Input {
         mute: Option<bool>,
         deaf: Option<bool>,
     },
+    /// One encoded VP8 frame of this member's `kind` video.
+    Video {
+        kind: VideoKind,
+        frame: Vec<u8>,
+    },
+    /// The host took this member's `kind` flag.
+    SetVideo {
+        kind: VideoKind,
+        on: bool,
+    },
     HostGone,
     Stop,
 }
@@ -103,6 +114,8 @@ pub(crate) struct Start {
     pub(crate) host_ip: Option<IpAddr>,
     pub(crate) self_mute: bool,
     pub(crate) self_deaf: bool,
+    /// Offer and take camera and screen m-lines ([`super::VoiceOptions::video`]).
+    pub(crate) video: bool,
     /// Wall time in ms (key packages and sender keys are stamped with it).
     pub(crate) wall: Box<dyn Fn() -> u64 + Send>,
 }
@@ -120,6 +133,10 @@ struct Link {
     member: MemberId,
     rtc: Rtc,
     mid: Option<Mid>,
+    /// The camera's and the screen's mids, once negotiated.
+    video_mids: Vec<(Mid, VideoKind)>,
+    /// Both sides said video: this member's video goes on it.
+    video: bool,
     pending: Option<SdpPendingOffer>,
     connected: bool,
     timeout: Instant,
@@ -160,6 +177,8 @@ struct Media {
     links: BTreeMap<VoiceSessionId, Link>,
     refused: Arc<AtomicU64>,
     rtp: u64,
+    /// Camera and screen m-lines are offered and taken.
+    video: bool,
     events: Sender<VoiceEvent>,
     cmds: Sender<Cmd>,
     can_send: Arc<AtomicBool>,
@@ -226,6 +245,7 @@ pub(crate) fn spawn(
         links: BTreeMap::new(),
         refused: start.refused,
         rtp: 0,
+        video: start.video,
         events,
         cmds,
         can_send,
@@ -440,6 +460,8 @@ impl Media {
                         member,
                         rtc: self.new_rtc(),
                         mid: None,
+                        video_mids: Vec::new(),
+                        video: false,
                         pending: None,
                         connected: false,
                         timeout: now(),
@@ -467,6 +489,11 @@ impl Media {
                 Act::RequestKeys(to) => {
                     let _ = self.cmds.send(Cmd::KeysRequest(KeysRequest { to }));
                 }
+                Act::VideoEnded { member, kind, .. } => {
+                    self.emit(VoiceEvent::VideoEnded { member, kind });
+                }
+                // The stay seals no more of it; the application hears `Updated`.
+                Act::StopVideo(_) => {}
                 Act::Event(e) => self.emit(e),
                 Act::End(e) => {
                     self.emit(e);
@@ -482,6 +509,7 @@ impl Media {
         let mut rtc = RtcConfig::new()
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_vp8(self.video)
             .build(now());
         if let Some(relayed) = self.relay.as_ref().and_then(Relay::relayed)
             && let Ok(c) = Candidate::relayed(relayed, self.local, "udp")
@@ -518,15 +546,30 @@ impl Media {
         };
         let mut change = link.rtc.sdp_api();
         let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+        // Camera then screen, after the audio: the order names them (specification §8.12).
+        let video_mids: Vec<(Mid, VideoKind)> = if self.video {
+            VideoKind::ALL
+                .iter()
+                .map(|k| {
+                    let m =
+                        change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None);
+                    (m, *k)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let Some((offer, pending)) = change.apply() else {
             return;
         };
         link.mid = Some(mid);
+        link.video_mids = video_mids;
         link.pending = Some(pending);
         let sdp = policy::filter_sdp(paths, &offer.to_sdp_string());
         let member = link.member;
+        let video = self.video;
         self.drain(session);
-        self.send_signal(member, session, &Signal::Offer { sdp });
+        self.send_signal(member, session, &Signal::Offer { sdp, video });
     }
 
     fn run(&mut self, rx: &Receiver<Input>, held: Vec<Input>) {
@@ -597,6 +640,14 @@ impl Media {
                 self.send_frame(&frame, samples);
                 return true;
             }
+            Input::Video { kind, frame } => {
+                self.send_video(kind, &frame);
+                return true;
+            }
+            Input::SetVideo { kind, on } => {
+                self.stay.set_video(kind, on);
+                return true;
+            }
             Input::SetSelf { mute, deaf } => {
                 self.stay.set_self(mute, deaf);
                 self.update_can_send();
@@ -623,13 +674,13 @@ impl Media {
         // relay needs a permission for each.
         let room = REMOTE_CANDIDATES_MAX.saturating_sub(link.remote);
         let (signal, theirs) = match signal {
-            Signal::Offer { sdp } => {
+            Signal::Offer { sdp, video } => {
                 let (sdp, theirs) = policy::remote_sdp(&sdp, None, room);
-                (Signal::Offer { sdp }, theirs)
+                (Signal::Offer { sdp, video }, theirs)
             }
-            Signal::Answer { sdp } => {
+            Signal::Answer { sdp, video } => {
                 let (sdp, theirs) = policy::remote_sdp(&sdp, None, room);
-                (Signal::Answer { sdp }, theirs)
+                (Signal::Answer { sdp, video }, theirs)
             }
             Signal::Candidate { c } => match policy::remote_candidate(&c, None, room) {
                 Some(cand) => (Signal::Candidate { c }, vec![cand]),
@@ -644,8 +695,19 @@ impl Media {
             return;
         };
         let member = link.member;
+        let take_video = self.video;
         let reply = match signal {
-            Signal::Offer { sdp } => {
+            Signal::Offer { sdp, video } => {
+                // Video only from a peer that said so; with VP8 off, str0m rejects the m-lines.
+                let mids = video::video_mids(&sdp);
+                link.video = take_video && video && mids.len() == VideoKind::ALL.len();
+                if link.video {
+                    link.video_mids = mids
+                        .iter()
+                        .zip(VideoKind::ALL)
+                        .map(|(m, k)| (Mid::from(m.as_str()), k))
+                        .collect();
+                }
                 match SdpOffer::from_sdp_string(&sdp)
                     .map_err(|e| e.to_string())
                     .and_then(|o| {
@@ -656,6 +718,7 @@ impl Media {
                     }) {
                     Ok(answer) => Some(Signal::Answer {
                         sdp: policy::filter_sdp(paths, &answer.to_sdp_string()),
+                        video: link.video,
                     }),
                     Err(e) => {
                         self.emit(VoiceEvent::Warning(format!("an offer was refused: {e}")));
@@ -663,10 +726,12 @@ impl Media {
                     }
                 }
             }
-            Signal::Answer { sdp } => {
+            Signal::Answer { sdp, video } => {
                 let Some(pending) = link.pending.take() else {
                     return;
                 };
+                // An older client or a bot answers without video, and is sent none.
+                link.video = video && !link.video_mids.is_empty();
                 if let Err(e) = SdpAnswer::from_sdp_string(&sdp)
                     .map_err(|e| e.to_string())
                     .and_then(|a| {
@@ -805,6 +870,40 @@ impl Media {
         }
     }
 
+    /// Seals one VP8 frame of this member's `kind` video for each peer that takes video and
+    /// hears, and sends it. The stay gives nothing while the flag is off.
+    fn send_video(&mut self, kind: VideoKind, frame: &[u8]) {
+        let Some(sealed) = self.stay.seal_video(kind, frame) else {
+            return;
+        };
+        let t = now();
+        let elapsed = t.saturating_duration_since(self.base);
+        let ticks = u64::try_from(elapsed.as_micros() * 9 / 100).unwrap_or(u64::MAX);
+        let time = MediaTime::new(ticks, Frequency::NINETY_KHZ);
+        let sealed: Arc<[u8]> = sealed.into();
+        let sessions: Vec<VoiceSessionId> = self
+            .links
+            .iter()
+            .filter(|(s, l)| l.connected && l.video && self.stay.sends_to(s))
+            .map(|(s, _)| *s)
+            .collect();
+        for session in sessions {
+            if let Some(link) = self.links.get_mut(&session)
+                && let Some((mid, _)) = link.video_mids.iter().find(|(_, k)| *k == kind)
+                && let Some(writer) = link.rtc.writer(*mid)
+            {
+                let pt = writer
+                    .payload_params()
+                    .find(|p| p.spec().codec == Codec::Vp8)
+                    .map(|p| p.pt());
+                if let Some(pt) = pt {
+                    let _ = writer.write(pt, t, time, Arc::clone(&sealed));
+                }
+            }
+            self.drain(session);
+        }
+    }
+
     /// Runs one connection until it wants a timeout: sends what it sends, acts on its events.
     fn drain(&mut self, session: VoiceSessionId) {
         let wall = self.wall();
@@ -874,6 +973,36 @@ fn on_event(
             link.connected = false;
         }
         Event::MediaAdded(m) if m.kind == MediaKind::Audio => link.mid = Some(m.mid),
+        // A peer's camera or screen frame: opened only while its flag is on, and only on a
+        // connection where both sides said video.
+        Event::MediaData(d)
+            if link.video
+                && !d.data.is_empty()
+                && link.video_mids.iter().any(|(m, _)| *m == d.mid) =>
+        {
+            let Some(&(_, kind)) = link.video_mids.iter().find(|(m, _)| *m == d.mid) else {
+                return;
+            };
+            if !stay.shows(session, kind) {
+                return;
+            }
+            match stay.open_video(session, kind, &d.data, wall) {
+                Some((member, frame)) => out.emit(VoiceEvent::Video {
+                    member,
+                    kind,
+                    frame,
+                }),
+                None => {
+                    refused.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        // A peer cannot decode this member's video until a key frame.
+        Event::KeyframeRequest(r) if link.video => {
+            if let Some(&(_, kind)) = link.video_mids.iter().find(|(m, _)| *m == r.mid) {
+                out.emit(VoiceEvent::KeyframeWanted { kind });
+            }
+        }
         // An empty payload (a sender's padding, bandwidth probes) carries nothing to open, and
         // a peer that is not played (deafened here, or server-muted or without SPEAK there)
         // is dropped before decrypting, uncounted.
