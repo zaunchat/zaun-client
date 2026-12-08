@@ -32,6 +32,7 @@ mod store;
 #[cfg(any(feature = "wasm", test))]
 mod stream;
 mod tagged;
+mod throttle;
 pub(crate) mod transfers;
 mod uploaded;
 

@@ -96,7 +96,7 @@ pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
         Heard::Offline(offline) => Wire::Offline(offline),
         Heard::Exited => Wire::Exited,
         Heard::Upload { name, state } => upload(name, state),
-        Heard::Data { .. } | Heard::Ready => Wire::Ignored,
+        Heard::Data { .. } | Heard::Ready | Heard::UploadProgress { .. } => Wire::Ignored,
     }
 }
 

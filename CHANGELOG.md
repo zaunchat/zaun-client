@@ -37,11 +37,22 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 - **WebAssembly: `Heard::Upload { name, state }`** tells a layer (zaun-client's) what became
   of an upload. A released upload's keys never reach JS: its raw event is not handed to
   JS handlers.
+- **`Event::UploadProgress { name, sent, total }`** tells how far an upload made with
+  `UploadFile` got: `sent` of its `total` encrypted bytes (the file, its header and the
+  padding to whole chunks). It comes first with `sent: 0` before any byte, then each time 1%
+  more went out, and `sent == total` once, when the last chunk is on the servers, just
+  before `Event::Upload` (`Ready`). A chunk counts as its bytes are handed to the HTTP/2
+  stream, as far as flow control lets them (in WebAssembly also at most 768 KiB the server
+  has not acknowledged), so a single-chunk file moves too. WebAssembly:
+  `Heard::UploadProgress`, and a `raw` event. Such progress used to be looked up as a
+  message's file, not found, and dropped.
 
 #### Changed
 
 - **Reconnect waits are spread** at random over the upper half of their back-off, so the
   clients of a relay that comes back do not all dial it in the same moment.
+- **A file's progress reaches 100% only once its last chunk is on the servers**, not when
+  its last byte went out; a message's file still moves in steps of 5%.
 
 #### Fixed
 

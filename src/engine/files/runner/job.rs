@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crossbeam_channel::Sender;
 
 use super::super::mem_files::MemFiles;
-use super::super::outcome::{Throttle, recipients_for, upload_done};
+use super::super::outcome::{recipients_for, upload_done};
 use super::super::queued::FileJob;
 use super::super::stream::{FileStream, STREAM_AHEAD, STREAM_CACHE};
+use super::super::throttle::Throttle;
 use super::super::transfers::{DownloadReq, FileDone, FileKey};
 use super::link::FileLink;
 use super::work::{Out, Work};

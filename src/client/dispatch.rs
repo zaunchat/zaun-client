@@ -69,6 +69,7 @@ const fn raw(e: &Event) -> bool {
         | Event::OpenFile { .. }
         | Event::Located { .. }
         | Event::Upload { .. }
+        | Event::UploadProgress { .. }
         | Event::GroupLink { .. }
         | Event::ChannelRelay { .. }
         | Event::RelayTest(_)

@@ -1,11 +1,12 @@
-//! The XFTP transfers on two worker threads, a cancel flag per job and progress in 5% steps.
+//! The XFTP transfers on two worker threads, a cancel flag per job and their throttled progress.
 
 use std::fs;
 use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use super::outcome::{Throttle, recipients_for, upload_done};
+use super::outcome::{recipients_for, upload_done};
+use super::throttle::Throttle;
 use super::transfers::{AddFailed, AddReq, DownloadReq, FileDone, Transfers, UploadReq};
 use crate::engine::jobs::JobDone;
 use crate::xftp::description::{FileDescription, encode_description};

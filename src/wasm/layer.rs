@@ -37,6 +37,13 @@ pub enum Heard {
         name: String,
         state: UploadState,
     },
+    /// How far a file put up once got: `sent` of its `total` encrypted bytes
+    /// (`Event::UploadProgress`).
+    UploadProgress {
+        name: String,
+        sent: u64,
+        total: u64,
+    },
     /// The engine stopped.
     Exited,
 }
@@ -72,6 +79,11 @@ impl Heard {
             Event::Upload { name, state } => Some(Self::Upload {
                 name: name.clone(),
                 state: state.clone(),
+            }),
+            Event::UploadProgress { name, sent, total } => Some(Self::UploadProgress {
+                name: name.clone(),
+                sent: *sent,
+                total: *total,
             }),
             _ => None,
         }

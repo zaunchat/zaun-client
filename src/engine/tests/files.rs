@@ -11,6 +11,7 @@ mod redirect;
 mod send;
 mod shared;
 mod stream;
+mod upload_progress;
 mod voice;
 
 use std::path::PathBuf;

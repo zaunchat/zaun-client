@@ -145,13 +145,22 @@ pub struct SentToMembers {
     pub expires: Option<i64>,
 }
 
-/// A job's result, posted to the engine thread. Progress is already throttled to 5% steps.
+/// A job's result, posted to the engine thread. Progress is already throttled: a message's
+/// file in 5% steps, a file put up once in 1% steps of its bytes.
 #[derive(Debug)]
 pub enum FileDone {
     Progress {
         key: FileKey,
         job: u64,
         percent: u8,
+    },
+    /// Encrypted bytes of a file put up once (`FileKey::shared`) handed to the servers so far,
+    /// of `total`.
+    UploadProgress {
+        key: FileKey,
+        job: u64,
+        sent: u64,
+        total: u64,
     },
     Uploaded {
         key: FileKey,

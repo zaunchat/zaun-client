@@ -61,9 +61,15 @@ impl Work {
         let past_block = |n: usize| n.saturating_sub(BLOCK_SIZE) as u64;
         match self {
             Self::Upload { machine, .. } => {
-                let moving = in_flight.filter(|_| machine.is_putting());
-                let now = moving.map_or(0, |p| past_block(p.sent));
-                Some((machine.done() + now, machine.total()))
+                let (done, total) = (machine.done(), machine.total());
+                match in_flight.filter(|_| machine.is_putting()) {
+                    // The whole file counts only once the server took its last chunk.
+                    Some(p) => Some((
+                        (done + past_block(p.sent)).min(total.saturating_sub(1)),
+                        total,
+                    )),
+                    None => Some((done, total)),
+                }
             }
             Self::Download(machine) => {
                 let (done, total) = machine.progress();

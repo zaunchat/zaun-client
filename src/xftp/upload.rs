@@ -67,8 +67,9 @@ pub fn upload(
     progress(0, total);
     for spec in &prepared.specs {
         let bytes = read_chunk(&mut file, *spec)?;
+        // The whole file counts only once the server took its last chunk.
         let chunk = send_chunk(&job, &mut pool, *spec, &bytes, &mut |n| {
-            progress(done + n as u64, total)
+            progress((done + n as u64).min(total.saturating_sub(1)), total);
         })?;
         done += u64::from(spec.size);
         progress(done, total);

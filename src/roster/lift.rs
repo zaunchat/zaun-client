@@ -103,6 +103,7 @@ pub(crate) fn lift(e: &Event, roster: &mut Roster) -> Vec<Note> {
         | Event::OpenFile { .. }
         | Event::Located { .. }
         | Event::Upload { .. }
+        | Event::UploadProgress { .. }
         | Event::GroupLink { .. }
         | Event::ChannelRelay { .. }
         | Event::RelayTest(_)

@@ -80,6 +80,16 @@ pub enum Event {
         name: String,
         state: UploadState,
     },
+    /// How far the file put up once as `name` got (`Request::UploadFile`): `sent` of its
+    /// `total` encrypted bytes (a little more than the file: its header and padding to whole
+    /// chunks) went out to the servers. Told first before any byte, then each 1% further, at
+    /// most; a chunk counts as its bytes leave, as far as flow control lets them. `sent ==
+    /// total` comes once, when the last chunk is on the servers, before `Upload` (`Ready`).
+    UploadProgress {
+        name: String,
+        sent: u64,
+        total: u64,
+    },
     /// Every message of the conversation was deleted here (`Request::ClearChat`).
     Cleared(ChatRef),
     Offline(bool),

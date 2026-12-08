@@ -13,6 +13,9 @@ pub use pool::FileRunner;
 mod late_tests;
 #[cfg(test)]
 #[cfg(feature = "native")]
+mod progress_tests;
+#[cfg(test)]
+#[cfg(feature = "native")]
 mod stream_tests;
 #[cfg(test)]
 #[cfg(feature = "native")]

@@ -64,6 +64,10 @@ pub(super) struct Rig {
     mem: MemFiles,
     now: u64,
     source: PathBuf,
+    /// The key the next upload runs under.
+    pub(super) key: FileKey,
+    /// The bytes told of a file put up once, in order.
+    pub(super) told: Vec<(u64, u64)>,
 }
 
 impl Rig {
@@ -86,11 +90,13 @@ impl Rig {
             mem,
             now: 1_000,
             source: PathBuf::new(),
+            key: FileKey { friend: 1, item: 7 },
+            told: Vec::new(),
         }
     }
 
     /// Moves bytes until a job reports its end; the progress seen on the way.
-    fn until_done(&mut self) -> (FileDone, Vec<u8>) {
+    pub(super) fn until_done(&mut self) -> (FileDone, Vec<u8>) {
         let mut seen = Vec::new();
         for _ in 0..5_000 {
             if let Some(done) = self.turn(&mut seen) {
@@ -126,6 +132,7 @@ impl Rig {
             while let Ok(JobDone::File(done)) = self.rx.try_recv() {
                 match done {
                     FileDone::Progress { percent, .. } => seen.push(percent),
+                    FileDone::UploadProgress { sent, total, .. } => self.told.push((sent, total)),
                     other => return Some(other),
                 }
             }
@@ -142,7 +149,7 @@ impl Rig {
         let source = self.mem.put("cat.png", content.to_vec(), false).unwrap();
         self.source = source.clone();
         let req = UploadReq {
-            key: FileKey { friend: 1, item: 7 },
+            key: self.key,
             members: None,
             job: 1,
             source,

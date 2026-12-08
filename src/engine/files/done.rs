@@ -13,6 +13,15 @@ impl<A: AgentPort> Engine<A> {
     pub(crate) fn on_file_done(&mut self, done: FileDone) {
         let outcome = match done {
             FileDone::Progress { key, job, percent } => self.on_progress(key, job, percent),
+            FileDone::UploadProgress {
+                key,
+                job,
+                sent,
+                total,
+            } => {
+                self.on_upload_progress(key, job, sent, total);
+                Ok(())
+            }
             FileDone::Uploaded { key, job, result } => {
                 let result = result.map(|s| (vec![s.description], s.expires));
                 self.on_finished(key, job, result)

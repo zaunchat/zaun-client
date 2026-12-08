@@ -84,6 +84,7 @@ pub(super) fn answer(e: &Event) -> Option<(Want, bool, Result<Payload, Value>)> 
         | Event::OpenFile { .. }
         | Event::Located { .. }
         | Event::Upload { .. }
+        | Event::UploadProgress { .. }
         | Event::GroupLink { .. }
         | Event::ChannelRelay { .. }
         | Event::Call(_)

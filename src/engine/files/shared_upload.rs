@@ -104,6 +104,17 @@ impl<A: AgentPort> Engine<A> {
         }
     }
 
+    /// How far a run still wanted got, told against its upload's name.
+    pub(super) fn on_upload_progress(&mut self, key: FileKey, job: u64, sent: u64, total: u64) {
+        if !self.files.is_current(key, job) {
+            return;
+        }
+        if let Some(name) = self.files.shared.get(&key.item) {
+            let name = name.clone();
+            self.emit(Event::UploadProgress { name, sent, total });
+        }
+    }
+
     /// The name of the upload a shared job ran for, once, when it is the run still wanted.
     pub(super) fn finish_shared(&mut self, key: FileKey, job: u64) -> Option<String> {
         if !self.files.finish(key, job) {
