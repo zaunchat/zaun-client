@@ -9,7 +9,9 @@ use crate::upload::UploadOptions;
 #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
 const UPLOAD_TS: &str = r#"
 /** How `upload` puts a file up: relay-only by default (on the file servers until the host's
- * `relay_ttl_s` runs out), or `keep` (on the host for good, `KEEP_FILES`). `width`, `height`,
+ * `relay_ttl_s` runs out), or `keep` (on the host for good, `KEEP_FILES`). A relay-only
+ * `audio/*` or `video/*` file goes up in chunks cut for streaming (256 KiB first), so a reader
+ * starts playing early. `width`, `height`,
  * `durationMs` and `preview` are hints for readers' placeholders, never checked against the
  * bytes: `width` and `height` in pixels (1 to 16384, together), `durationMs`, and `preview`,
  * a ThumbHash (1 to 64 bytes) the application computes from the decoded picture or poster. */

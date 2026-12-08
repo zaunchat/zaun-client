@@ -72,6 +72,8 @@ pub(crate) enum Request {
         name: String,
         staged: PathBuf,
         deadline_ms: u64,
+        /// How it is cut into chunks (`files::chunk_plan`).
+        plan: simplex_client::types::model::ChunkPlan,
         progress: Option<UploadProgress>,
         reply: Sender<Result<zaun_community_protocol::command::attachment::SenderFile>>,
     },

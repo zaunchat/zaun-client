@@ -5,6 +5,7 @@
     allow(dead_code, reason = "attachments are native-only for now")
 )]
 
+use simplex_client::types::model::ChunkPlan;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -186,6 +187,19 @@ pub(crate) fn deliver(received: &Path, a: &Attachment, dest: &Path) -> Result<Pa
     Ok(to)
 }
 
+/// How a relay upload of `mime` is cut into chunks: audio and video for reading while they
+/// download (a reader has nothing of a chunk until all of it arrived), the rest as the apps
+/// cut files.
+#[must_use]
+pub(crate) fn chunk_plan(mime: &str) -> ChunkPlan {
+    let kind = mime.split('/').next().unwrap_or_default();
+    if kind.eq_ignore_ascii_case("video") || kind.eq_ignore_ascii_case("audio") {
+        ChunkPlan::Streaming
+    } else {
+        ChunkPlan::Default
+    }
+}
+
 /// A media type from a file name's extension; `application/octet-stream` otherwise.
 #[must_use]
 pub fn guess_mime(name: &str) -> &'static str {
@@ -228,6 +242,22 @@ mod tests {
             file_servers: servers.iter().map(|s| (*s).to_owned()).collect(),
             relay_ttl_s: 86_400,
             keep: true,
+        }
+    }
+
+    #[test]
+    fn audio_and_video_go_up_cut_for_streaming_and_the_rest_as_the_apps_cut_files() {
+        for mime in ["video/mp4", "audio/ogg", "Video/WebM", "AUDIO/mpeg"] {
+            assert_eq!(chunk_plan(mime), ChunkPlan::Streaming, "{mime}");
+        }
+        for mime in [
+            "image/png",
+            "application/octet-stream",
+            "videos/x",
+            "text/video",
+            "",
+        ] {
+            assert_eq!(chunk_plan(mime), ChunkPlan::Default, "{mime}");
         }
     }
 

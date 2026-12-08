@@ -113,11 +113,13 @@ impl Client {
         };
         let wait = self.transfer_timeout();
         let deadline_ms = self.now_ms().saturating_add(ms(wait));
+        let plan = files::chunk_plan(&body.mime);
         let made = self.ask(
             |reply| Request::RelayUpload {
                 name: name.clone(),
                 staged,
                 deadline_ms,
+                plan,
                 progress: None,
                 reply,
             },

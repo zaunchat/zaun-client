@@ -82,12 +82,14 @@ async fn relay(
     let staged = shared.sx.files_put(memory, bytes)?;
     let wait = shared.transfer_timeout_ms;
     let deadline_ms = u64::try_from(wall_ms().saturating_add(wait)).unwrap_or(0);
+    let plan = crate::files::chunk_plan(&body.mime);
     let made = shared
         .answer(
             |reply| Request::RelayUpload {
                 name: name.clone(),
                 staged,
                 deadline_ms,
+                plan,
                 progress,
                 reply,
             },

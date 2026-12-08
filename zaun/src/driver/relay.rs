@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crossbeam_channel::Sender;
 use simplex_client::Request as SxRequest;
-use simplex_client::types::model::{SenderDescription, UploadState};
+use simplex_client::types::model::{ChunkPlan, SenderDescription, UploadState};
 use zaun_community_protocol::command::attachment::SenderFile;
 use zaun_community_protocol::limits::ATTACHMENT_SIZE_MAX;
 
@@ -89,13 +89,14 @@ impl Driver {
         &mut self,
         name: String,
         staged: PathBuf,
-        deadline_ms: u64,
+        (deadline_ms, plan): (u64, ChunkPlan),
         progress: Option<UploadProgress>,
         reply: Sender<Result<SenderFile>>,
     ) {
-        let request = SxRequest::UploadFile {
+        let request = SxRequest::UploadPlanned {
             name: name.clone(),
             path: staged.clone(),
+            plan,
         };
         if let Err(e) = self.sx.request(request) {
             self.discard(&staged);

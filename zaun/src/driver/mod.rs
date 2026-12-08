@@ -64,6 +64,6 @@ pub(crate) use run::TICK;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use run::spawn;
 pub(crate) use state::PendingPost;
-pub(crate) use state::{Request, SendFn, Shared};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::UploadProgress;
+pub(crate) use state::{Request, SendFn, Shared};

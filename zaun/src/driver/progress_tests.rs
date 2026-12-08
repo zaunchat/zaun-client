@@ -37,7 +37,14 @@ fn a_relay_uploads_progress_goes_to_its_caller_until_it_is_up() {
         let name = format!("{RELAY_PREFIX}p");
         let (progress, rx) = unbounded();
         let (tx, _answer) = bounded(1);
-        d.relay_upload(name.clone(), staged(dir), 10_000, Some(progress), tx);
+        let plan = simplex_client::types::model::ChunkPlan::Streaming;
+        d.relay_upload(
+            name.clone(),
+            staged(dir),
+            (10_000, plan),
+            Some(progress),
+            tx,
+        );
         let at = |sent| Wire::UploadProgress {
             name: name.clone(),
             sent,
