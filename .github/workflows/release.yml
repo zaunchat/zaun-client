@@ -65,7 +65,9 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           mkdir dist
-          npm pack --ignore-scripts --pack-destination dist
+          # npm 10 (Node 22's) runs `prepare` despite --ignore-scripts, which rebuilt the
+          # packages after their test; a script shell of `true` makes that run do nothing.
+          npm pack --ignore-scripts --script-shell=true --pack-destination dist
           cp pkg/web/simplex_client_bg.wasm "dist/simplex-client-$v.wasm"
           tar -czf "dist/simplex-client-worker-$v.tar.gz" --exclude=node_modules worker
           (cd dist && sha256sum -- * > SHA256SUMS)

@@ -74,11 +74,13 @@ jobs:
         run: npm test
         working-directory: zaun
 
+      # npm 10 (Node 22's) runs `prepare` in `npm pack` despite --ignore-scripts, which rebuilt
+      # the package after its test. A script shell of `true` makes that run do nothing.
       - name: Package
         run: |
           v="${TAG#zaun-v}"
           mkdir dist
-          (cd zaun && npm pack --ignore-scripts --pack-destination ../dist)
+          (cd zaun && npm pack --ignore-scripts --script-shell=true --pack-destination ../dist)
           cp zaun/pkg/web/zaun_client_bg.wasm "dist/zaun-client-$v.wasm"
           (cd dist && sha256sum -- * > SHA256SUMS)
           ls -l dist
