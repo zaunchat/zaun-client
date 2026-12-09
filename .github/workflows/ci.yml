@@ -17,6 +17,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
+# Compiled crates are shared through sccache on Cloudflare R2 (zaunchat/.github's rust-cache-r2,
+# whose bucket drops every object a week after it was written); nothing here uses GitHub's
+# cache. Without the R2 secrets (a fork's pull request, Dependabot) the jobs build from nothing.
 jobs:
   # Which parts of the tree a push or pull request touches, so a job its files cannot affect is
   # skipped (a skipped job passes a required check). simplex-client's jobs skip a change to
@@ -25,6 +28,7 @@ jobs:
   # compared with the last commit CI passed on main, not the previous push, so a cancelled or
   # failed run's changes are tested again.
   changes:
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -79,6 +83,7 @@ jobs:
   # fmt and deny cover the whole workspace; clippy and rustdoc cover simplex-client (the
   # default member). One job, one cache: clippy and rustdoc check the same dependencies.
   lint:
+    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.simplex == 'true' || needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
@@ -99,9 +104,11 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo deny --workspace check
       - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
         run: cargo clippy --all-targets -- -D warnings
       - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
@@ -112,6 +119,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   test:
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
@@ -122,13 +130,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.99.1"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - run: cargo test
       - run: cargo test --features testing --test in_memory
 
   wasm:
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
@@ -141,9 +152,11 @@ jobs:
           toolchain: "1.99.1"
           components: clippy
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: wasm-bindgen-cli@0.2.130
@@ -151,6 +164,7 @@ jobs:
       - run: cargo test --target wasm32-unknown-unknown --no-default-features --features wasm
 
   js:
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
@@ -162,15 +176,18 @@ jobs:
         with:
           toolchain: "1.99.1"
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: wasm-bindgen-cli@0.2.130
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Install binaryen (wasm-opt)
         run: |
           v=133
@@ -185,12 +202,14 @@ jobs:
       # Offline only: no relay is reached in CI.
       - run: npm test
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
       - run: bun test ./tests/js/
 
   # zaun-client on the host (the live tests are ignored) and its wasm library under clippy. The
-  # release's test job runs the same commands from this job's cache (shared-key `zaun`), so this
-  # job is the only one that saves it.
+  # release's test job runs the same commands.
   zaun:
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
@@ -203,14 +222,16 @@ jobs:
           toolchain: "1.99.1"
           components: clippy
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          shared-key: zaun
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - run: cargo clippy --locked -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --locked -p zaun-client
 
   zaun-js:
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
@@ -222,24 +243,30 @@ jobs:
         with:
           toolchain: "1.99.1"
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: wasm-bindgen-cli@0.2.130
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - run: scripts/build-zaun-js.sh
       # Offline only: no relay is reached in CI.
       - run: npm test
         working-directory: zaun
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
       - run: bun test ./tests/js/offline.test.mjs
         working-directory: zaun
 
   msrv:
+    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.simplex == 'true'
     runs-on: ubuntu-latest
@@ -253,12 +280,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.95"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - run: cargo check
 
   worker:
+    timeout-minutes: 10
     needs: changes
     if: needs.changes.outputs.worker == 'true'
     runs-on: ubuntu-latest
@@ -272,36 +302,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: worker/package-lock.json
+          package-manager-cache: false
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vitest run
-
-  # Every Cargo.lock change starts a new generation of caches, and the old ones stayed until
-  # GitHub's 10 GB limit evicted something. After main's jobs have saved, keep the newest cache
-  # of each kind and delete the ones it replaced. A kind is the key less its hashes: two for
-  # rust-cache (environment and lockfile), one for the others.
-  prune-caches:
-    needs: [lint, test, wasm, js, zaun, zaun-js, msrv, worker]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" \
-              --jq '.actions_caches[] | [.created_at, .id, .key] | @tsv' |
-            sort -r |
-            awk -F'\t' '{
-              kind = $3
-              sub(/-[^-]*$/, "", kind)
-              if (kind ~ /^v0-rust-/) sub(/-[^-]*$/, "", kind)
-              if (seen[kind]++) print $2 "\t" $3
-            }' |
-            while IFS=$'\t' read -r id key; do
-              echo "deleting $key"
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" --silent
-            done

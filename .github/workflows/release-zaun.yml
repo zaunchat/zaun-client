@@ -64,7 +64,7 @@ env:
     scripts/build-zaun-js.sh
   # Facts the notes must keep. Change them when a release needs a newer host.
   NOTES_CONTEXT: Works with zaun-host 0.8.0 or later.
-  # As in CI, so the test job's cache key matches the one CI's `zaun` job saves.
+  # As in CI.
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
@@ -130,7 +130,7 @@ jobs:
           ref: ${{ env.SHA }}
           fetch-depth: 0
 
-      - uses: zaunchat/.github/actions/release-version@7e18966022684ac22b5a7d15a6430a4eac0f4b74 # master
+      - uses: zaunchat/.github/actions/release-version@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         id: v
         with:
           mode: ${{ env.CHANNEL }}
@@ -162,7 +162,7 @@ jobs:
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      - uses: zaunchat/.github/actions/release-notes@7e18966022684ac22b5a7d15a6430a4eac0f4b74 # master
+      - uses: zaunchat/.github/actions/release-notes@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         id: notes
         if: steps.changed.outputs.skip != 'true'
         with:
@@ -254,9 +254,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # CI's `zaun` job runs these commands and saves their cache on main; this job only restores
-  # it. Nothing it builds is released, so it keeps the committed version (and Cargo.lock, which
-  # the cache key hashes) even for a dev release.
+  # CI's `zaun` job runs these commands, so most of what they compile is in the R2 cache.
+  # Nothing it builds is released, so it keeps the committed version even for a dev release.
   test:
     needs: prepare
     if: needs.prepare.outputs.skip == 'false'
@@ -271,10 +270,11 @@ jobs:
           toolchain: "1.99.1"
           components: clippy
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
-          shared-key: zaun
-          save-if: false
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - run: cargo clippy --locked -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --locked -p zaun-client
 
@@ -294,6 +294,11 @@ jobs:
         with:
           toolchain: "1.99.1"
           targets: wasm32-unknown-unknown
+      - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
+        with:
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: wasm-bindgen-cli@0.2.130
@@ -304,7 +309,7 @@ jobs:
           package-manager-cache: false
 
       # The version prepare chose, for the build only (a stable one is already committed).
-      - uses: zaunchat/.github/actions/release-version@7e18966022684ac22b5a7d15a6430a4eac0f4b74 # master
+      - uses: zaunchat/.github/actions/release-version@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         if: env.CHANNEL == 'dev'
         with:
           mode: set
