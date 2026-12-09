@@ -84,6 +84,18 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client 0.12.2 (zaun-v0.12.2, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.12.1)
+
+0.12.2 is a small stable release that changes how the JavaScript/WebAssembly packages are built and trims their size. It works with zaun-host 0.8.0 or later.
+
+#### Breaking changes
+
+- **`wasm-pack` no longer builds the crate.** The WebAssembly module is produced by the JS build scripts (`scripts/build-zaun-js.sh`) with `cargo rustc --crate-type cdylib`. If your build or CI runs `wasm-pack build` against zaun-client, switch to the build script; the browser example has been updated to match.
+
+#### Changed
+
+- The JS packages are now built without LTO, so the build profile matches what the packages were actually built with. The zaun-client WebAssembly module is about 0.3% smaller than in 0.12.1, with the same exports.
+
 ### zaun-client 0.12.1 (zaun-v0.12.1, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.12.0)
 
 #### Fixed
