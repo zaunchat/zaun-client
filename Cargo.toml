@@ -13,7 +13,9 @@ readme = "README.md"
 publish = false
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+# An rlib only, so sccache can cache it (it can't cache a crate with a cdylib). The WebAssembly
+# module for JS is built as a cdylib by `cargo rustc --crate-type cdylib` (scripts/build-js.sh).
+crate-type = ["rlib"]
 
 [features]
 default = ["native"]
@@ -130,9 +132,10 @@ required-features = ["native"]
 name = "send_bench"
 required-features = ["native"]
 
-# The JS packages (scripts/build-js.sh): whole-program optimisation for a smaller, faster
-# wasm module. Native release builds keep the default profile.
+# The JS packages (scripts/build-js.sh, scripts/build-zaun-js.sh). No LTO: cargo never applied
+# the `lto = "fat"` this had while the crates were also rlibs, and applied it makes the
+# modules 7-8% bigger after wasm-opt. Native release builds keep the default profile.
 [profile.wasm-release]
 inherits = "release"
-lto = "fat"
+lto = false
 codegen-units = 1

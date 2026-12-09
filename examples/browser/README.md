@@ -10,19 +10,18 @@ relay's fingerprint, so the tunnel only ever sees ciphertext.
 
 ## Build
 
-From the repository root, either with `wasm-bindgen`:
+From the repository root, with `wasm-bindgen`:
 
 ```sh
-cargo build --lib --release --target wasm32-unknown-unknown --no-default-features --features wasm
+cargo rustc --lib --crate-type cdylib --release --target wasm32-unknown-unknown \
+  --no-default-features --features wasm
 wasm-bindgen --target web --out-dir examples/browser/pkg \
   target/wasm32-unknown-unknown/release/simplex_client.wasm
 ```
 
-or with `wasm-pack`:
-
-```sh
-wasm-pack build --target web --out-dir examples/browser/pkg -- --no-default-features --features wasm
-```
+The crate is an rlib only (so CI's compiler cache can keep it), so `cargo rustc --crate-type
+cdylib` builds the WebAssembly module; `wasm-pack`, which wants `cdylib` in the manifest,
+doesn't build it.
 
 `scripts/build-js.sh` builds the same into `pkg/web` (and the Node.js and Bun build into
 `pkg/node`).

@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cargo build -p zaun-client --lib --profile wasm-release --target wasm32-unknown-unknown
+# The crate is an rlib (sccache can cache it); the module is the one build of it as a cdylib.
+cargo rustc -p zaun-client --lib --crate-type cdylib --profile wasm-release --target wasm32-unknown-unknown
 wasm="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/zaun_client.wasm"
 
 out=zaun/pkg

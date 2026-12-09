@@ -5,7 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cargo build --lib --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
+# The crate is an rlib (sccache can cache it); the module is the one build of it as a cdylib.
+cargo rustc --lib --crate-type cdylib --profile wasm-release --target wasm32-unknown-unknown \
+  --no-default-features --features wasm
 wasm="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/simplex_client.wasm"
 
 rm -rf pkg/web pkg/node

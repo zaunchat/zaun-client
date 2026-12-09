@@ -271,7 +271,9 @@ jobs:
           toolchain: "1.99.1"
           components: clippy
           targets: wasm32-unknown-unknown
+      # Same-repo pull requests can write to the shared cache, so a stable release builds without it.
       - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
+        if: needs.prepare.outputs.channel == 'dev'
         with:
           account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
@@ -295,7 +297,9 @@ jobs:
         with:
           toolchain: "1.99.1"
           targets: wasm32-unknown-unknown
+      # Same-repo pull requests can write to the shared cache, so a stable release builds without it.
       - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
+        if: needs.prepare.outputs.channel == 'dev'
         with:
           account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
@@ -366,6 +370,8 @@ jobs:
   publish:
     needs: [prepare, test, build]
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
     permissions:
       contents: write
     steps:
@@ -377,7 +383,25 @@ jobs:
         with:
           name: notes
           path: notes
+      # GitHub refuses GITHUB_TOKEN a tag (HTTP 403 "Resource not accessible by integration")
+      # on a commit whose .github/workflows/ differ from main's, as when a workflow change
+      # landed on main while this ran. main's newer CI run makes the next dev release, so this
+      # one is not published (nor are older ones pruned).
+      - name: Can this token tag the commit?
+        id: check
+        if: needs.prepare.outputs.channel == 'dev'
+        env:
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          git init -q "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check"
+          git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$SHA" +refs/heads/main:refs/remotes/origin/main
+          if ! git diff --quiet "$SHA" origin/main -- .github/workflows; then
+            echo "::warning::main ($(git rev-parse --short origin/main)) has other workflows than ${SHA::7}, so GitHub refuses this token a tag on it: no dev release from ${SHA::7}. The next run builds the newer commit."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Publish
+        if: steps.check.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -405,7 +429,7 @@ jobs:
   # The newest 10 dev releases stay. A tag that a ruleset keeps is left behind.
   prune:
     needs: [prepare, publish]
-    if: needs.prepare.outputs.channel == 'dev'
+    if: needs.prepare.outputs.channel == 'dev' && needs.publish.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write

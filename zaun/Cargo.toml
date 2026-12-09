@@ -10,8 +10,10 @@ keywords = ["zaun", "simplex", "community", "chat", "bot"]
 publish = false
 
 [lib]
-# The rlib for Rust programs; the cdylib is the WebAssembly module for JS (scripts/build-zaun-js.sh).
-crate-type = ["cdylib", "rlib"]
+# An rlib only, so sccache can cache it (it can't cache a crate with a cdylib). The WebAssembly
+# module for JS is built as a cdylib by `cargo rustc --crate-type cdylib`
+# (scripts/build-zaun-js.sh).
+crate-type = ["rlib"]
 
 [dependencies]
 zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "7151d0f854a0bb7012644d0ba9d405afc7d82821" }
