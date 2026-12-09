@@ -43,8 +43,22 @@ on:
 permissions:
   contents: read
 
+# Dev and stable runs queue in groups of their own. A group holds one running and one waiting
+# run, and a newer waiting run replaces the waiting one: among dev runs that is right (the newest
+# commit is the one worth releasing), but a stable release must never be dropped for a dev run,
+# so they don't share a group. A CI run that makes no release (failed, or not main's push) and a
+# dispatch from another branch get a group of their own, so they can't replace a waiting run
+# either. A dev and a stable run may overlap: their tags differ (X.Y.Z-dev.N, X.Y.Z), only the
+# stable one pushes to main (atomically with its tag, refused if main moved), and a dev release
+# whose version a stable release overtook meanwhile is not published (see the publish job).
 concurrency:
-  group: release-simplex-client
+  group: >-
+    release-simplex-client-${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 'stable')
+    || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+       && (github.event.workflow_run.event == 'push'
+          || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.actor.login == 'github-actions[bot]'))
+       && github.event.workflow_run.head_branch == 'main' && 'dev')
+    || format('noop-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:
@@ -369,12 +383,25 @@ jobs:
         if: needs.prepare.outputs.channel == 'dev'
         env:
           SHA: ${{ needs.prepare.outputs.sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           git init -q "$RUNNER_TEMP/check"
           cd "$RUNNER_TEMP/check"
           git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$SHA" +refs/heads/main:refs/remotes/origin/main
           if ! git diff --quiet "$SHA" origin/main -- .github/workflows; then
             echo "::warning::main ($(git rev-parse --short origin/main)) has other workflows than ${SHA::7}, so GitHub refuses this token a tag on it: no dev release from ${SHA::7}. The next run builds the newer commit."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A stable release that started after this run may have taken this version (X.Y.Z
+          # while this builds X.Y.Z-dev.N): no dev release older than the latest stable one. Its
+          # tag is pushed before its build starts, so it shows here even while it builds.
+          set -o pipefail
+          stable=$(git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY" "refs/tags/${PREFIX}*" \
+            | sed -nE "s|.*refs/tags/${PREFIX}([0-9]+\.[0-9]+\.[0-9]+)$|\1|p" | sort -V | tail -n 1)
+          base=${VERSION%%-*}
+          if [ -n "$stable" ] && [ "$(printf '%s\n%s\n' "$base" "$stable" | sort -V | tail -n 1)" = "$stable" ]; then
+            echo "::warning::$PRODUCT $stable was tagged while $VERSION was built: no dev release older than it."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Publish
