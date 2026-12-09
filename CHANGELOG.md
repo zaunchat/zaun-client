@@ -84,7 +84,7 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
-### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.11.0)
+### zaun-client 0.12.0 (zaun-v0.12.0, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.11.0)
 
 #### Added
 
