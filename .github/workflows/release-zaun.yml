@@ -254,7 +254,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # CI's `zaun` job runs these commands, so most of what they compile is in the R2 cache.
+  # CI runs these commands (in its `lint` and `zaun` jobs), so most of what they compile is in
+  # the R2 cache.
   # Nothing it builds is released, so it keeps the committed version even for a dev release.
   test:
     needs: prepare

@@ -81,7 +81,8 @@ jobs:
           printf 'simplex=%s\nzaun=%s\nworker=%s\n' "$simplex" "$zaun" "$worker" >> "$GITHUB_OUTPUT"
 
   # fmt and deny cover the whole workspace; clippy and rustdoc cover simplex-client (the
-  # default member). One job, one cache: clippy and rustdoc check the same dependencies.
+  # default member), and clippy zaun-client's wasm library. Checks only, so they sit together
+  # here and the build jobs stay short.
   lint:
     timeout-minutes: 20
     needs: changes
@@ -89,6 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SIMPLEX: ${{ needs.changes.outputs.simplex }}
+      ZAUN: ${{ needs.changes.outputs.zaun }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,13 +99,14 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all --check
       - if: ${{ !cancelled() }}
         run: cargo deny --workspace check
-      - if: ${{ !cancelled() && env.SIMPLEX == 'true' }}
+      - if: ${{ !cancelled() && (env.SIMPLEX == 'true' || env.ZAUN == 'true') }}
         uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
           account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -117,6 +120,8 @@ jobs:
         run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - if: ${{ !cancelled() && env.ZAUN == 'true' }}
+        run: cargo clippy --locked -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
 
   test:
     timeout-minutes: 30
@@ -206,13 +211,17 @@ jobs:
           no-cache: true
       - run: bun test ./tests/js/
 
-  # zaun-client on the host (the live tests are ignored) and its wasm library under clippy. The
-  # release's test job runs the same commands.
+  # zaun-client on the host (the live tests are ignored; its wasm library's clippy is in lint).
+  # Its tests build zaun-host, over a thousand crates that mostly come from the cache: a hit
+  # waits on R2 more than on the CPU, so cargo runs more of them at once than the runner's
+  # four cores.
   zaun:
     timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.zaun == 'true'
     runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,14 +229,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.99.1"
-          components: clippy
-          targets: wasm32-unknown-unknown
       - uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
         with:
           account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
           secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
-      - run: cargo clippy --locked -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --locked -p zaun-client
 
   zaun-js:
