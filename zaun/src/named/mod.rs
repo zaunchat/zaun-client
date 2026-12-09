@@ -1,11 +1,16 @@
 //! Any command by its wire name and JSON body, checked as the protocol's typed command
 //! (`Command::parse`) and sent through `Session::send_command`, as a typed one is.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use zaun_community_protocol::client::ClientError;
-use zaun_community_protocol::command::Command;
+use zaun_community_protocol::command::member::{AvatarReset, AvatarSet};
+use zaun_community_protocol::command::object::Member;
+use zaun_community_protocol::command::{Body, Command};
 use zaun_community_protocol::ids::{ChannelId, CommunityId};
 
+use crate::cache::CommunityData;
 use crate::driver::SendFn;
 
 /// The send of command `name`, refusing the ones the client sends itself (`session.hello`) and
@@ -26,6 +31,28 @@ pub(crate) fn named(
             .ok_or(ClientError::WrongKind(kind))
     });
     Ok((send, kind))
+}
+
+/// What the answer of command `kind`, sent by name, changes in `community`'s cache (the typed
+/// calls do it themselves): an avatar's set or reset answers with the member as the host now
+/// has it, and the actor gets no `member.updated` (§8.3). Without it the cache keeps the old
+/// avatar, and with it the size that says whether its image comes as a file.
+pub(crate) fn settle(
+    cache: &mut BTreeMap<CommunityId, CommunityData>,
+    community: CommunityId,
+    kind: &str,
+    answer: &Value,
+) {
+    if kind != AvatarSet::NAME && kind != AvatarReset::NAME {
+        return;
+    }
+    let (Ok(member), Some(d)) = (
+        serde_json::from_value::<Member>(answer.clone()),
+        cache.get_mut(&community),
+    ) else {
+        return;
+    };
+    d.members.insert(member.member_id, member);
 }
 
 /// A response's body as JSON, or the host's refusal.
@@ -52,6 +79,38 @@ mod tests {
         assert!(super::named("session.hello", json!({}), c, None).is_err());
         assert!(super::named("signal.typing", json!({}), c, None).is_err());
         assert!(super::named("no.such", json!({}), c, None).is_err());
+    }
+
+    #[test]
+    fn an_avatar_answer_updates_the_member_in_the_cache() {
+        use std::collections::BTreeMap;
+        use zaun_community_protocol::b64;
+        use zaun_community_protocol::ids::MemberId;
+
+        let c = CommunityId::from_bytes([1; 32]);
+        let me = MemberId::from_bytes([2; 16]);
+        let mut cache = BTreeMap::new();
+        cache.insert(c, crate::cache::CommunityData::new(c, me, false));
+        let hash = b64::encode(&[7; 32]);
+        let member = |avatar: serde_json::Value| {
+            json!({ "member_id": me.to_b64(), "display_name": "m", "role_ids": [],
+                "joined_at": 0, "avatar": avatar })
+        };
+        let big = json!({ "hash": hash, "mime": "image/gif", "animated": true,
+            "width": 200, "height": 200, "size": 216_458 });
+        super::settle(&mut cache, c, "member.avatar.set", &member(big));
+        // The size that sends a fetch of the image down the file path.
+        assert_eq!(cache[&c].image_size(&[7; 32]), Some(216_458));
+        // Other commands' answers leave the cache alone.
+        super::settle(&mut cache, c, "member.get", &member(json!(null)));
+        assert_eq!(cache[&c].image_size(&[7; 32]), Some(216_458));
+        super::settle(&mut cache, c, "member.avatar.reset", &member(json!(null)));
+        assert_eq!(cache[&c].image_size(&[7; 32]), None);
+        // An answer that is not a member, or a community not in the cache: nothing.
+        super::settle(&mut cache, c, "member.avatar.set", &json!({}));
+        let other = CommunityId::from_bytes([3; 32]);
+        super::settle(&mut cache, other, "member.avatar.set", &member(json!(null)));
+        assert_eq!(cache.len(), 1);
     }
 
     #[test]

@@ -53,8 +53,10 @@ impl Community {
             .map(|h| (*h, self.image_size(h)))
             .partition(|(_, size)| size.is_some_and(|s| s > INLINE_MAX));
         for (h, size) in big {
-            arrived += usize::from(self.fetch_file(h, size.unwrap_or(0))?);
+            arrived += usize::from(self.fetch_file(h, size)?);
         }
+        // Answered as files though asked inline: the cache did not know they were big.
+        let mut late: Vec<[u8; 32]> = Vec::new();
         let mut queue: Vec<([u8; 32], u64)> = small.into_iter().map(|(h, _)| (h, 0)).collect();
         while !queue.is_empty() {
             let batch: Vec<([u8; 32], u64)> = match queue.iter().position(|(_, o)| *o > 0) {
@@ -74,6 +76,13 @@ impl Community {
                 }
             }
             queue.extend(taken.more);
+            for f in &answer.files {
+                if let Ok(h) = <[u8; 32]>::try_from(f.as_slice())
+                    && !late.contains(&h)
+                {
+                    late.push(h);
+                }
+            }
             // Hashes past the answer's budget: asked for again.
             for (h, _) in &batch {
                 let done = answer.parts.iter().any(|p| p.sha3_256 == h)
@@ -84,6 +93,9 @@ impl Community {
                 }
             }
         }
+        for h in late {
+            arrived += usize::from(self.fetch_file(h, self.image_size(&h))?);
+        }
         Ok(arrived)
     }
 
@@ -93,8 +105,9 @@ impl Community {
     }
 
     /// Fetches a big image as the host's file: the client waits for it before asking, so
-    /// the offer that follows the answer is accepted. `true` when it arrived.
-    fn fetch_file(&self, sha3: [u8; 32], size: u64) -> Result<bool> {
+    /// the offer that follows the answer is accepted. `size` as the cache says, if it knows.
+    /// `true` when it arrived.
+    fn fetch_file(&self, sha3: [u8; 32], size: Option<u64>) -> Result<bool> {
         let (reply, answer) = crossbeam_channel::bounded(1);
         let community = self.id;
         self.client.tell(Request::ExpectImage {

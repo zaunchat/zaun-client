@@ -7,17 +7,27 @@ use std::path::Path;
 
 use crossbeam_channel::Sender;
 use simplex_client::{ChatRef, Request as SxRequest};
+use zaun_community_protocol::avatar::ANIMATED_BYTES_MAX;
 use zaun_community_protocol::crypto::content_hash;
-use zaun_community_protocol::expression::parse_image_caption;
+use zaun_community_protocol::expression::{STICKER_BYTES_MAX, parse_image_caption};
 use zaun_community_protocol::ids::CommunityId;
 
 use super::run::Driver;
 use crate::error::{Error, Result};
 
+/// The largest image `expression.fetch` serves: a sticker or an animated avatar. The bound
+/// on a file offered for an image whose size the cache did not know.
+const IMAGE_BYTES_MAX: u64 = if STICKER_BYTES_MAX > ANIMATED_BYTES_MAX {
+    STICKER_BYTES_MAX
+} else {
+    ANIMATED_BYTES_MAX
+};
+
 /// A big image asked for, waiting for the host's file.
 pub(crate) struct ImageWait {
     friend: i64,
-    size: u64,
+    /// `None`: the cache did not know it; any size up to [`IMAGE_BYTES_MAX`].
+    size: Option<u64>,
     /// The chat item, once the offer arrived and was accepted.
     item: Option<i64>,
     reply: Sender<Result<Vec<u8>>>,
@@ -28,7 +38,7 @@ impl Driver {
         &mut self,
         community: CommunityId,
         sha3: [u8; 32],
-        size: u64,
+        size: Option<u64>,
         reply: Sender<Result<Vec<u8>>>,
     ) {
         let friend = self
@@ -57,7 +67,8 @@ impl Driver {
         let Some(w) = self.images.get_mut(&sha3) else {
             return true;
         };
-        if w.friend != friend || w.item.is_some() || w.size != size {
+        let fits = w.size.map_or(size <= IMAGE_BYTES_MAX, |s| s == size);
+        if w.friend != friend || w.item.is_some() || !fits {
             return true;
         }
         let chat = ChatRef::Direct(friend);
@@ -89,7 +100,7 @@ impl Driver {
         };
         let bytes = self.take_received(path);
         let checked = bytes
-            .filter(|b| content_hash(b) == sha3 && b.len() as u64 == w.size)
+            .filter(|b| content_hash(b) == sha3 && w.size.is_none_or(|s| b.len() as u64 == s))
             .ok_or(Error::Transfer("the image does not match its hash"));
         let _ = w.reply.send(checked);
         true

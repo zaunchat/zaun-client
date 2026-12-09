@@ -490,7 +490,9 @@ impl Client {
             self.inner.timeout,
             kind,
         )?;
-        crate::named::answer(kind, r)
+        let v = crate::named::answer(kind, r)?;
+        self.with_cache(|cache| crate::named::settle(cache, community, kind, &v));
+        Ok(v)
     }
 
     /// Builds a command body from JSON (the specification's field names) and sends it.

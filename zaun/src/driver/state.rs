@@ -78,11 +78,12 @@ pub(crate) enum Request {
         reply: Sender<Result<zaun_community_protocol::command::attachment::SenderFile>>,
     },
     /// Receive the big expression image `sha3` (§8.16) the host is about to send as a file;
-    /// `reply` gets its bytes, checked against the hash.
+    /// `reply` gets its bytes, checked against the hash. `size`: as the cache says, or `None`
+    /// when it does not know (any size up to the largest image the protocol allows).
     ExpectImage {
         community: CommunityId,
         sha3: [u8; 32],
-        size: u64,
+        size: Option<u64>,
         reply: Sender<Result<Vec<u8>>>,
     },
     /// Stop waiting for image `sha3` (the caller gave up).

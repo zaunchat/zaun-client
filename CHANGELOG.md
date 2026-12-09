@@ -84,6 +84,22 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client 0.12.1 (zaun-v0.12.1, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.12.0)
+
+#### Fixed
+
+- **A big image right after an avatar change.** `setAvatar` and `resetAvatar` from JS (and any
+  `member.avatar.set` or `member.avatar.reset` sent by name, `command()` or
+  `Client::command_named`) now put the member the host answers with into the cache, as the
+  typed Rust calls did: the host sends the actor no `member.updated` (§8.3). Before, the
+  cache kept the old avatar, so fetching the new image (`avatarBytes`, `expressionBytes`)
+  asked for it inline; an image over `INLINE_MAX` (80 KiB) is answered as a file instead, and
+  the fetch failed with `transfer` ("the host has no such image") until a reload.
+- **An image whose size the cache does not know** (a member not loaded yet, a sticker from a
+  catalogue not fetched) and that the host answers as a file is now fetched as that file: the
+  client asks again with the wait registered first, and takes any size up to the largest image
+  the protocol allows (1 MiB, an animated avatar), checked against its hash.
+
 ### zaun-client 0.12.0 (zaun-v0.12.0, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.11.0)
 
 #### Added

@@ -34,12 +34,15 @@ async fn fetch(
         match super::expressions_file::size_of(&shared, c, &h).filter(|s| *s > INLINE_MAX) {
             Some(size) => {
                 arrived += usize::from(
-                    super::expressions_file::fetch_file(Rc::clone(&shared), c, h, size).await?,
+                    super::expressions_file::fetch_file(Rc::clone(&shared), c, h, Some(size))
+                        .await?,
                 )
             }
             None => queue.push((h, 0)),
         }
     }
+    // Answered as files though asked inline: the cache did not know they were big.
+    let mut late: Vec<[u8; 32]> = Vec::new();
     while !queue.is_empty() {
         let batch: Vec<([u8; 32], u64)> = match queue.iter().position(|(_, o)| *o > 0) {
             Some(i) => vec![queue.remove(i)],
@@ -58,6 +61,13 @@ async fn fetch(
             }
         }
         queue.extend(taken.more);
+        for f in &answer.files {
+            if let Ok(h) = <[u8; 32]>::try_from(f.as_slice())
+                && !late.contains(&h)
+            {
+                late.push(h);
+            }
+        }
         for (h, _) in &batch {
             let done = answer.parts.iter().any(|p| p.sha3_256 == h)
                 || answer.missing.iter().any(|m| m == h)
@@ -66,6 +76,11 @@ async fn fetch(
                 queue.push((*h, 0));
             }
         }
+    }
+    for h in late {
+        let size = super::expressions_file::size_of(&shared, c, &h);
+        arrived +=
+            usize::from(super::expressions_file::fetch_file(Rc::clone(&shared), c, h, size).await?);
     }
     Ok(arrived)
 }

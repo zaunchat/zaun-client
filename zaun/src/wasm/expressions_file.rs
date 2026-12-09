@@ -16,12 +16,13 @@ pub(super) fn size_of(shared: &Shared, c: CommunityId, sha3: &[u8; 32]) -> Optio
 }
 
 /// Fetches a big image as the host's file (§8.16): the wait for it is registered before the
-/// fetch, so the offer that follows the answer is accepted. `true` when it arrived.
+/// fetch, so the offer that follows the answer is accepted. `size` as the cache says, if it
+/// knows. `true` when it arrived.
 pub(super) async fn fetch_file(
     shared: Rc<Shared>,
     c: CommunityId,
     sha3: [u8; 32],
-    size: u64,
+    size: Option<u64>,
 ) -> Result<bool, JsValue> {
     let keep = Rc::clone(&shared);
     let arrived = shared.ask(

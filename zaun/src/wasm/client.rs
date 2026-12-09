@@ -993,6 +993,9 @@ pub(super) fn named(
         },
         move |r| {
             let v = crate::named::answer(kind, r)?;
+            if let Ok(mut cache) = dm_shared.cache.lock() {
+                crate::named::settle(&mut cache, community, kind, &v);
+            }
             if let Some(request) = &request {
                 for e in crate::dm::settle(&dm_shared.cache, community, kind, request, &v) {
                     dm_shared.tell_driver(Request::Emit(e));
