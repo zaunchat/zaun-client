@@ -65,9 +65,13 @@ env:
 
 jobs:
   prepare:
+    # A CI run that github-actions[bot] started on main counts as a push: fix-yanked.yml pushes
+    # its Cargo.lock fix with GITHUB_TOKEN, which starts no CI, and starts CI by hand instead.
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
-       && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+       && (github.event.workflow_run.event == 'push'
+          || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.actor.login == 'github-actions[bot]'))
+       && github.event.workflow_run.head_branch == 'main')
       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:

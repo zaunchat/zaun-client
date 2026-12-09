@@ -1,0 +1,126 @@
+# Moves Cargo.lock off crates yanked from crates.io, every day (and by hand). deny.toml makes a
+# yanked crate a warning, so CI stays green and releases go on; this fixes it. zaunchat/.github's
+# fix-yanked finds them with cargo deny and runs `cargo update -p <name>@<version>`, then the
+# checks a lockfile change can break run. If they pass,
+# `fix(deps): <crate> <new> (<old> was yanked)` is pushed to the branch, and CI is started on it
+# (a push made with GITHUB_TOKEN starts no workflow); its green run on main makes the dev releases
+# whose files changed. A crate cargo update can't move is an error in the summary (the run ends
+# red), left for a person.
+#
+# `fix` builds and tests (R2 compiler cache, as CI) and can write nothing; `commit` builds nothing
+# and only commits the Cargo.lock that passed. Run it by hand on a scratch branch to try the whole
+# path there; `dry-run` commits nothing.
+name: Fix yanked crates
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Find, update and check; commit nothing
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: fix-yanked-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  fix:
+    name: Find and fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      found: ${{ steps.fix.outputs.found }}
+      unfixed: ${{ steps.fix.outputs.unfixed }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: fix
+        uses: zaunchat/.github/actions/fix-yanked@1d737b77186856c8002ba22f50bc1a05ca14c8c1 # master
+      - if: steps.fix.outputs.changed == 'true'
+        uses: zaunchat/.github/actions/rust-cache-r2@d5dd50b80fdd0693169a4992f44b0ee3dc92e14b # master
+        with:
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          access-key-id: ${{ secrets.R2_CACHE_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_CACHE_SECRET_ACCESS_KEY }}
+      - name: Checks
+        if: steps.fix.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          # CI's dependency checks (the new versions' licences, bans and sources too), its clippy
+          # runs (native and wasm32) and simplex-client's tests. The wasm tests and the JS
+          # packages run in the CI run started after the push.
+          cargo deny --workspace check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked -p zaun-client --lib --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
+          cargo test --locked
+          cargo test --locked --features testing --test in_memory
+      - id: passed
+        if: steps.fix.outputs.changed == 'true'
+        env:
+          MESSAGE: ${{ steps.fix.outputs.message-file }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixed"
+          cp Cargo.lock "$MESSAGE" "$RUNNER_TEMP/fixed/"
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.passed.outputs.passed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixed-lockfile
+          path: ${{ runner.temp }}/fixed/
+          retention-days: 7
+
+  commit:
+    name: Commit the fix
+    needs: fix
+    if: needs.fix.outputs.passed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the fix's commit
+      actions: write # start CI on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fixed-lockfile
+          path: ${{ runner.temp }}/fixed
+      - name: Take the fixed Cargo.lock
+        run: cp "$RUNNER_TEMP/fixed/Cargo.lock" Cargo.lock
+      - uses: zaunchat/.github/actions/fix-yanked/commit@1d737b77186856c8002ba22f50bc1a05ca14c8c1 # master
+        with:
+          lockfile: Cargo.lock
+          message-file: ${{ runner.temp }}/fixed/message
+          dry-run: ${{ inputs.dry-run == true }}
+          workflows: |
+            ci.yml
+
+  # A yanked crate cargo update could not move (see the fix job's summary).
+  unfixed:
+    name: Yanked crates left
+    needs: fix
+    if: needs.fix.outputs.unfixed != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          UNFIXED: ${{ needs.fix.outputs.unfixed }}
+        run: |
+          echo "::error::$UNFIXED yanked crate(s) could not be moved off; see the Find and fix job's summary."
+          exit 1

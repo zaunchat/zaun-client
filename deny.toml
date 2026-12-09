@@ -6,7 +6,9 @@ all-features = false
 
 [advisories]
 version = 2
-yanked = "deny"
+# A crate yanked after it entered Cargo.lock is a warning, never a red CI or a held-back release:
+# fix-yanked.yml moves Cargo.lock off it every day. Security advisories stay errors.
+yanked = "warn"
 unmaintained = "workspace"
 ignore = []
 
