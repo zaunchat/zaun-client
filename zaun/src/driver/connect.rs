@@ -197,6 +197,12 @@ impl Driver {
             Request::DiscardPost { pending, reply } => {
                 let _ = reply.send(self.outbox_discard(pending));
             }
+            Request::Repair { community, reply } => {
+                let _ = reply.send(self.repair_now(community));
+            }
+            Request::Details { community, reply } => {
+                let _ = reply.send(self.details(community));
+            }
             Request::Emit(e) => self.emit(e),
             Request::Stop => {}
         }
@@ -273,6 +279,9 @@ impl Driver {
 
     pub(crate) fn hello(&self, link: &mut Link) {
         let now = self.now();
+        if link.community.is_some() {
+            link.health.waiting_since.get_or_insert(now);
+        }
         if link.session.hello(now).is_err() {
             self.emit(crate::event::Event::Warning(
                 "session.hello could not be sent".into(),
@@ -321,7 +330,8 @@ impl Driver {
             link.session.set_transport(false, now);
             return;
         }
-        if link.pq_off_since.take().is_some() {
+        let was_off = link.pq_off_since.take().is_some();
+        if was_off {
             link.session.set_transport(true, now);
         }
         if let Some(mut link) = self.links.remove(&friend) {
@@ -329,6 +339,10 @@ impl Driver {
                 self.hello(&mut link);
             }
             self.links.insert(friend, link);
+        }
+        // Back after a re-sync: a saved community still waiting says hello again now.
+        if was_off {
+            self.rehello(friend);
         }
     }
 

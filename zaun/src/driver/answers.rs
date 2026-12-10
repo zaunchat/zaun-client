@@ -122,6 +122,10 @@ impl Driver {
         }
         // The welcome's incarnation is saved with the cursors (§6.3); a new one dropped them.
         link.dirty = true;
+        self.health_welcomed(friend);
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
         let community = link.community;
         self.keep_pair(friend);
         self.describe(friend);

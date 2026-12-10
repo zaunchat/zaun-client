@@ -61,6 +61,7 @@ mod event;
 mod events;
 pub mod expressions;
 pub mod files;
+mod health;
 pub mod lazy;
 pub mod mention;
 #[cfg(not(target_arch = "wasm32"))]
@@ -127,6 +128,7 @@ pub use dm::{DmChannel, DmSettings};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use events::{Event, Reaction, VoiceLeave, VoiceMute, VoiceState};
+pub use health::{ConnectionDetails, ConnectionProblem, WELCOME_WAIT_MS};
 #[cfg(not(target_arch = "wasm32"))]
 pub use objects::{
     Attachment, Channel, Community, Member, Message, PartialMessage, PendingMessage, Role,

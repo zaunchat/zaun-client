@@ -1,5 +1,6 @@
 //! No content without post-quantum (ADR-0017): a connection that loses it is kept but sends
-//! and takes nothing until it is back, its texts held (bounded); it closes if it never returns.
+//! and takes nothing until it is back, its texts held (bounded); one not yet a saved
+//! community's closes if it never returns (a saved one is repaired instead: `repair_tests`).
 
 use super::connect::{PQ_HELD_TEXTS, PQ_WAIT_MS};
 use super::removed_tests::{STALE, driver, member_here, offline_client};
@@ -48,12 +49,13 @@ fn the_held_texts_stay_bounded() {
 }
 
 #[test]
-fn a_connection_whose_post_quantum_never_returns_is_closed() {
+fn a_connection_not_yet_saved_whose_post_quantum_never_returns_is_closed() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store");
     let client = offline_client(&dir.path().join("client"));
     let (mut d, _) = driver(&client, &store);
     member_here(&mut d, &store, STALE);
+    d.links.get_mut(&STALE).unwrap().community = None;
     d.on_wire(Wire::Changed(STALE, false));
     d.tick();
     assert!(d.links.contains_key(&STALE), "kept while it may come back");

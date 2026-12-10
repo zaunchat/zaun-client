@@ -302,7 +302,44 @@ export interface CommunityToolEvent<T> {
   data: T;
 }
 
+/** What is wrong with a community's connection (`connectionProblem`). */
+export type ConnectionProblem =
+  | { kind: "no_welcome"; waited_ms: number }
+  | { kind: "undecryptable" }
+  | { kind: "no_post_quantum" }
+  | { kind: "refused"; detail: string };
+
+/** How a community's connection is doing (`Community.connectionDetails()`); times are ms since
+ * the epoch. */
+export interface ConnectionDetails {
+  /** `"connecting"`: no welcome yet; `"idle"`: no hello sent (the SimpleX connection is not
+   * ready); `"failed"`: the welcome did not verify. */
+  state: "connecting" | "ready" | "failed" | "idle";
+  waiting_since: number | null;
+  /** The host's frames last arrived. */
+  last_heard: number | null;
+  post_quantum: boolean;
+  post_quantum_off_since: number | null;
+  offline: boolean;
+  /** The last ratchet re-sync state SimpleX told, since the start. */
+  ratchet: "ok" | "allowed" | "required" | "started" | "agreed" | null;
+  /** The host's messages that failed to decrypt, since the start. */
+  undecryptable: number;
+  /** Repairs since it last worked, and when the next goes by itself. */
+  repairs: number;
+  next_repair: number | null;
+  problem: ConnectionProblem | null;
+  /** SimpleX's last refusal of a request, in its words. */
+  last_refusal: string | null;
+}
+
 export class Community {
+  /** Repairs this community's connection now: a new ratchet with its host (SimpleX's "fix
+   * connection"), then a new hello. The client repairs by itself too, after a minute without
+   * the host's welcome. */
+  repairConnection(): Promise<void>;
+  /** How this community's connection is doing; `null` without a connection. */
+  connectionDetails(): ConnectionDetails | null;
   /** Checked and metadata-stripped before uploading; null removes the avatar. */
   setAvatar(file: FileToSend | Blob | null): Promise<unknown>;
   prepareAvatarImage(bytes: Uint8Array, mime: string): PreparedImage;
@@ -1457,6 +1494,20 @@ export interface ClientEvents {
    * tried again (until a restart); tell the user. A join or creation rejects with code
    * `host_not_delegated` instead. */
   hostNotDelegated: [community: Community];
+  /** Something is wrong with a community's connection that waiting alone may not mend: no
+   * welcome from its host for a minute while relays are reachable (most often a ratchet out
+   * of step after this browser restored an older copy of its store), the host's messages fail
+   * to decrypt, post-quantum did not come back after a re-sync, or SimpleX refused to send.
+   * Told once, until `connectionRepaired`; repairs follow by themselves. */
+  connectionProblem: [problem: { community: Community; problem: ConnectionProblem }];
+  /** A repair started: a new ratchet with the host, then a new hello. `attempt` counts the
+   * repairs since the connection last worked; `manual` for `repairConnection()`. */
+  connectionRepairing: [repair: { community: Community; manual: boolean; attempt: number }];
+  /** A repair did not bring the welcome back in time, or could not start; another follows
+   * (each later than the last, up to an hour apart). `detail` is for people and logs. */
+  connectionBroken: [broken: { community: Community; detail: string }];
+  /** The connection works again (its welcome verified) after a problem was told. */
+  connectionRepaired: [community: Community];
   /** DM: a direct message became known (opened by either side, or on load). */
   dmCreate: [channel: Channel, recipient: Member];
   /** DM: this member closed a direct message. */
@@ -1510,6 +1561,10 @@ export class Client {
    * (`VoiceConnection.setVideoTrack`, the `video` event); `videoSupport()` says whether this
    * runtime can. */
   readonly voiceVideo: true;
+  /** Connection problems are told and repaired (`connectionProblem`, `connectionRepairing`,
+   * `connectionBroken`, `connectionRepaired`; `Community.repairConnection()`,
+   * `Community.connectionDetails()`). */
+  readonly connectionRepair: true;
   static start(options: StartOptions): Promise<Client>;
   /** presence: status and activity in every community; `false` when either is not valid. */
   setPresence(status: "online" | "idle" | "dnd" | "invisible", activity?: Activity | null): boolean;

@@ -265,6 +265,33 @@ pub enum Event {
     /// be relaying or impersonating the community's host. Nothing secret was sent, and it is
     /// not tried again until a restart; tell the user.
     HostNotDelegated(Community),
+    /// Something is wrong with a community's connection that waiting alone may not mend;
+    /// repairs follow by themselves ([`Community::repair_connection`] asks for one now).
+    ConnectionProblem {
+        /// The community.
+        community: Community,
+        /// What is wrong.
+        problem: crate::ConnectionProblem,
+    },
+    /// A repair of a community's connection started (a new ratchet with the host, then a new
+    /// hello); `attempt` counts them since it last worked.
+    ConnectionRepairing {
+        /// The community.
+        community: Community,
+        /// Asked for by the application.
+        manual: bool,
+        /// The repair's number since the connection last worked, from 1.
+        attempt: u32,
+    },
+    /// A repair did not mend the connection in time, or could not start; another follows.
+    ConnectionBroken {
+        /// The community.
+        community: Community,
+        /// Why, in words.
+        detail: String,
+    },
+    /// The connection works again after a problem was reported.
+    ConnectionRepaired(Community),
     /// No SimpleX relay is reachable.
     Offline,
     /// A relay is reachable again.
@@ -477,6 +504,30 @@ impl Client {
             },
             Inner::Disconnected(c) => Event::Disconnect(community(c)),
             Inner::HostNotDelegated(c) => Event::HostNotDelegated(community(c)),
+            Inner::ConnectionProblem {
+                community: c,
+                problem,
+            } => Event::ConnectionProblem {
+                community: community(c),
+                problem,
+            },
+            Inner::ConnectionRepairing {
+                community: c,
+                manual,
+                attempt,
+            } => Event::ConnectionRepairing {
+                community: community(c),
+                manual,
+                attempt,
+            },
+            Inner::ConnectionBroken {
+                community: c,
+                detail,
+            } => Event::ConnectionBroken {
+                community: community(c),
+                detail,
+            },
+            Inner::ConnectionRepaired(c) => Event::ConnectionRepaired(community(c)),
             Inner::Offline(true) => Event::Offline,
             Inner::Offline(false) => Event::Online,
             Inner::Warning(w) => Event::Warning(w),

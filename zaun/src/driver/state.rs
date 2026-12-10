@@ -34,6 +34,16 @@ pub(crate) type Shared = Arc<Mutex<BTreeMap<CommunityId, CommunityData>>>;
     allow(dead_code, reason = "the WebAssembly build closes without Stop")
 )]
 pub(crate) enum Request {
+    /// Repair a community's connection now (`repair.rs`).
+    Repair {
+        community: CommunityId,
+        reply: Sender<Result<()>>,
+    },
+    /// How a community's connection is doing.
+    Details {
+        community: CommunityId,
+        reply: Sender<Option<crate::health::ConnectionDetails>>,
+    },
     /// Join with an invitation.
     Join {
         link: Box<InvitePayload>,
@@ -362,6 +372,8 @@ pub(crate) struct Link {
     pub(crate) pq_off_since: Option<u64>,
     /// The welcome frame's expression limits, which the verified welcome leaves out.
     pub(crate) welcome_peek: super::welcome_peek::WelcomePeek,
+    /// How the connection is doing, and its repairs (`repair.rs`).
+    pub(crate) health: super::repair::Health,
 }
 
 impl Link {
@@ -385,6 +397,7 @@ impl Link {
             early: super::unread::Early::default(),
             pq_off_since: None,
             welcome_peek: super::welcome_peek::WelcomePeek::default(),
+            health: super::repair::Health::default(),
         }
     }
 

@@ -137,6 +137,23 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
         ),
         Event::Disconnected(c) => ("disconnected", json!({ "community": c })),
         Event::HostNotDelegated(c) => ("hostNotDelegated", json!({ "community": c })),
+        Event::ConnectionProblem { community, problem } => (
+            "connectionProblem",
+            json!({ "community": community, "problem": problem }),
+        ),
+        Event::ConnectionRepairing {
+            community,
+            manual,
+            attempt,
+        } => (
+            "connectionRepairing",
+            json!({ "community": community, "manual": manual, "attempt": attempt }),
+        ),
+        Event::ConnectionBroken { community, detail } => (
+            "connectionBroken",
+            json!({ "community": community, "detail": detail }),
+        ),
+        Event::ConnectionRepaired(c) => ("connectionRepaired", json!({ "community": c })),
         Event::Offline(true) => ("offline", Value::Null),
         Event::Offline(false) => ("online", Value::Null),
         Event::Warning(w) => ("warning", json!({ "detail": w })),

@@ -126,6 +126,25 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
 
 #### Added
 
+- **Connection problems are told and repaired.** A saved community whose host's welcome has
+  not come for a minute while relays are reachable (`WELCOME_WAIT_MS`), whose host's messages
+  fail to decrypt, or whose post-quantum did not come back after a re-sync is reported once
+  (`Event::ConnectionProblem`, JS `connectionProblem` with `{ kind: "no_welcome" |
+  "undecryptable" | "no_post_quantum" | "refused" }`), then repaired: a forced ratchet re-sync
+  with the host (SimpleX's "fix connection") and a new hello once it is through
+  (`ConnectionRepairing`), again after 2 minutes, doubling up to an hour (`ConnectionBroken`
+  before each), until the welcome verifies (`ConnectionRepaired`). Before, a member whose
+  browser restored an older copy of its store sat on "Connecting…" for good: every hello died
+  in the host's ratchet and nothing said so.
+- `Client::repair_connection(community)` / `Community::repair_connection()` (JS
+  `community.repairConnection()`, raw `repairConnection(id)`): a repair now.
+  `connection_details` / `community.connectionDetails()` (raw `connectionDetails(id)`): the
+  session state, since when it waits for its welcome, when the host was last heard,
+  post-quantum, offline, the ratchet re-sync state, decryption failures, repairs and the last
+  refusal, for a "connection details" view. `client.connectionRepair` is `true`.
+- SimpleX's refusals of the client's requests (a send refused while a ratchet re-syncs, …) are
+  told as `warning` events (`Heard::Failed` in the WebAssembly layer) instead of dropped.
+
 - **Members of a large community without loading them all** (`members.lazy`, offered in every
   hello). Once a community is ready the client pages `presence.list` 200 at a time with the
   listed members' objects, so the members online have names without `fetchMembers`; older
@@ -141,6 +160,10 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
 
 #### Changed
 
+- **A saved community's connection is never deleted for want of post-quantum.** One whose
+  post-quantum did not come back within a minute after a re-sync was removed (the member's only
+  connection to the host); it is now kept, held as before, reported and repaired. A join or a
+  move still closes.
 - **Reading a large community no longer copies every member.** `Community.data` copies
   `members` and `presences` only when they are read, `Member.data` copies that member alone,
   and an event forgets the copies of its own community only (a store write, `change`, none):

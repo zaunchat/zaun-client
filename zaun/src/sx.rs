@@ -15,6 +15,11 @@ mod imp {
         sx.friend(id).map(|f| f.ready())
     }
 
+    /// Whether the friend `id`'s connection has post-quantum both ways.
+    pub(crate) fn friend_pq(sx: &Sx, id: i64) -> Option<bool> {
+        sx.friend(id).map(|f| f.info().pq)
+    }
+
     /// Sends frames to `friend` in order as application data, which keeps no chat item on
     /// either side, packed into as few SimpleX messages as they fit.
     pub(crate) fn send_frames(sx: &Sx, friend: i64, texts: &[String]) -> Result<(), SxError> {
@@ -82,6 +87,10 @@ pub(crate) mod imp {
 
     pub(crate) fn friend_ready(sx: &Sx, id: i64) -> Option<bool> {
         sx.0.known_friend(id).map(|f| f.ready)
+    }
+
+    pub(crate) fn friend_pq(sx: &Sx, id: i64) -> Option<bool> {
+        sx.0.known_friend(id).map(|f| f.pq)
     }
 
     pub(crate) fn send_frames(sx: &Sx, friend: i64, texts: &[String]) -> Result<(), SxError> {

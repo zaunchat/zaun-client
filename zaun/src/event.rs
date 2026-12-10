@@ -107,6 +107,37 @@ pub enum Event {
     },
     /// The connection to a community's host closed; the community stays saved.
     Disconnected(CommunityId),
+    /// Something is wrong with a community's connection that waiting alone may not mend (the
+    /// host's welcome has not come for [`WELCOME_WAIT_MS`](crate::WELCOME_WAIT_MS), the host's
+    /// messages fail to decrypt). Repairs follow by themselves; `Client::repair_connection`
+    /// asks for one now. [`Event::ConnectionRepaired`] says when it is over.
+    ConnectionProblem {
+        /// The community.
+        community: CommunityId,
+        /// What is wrong.
+        problem: crate::ConnectionProblem,
+    },
+    /// A repair of a community's connection started: a new ratchet with the host (SimpleX's
+    /// "fix connection"), then a new hello. `manual`: asked by `repair_connection`; `attempt`
+    /// counts the repairs since the connection last worked.
+    ConnectionRepairing {
+        /// The community.
+        community: CommunityId,
+        /// Asked for by the application.
+        manual: bool,
+        /// The repair's number since the connection last worked, from 1.
+        attempt: u32,
+    },
+    /// A repair did not mend the connection in time, or could not start; another follows later
+    /// (or press `repair_connection` again). `detail` is for people and logs.
+    ConnectionBroken {
+        /// The community.
+        community: CommunityId,
+        /// Why, in words.
+        detail: String,
+    },
+    /// The connection works again (its welcome verified) after a problem was reported.
+    ConnectionRepaired(CommunityId),
     /// The host that answered at the community's saved (or new) address is not delegated
     /// that address (specification §4.2 field 5): it may be relaying or impersonating the
     /// community's host. Nothing secret was sent and it is not tried again; tell the user.

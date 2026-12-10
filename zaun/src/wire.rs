@@ -57,6 +57,12 @@ pub(crate) enum Wire {
         caption: String,
         ok: bool,
     },
+    /// SimpleX told a friend's ratchet re-sync state (a notice in their chat).
+    Sync(i64, simplex_client::types::model::SyncStatus),
+    /// A friend's message did not decrypt (a notice in their chat).
+    Undecryptable(i64),
+    /// SimpleX refused or failed a request, in its words.
+    Refused(String),
     /// The SimpleX client stopped.
     Exited,
     /// Anything else.
@@ -77,8 +83,11 @@ pub(crate) fn classify(event: simplex_client::Event) -> Wire {
             tag,
             json,
         } => frame(&tag, &json).map_or(Wire::Ignored, |text| Wire::Frame(id, text.to_owned())),
-        SxEvent::Message(m) => offered(m.info()),
-        SxEvent::MessageUpdate(m) => file_update(m.info()),
+        SxEvent::Message(m) => notice(m.info()).unwrap_or_else(|| offered(m.info())),
+        SxEvent::MessageUpdate(m) => notice(m.info()).unwrap_or_else(|| file_update(m.info())),
+        SxEvent::Raw(simplex_client::types::Event::Failed {
+            request, detail, ..
+        }) => Wire::Refused(format!("{request:?}: {detail}")),
         SxEvent::Offline(offline) => Wire::Offline(offline),
         SxEvent::Raw(simplex_client::types::Event::Exited { .. }) => Wire::Exited,
         SxEvent::Raw(simplex_client::types::Event::Upload { name, state }) => upload(name, state),
@@ -103,8 +112,9 @@ pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
             tag,
             json,
         } => frame(&tag, &json).map_or(Wire::Ignored, |text| Wire::Frame(id, text.to_owned())),
-        Heard::Message(m) => offered(&m),
-        Heard::MessageUpdate(m) => file_update(&m),
+        Heard::Message(m) => notice(&m).unwrap_or_else(|| offered(&m)),
+        Heard::MessageUpdate(m) => notice(&m).unwrap_or_else(|| file_update(&m)),
+        Heard::Failed { request, detail } => Wire::Refused(format!("{request:?}: {detail}")),
         Heard::Offline(offline) => Wire::Offline(offline),
         Heard::Exited => Wire::Exited,
         Heard::Upload { name, state } => upload(name, state),
@@ -138,6 +148,24 @@ fn direct_file(info: &ChatMessage) -> Option<(i64, &simplex_client::Media)> {
     };
     match &info.body {
         MessageBody::File(media) => Some((friend, media)),
+        _ => None,
+    }
+}
+
+/// A connection notice in a friend's chat: a ratchet re-sync state, or a message that did not
+/// decrypt.
+fn notice(info: &ChatMessage) -> Option<Wire> {
+    use simplex_client::types::model::ChatNotice;
+    let ChatRef::Direct(friend) = info.chat else {
+        return None;
+    };
+    match &info.body {
+        MessageBody::Notice(ChatNotice::RatchetSync { status, .. }) => {
+            Some(Wire::Sync(friend, *status))
+        }
+        MessageBody::Notice(ChatNotice::DecryptionError { .. }) => {
+            Some(Wire::Undecryptable(friend))
+        }
         _ => None,
     }
 }

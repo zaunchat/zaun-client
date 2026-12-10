@@ -77,6 +77,8 @@ impl Driver {
             }
             let mut link = Link::new(saved.friend, s, Some(Purpose::Resume));
             link.community = Some(saved.community_id);
+            // The wait for the welcome starts now, whether the connection is ready or not.
+            link.health.waiting_since = Some(self.now());
             link.address.clone_from(&saved.address);
             link.pair_saved = pair_saved;
             if ready {

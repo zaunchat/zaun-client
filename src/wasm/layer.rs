@@ -44,6 +44,11 @@ pub enum Heard {
         sent: u64,
         total: u64,
     },
+    /// The engine refused or failed a request (`Event::Failed`), in its own words.
+    Failed {
+        request: crate::types::RequestKind,
+        detail: String,
+    },
     /// The engine stopped.
     Exited,
 }
@@ -76,6 +81,12 @@ impl Heard {
     pub(super) fn of_event(e: &Event) -> Option<Self> {
         match e {
             Event::Exited { .. } => Some(Self::Exited),
+            Event::Failed {
+                request, detail, ..
+            } => Some(Self::Failed {
+                request: *request,
+                detail: detail.clone(),
+            }),
             Event::Upload { name, state } => Some(Self::Upload {
                 name: name.clone(),
                 state: state.clone(),

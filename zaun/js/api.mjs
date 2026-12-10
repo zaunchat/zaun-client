@@ -1257,6 +1257,17 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get data() {
       return this.client._info(this.id);
     }
+    /** Repairs this community's connection now: a new ratchet with its host (SimpleX's "fix
+     * connection"), then a new hello. The client also repairs by itself after a minute without
+     * the host's welcome. `connectionRepairing` follows, and `connectionRepaired` once it works. */
+    async repairConnection() {
+      await call(this.client.raw.repairConnection(this.id));
+    }
+    /** How this community's connection is doing, for a "connection details" view and logs;
+     * `null` without a connection. */
+    connectionDetails() {
+      return this.client.raw.connectionDetails(this.id);
+    }
     get name() {
       return this.data?.name ?? "";
     }
@@ -1769,6 +1780,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * (`VoiceConnection.setVideoTrack`, the `video` event); whether this browser can is
      * `videoSupport()`. */
     get voiceVideo() { return true; }
+    /** This SDK reports a community's connection problems (`connectionProblem`,
+     * `connectionRepairing`, `connectionBroken`, `connectionRepaired`), repairs them by itself,
+     * and has `Community.repairConnection()` and `Community.connectionDetails()`. */
+    get connectionRepair() { return true; }
     #raw;
     #handlers = new Map();
     #snapshots = new Map();
@@ -1809,6 +1824,16 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       on("moveRefused", ({ community, code }) => this.#emit("communityMoveRefused", this.community(community), code));
       on("disconnected", ({ community }) => this.#emit("disconnect", this.community(community)));
       on("hostNotDelegated", ({ community }) => this.#emit("hostNotDelegated", this.community(community)));
+      on("connectionProblem", ({ community, problem }) =>
+        this.#emit("connectionProblem", { community: this.community(community), problem }),
+      );
+      on("connectionRepairing", ({ community, manual, attempt }) =>
+        this.#emit("connectionRepairing", { community: this.community(community), manual, attempt }),
+      );
+      on("connectionBroken", ({ community, detail }) =>
+        this.#emit("connectionBroken", { community: this.community(community), detail }),
+      );
+      on("connectionRepaired", ({ community }) => this.#emit("connectionRepaired", this.community(community)));
       on("downloadProgress", ({ community, attachment, received, total }) =>
         this.#emit("downloadProgress", { community: this.community(community), attachment, received, total }),
       );

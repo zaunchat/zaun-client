@@ -40,6 +40,11 @@ mod removed;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod removed_tests;
+mod repair;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod repair_tests;
+mod repair_told;
 mod restore;
 mod resync;
 #[cfg(test)]

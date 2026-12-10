@@ -171,6 +171,34 @@ impl Client {
         self.inner.simplex.reconnect().map_err(Error::Simplex)
     }
 
+    /// Repairs `community`'s connection now: a new ratchet with its host (SimpleX's "fix
+    /// connection", forced), then a new hello. The driver repairs by itself too, after
+    /// [`WELCOME_WAIT_MS`](crate::WELCOME_WAIT_MS) without a welcome; this is the button.
+    /// [`Event::ConnectionRepairing`](crate::Event) follows, and `ConnectionRepaired` once
+    /// the welcome verifies.
+    ///
+    /// # Errors
+    /// [`Error::UnknownCommunity`], or the client stopped.
+    pub fn repair_connection(&self, community: CommunityId) -> Result<()> {
+        let (reply, rx) = bounded(1);
+        self.tell(Request::Repair { community, reply })?;
+        rx.recv().map_err(|_| Error::Closed)?
+    }
+
+    /// How `community`'s connection is doing: for a "connection details" view and for logs.
+    /// `None` when this client has no connection for it.
+    ///
+    /// # Errors
+    /// The client stopped.
+    pub fn connection_details(
+        &self,
+        community: CommunityId,
+    ) -> Result<Option<crate::ConnectionDetails>> {
+        let (reply, rx) = bounded(1);
+        self.tell(Request::Details { community, reply })?;
+        rx.recv().map_err(|_| Error::Closed)
+    }
+
     /// What this client sent and received on its community connections so far.
     #[must_use]
     pub fn sync_stats(&self) -> crate::SyncStats {

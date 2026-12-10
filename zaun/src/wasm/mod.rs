@@ -20,6 +20,7 @@ mod presence;
 mod reader;
 mod reader_open;
 mod registry;
+mod repair;
 mod search;
 mod shared;
 mod timer;

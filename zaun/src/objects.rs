@@ -55,6 +55,22 @@ impl Community {
         self.id
     }
 
+    /// Repairs this community's connection now ([`Client::repair_connection`]).
+    ///
+    /// # Errors
+    /// Not connected to it, or the client stopped.
+    pub fn repair_connection(&self) -> Result<()> {
+        self.client.repair_connection(self.id)
+    }
+
+    /// How this community's connection is doing ([`Client::connection_details`]).
+    ///
+    /// # Errors
+    /// The client stopped.
+    pub fn connection_details(&self) -> Result<Option<crate::ConnectionDetails>> {
+        self.client.connection_details(self.id)
+    }
+
     /// A copy of the cache: the whole community as plain data, or `None` when this client
     /// does not belong to it (any more).
     #[must_use]

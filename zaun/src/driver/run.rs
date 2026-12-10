@@ -14,7 +14,7 @@ use zaun_community_protocol::client::SessionState;
 use super::moves::Move;
 #[cfg(not(target_arch = "wasm32"))]
 use super::state::Request;
-use super::state::{DownloadWait, Link, Pending, Shared, UploadWait};
+use super::state::{DownloadWait, Link, Pending, Purpose, Shared, UploadWait};
 use crate::event::Event;
 use crate::store::Store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -66,6 +66,10 @@ pub(crate) struct Driver {
     /// typing: the channel viewed per community and where it still has to go
     /// (driver/viewing.rs).
     pub(crate) viewing_out: super::viewing::ViewingOut,
+    /// No SimpleX relay is reachable: nothing is judged broken meanwhile.
+    pub(crate) offline: bool,
+    /// SimpleX's last refusal of a request, for the connection details.
+    pub(crate) last_refusal: Option<String>,
 }
 
 /// What the driver shares with the [`Client`](crate::Client) handle.
@@ -115,6 +119,8 @@ impl Driver {
             presence_out: super::presence::PresenceOut::default(),
             typing_out: super::typing::TypingOut::default(),
             viewing_out: super::viewing::ViewingOut::default(),
+            offline: false,
+            last_refusal: None,
         }
     }
 
@@ -209,7 +215,12 @@ impl Driver {
                 let now = self.now();
                 for link in self.links.values_mut() {
                     link.session.set_transport(!offline, now);
+                    // Back online: a wait for the welcome starts again.
+                    if !offline && link.health.problem.is_none() {
+                        link.health.waiting_since = link.health.waiting_since.map(|_| now);
+                    }
                 }
+                self.offline = offline;
                 self.emit(Event::Offline(offline));
             }
             Wire::FileOffered {
@@ -238,6 +249,14 @@ impl Driver {
                 item,
                 percent,
             } => self.file_progress(friend, item, percent),
+            Wire::Sync(friend, status) => self.sync_told(friend, status),
+            Wire::Undecryptable(friend) => self.undecryptable(friend),
+            Wire::Refused(detail) => {
+                self.emit(Event::Warning(format!(
+                    "SimpleX refused a request: {detail}"
+                )));
+                self.last_refusal = Some(detail);
+            }
             Wire::Exited | Wire::Ignored => {}
         }
     }
@@ -252,6 +271,7 @@ impl Driver {
             return;
         }
         self.stats.received();
+        link.health.last_heard = Some(now);
         if *link.session.state() == SessionState::AwaitingWelcome {
             link.welcome_peek.feed(text, now);
         }
@@ -280,20 +300,24 @@ impl Driver {
         self.expire(now);
         self.expire_relays(now);
         self.pq_timeouts(now);
+        self.repair_tick(now);
         self.flush_presence(now);
         self.flush_viewing(now);
         self.try_moves();
         self.save_all(false);
     }
 
-    /// Closes each connection whose post-quantum did not come back in time (`changed`).
+    /// Closes each join or move whose post-quantum did not come back in time (`changed`). A
+    /// saved community's connection is kept and repaired instead (`repair.rs`): closing it
+    /// would delete the member's only connection to the host.
     fn pq_timeouts(&mut self, now: u64) {
         let gone: Vec<i64> = self
             .links
             .values()
             .filter(|l| {
-                l.pq_off_since
-                    .is_some_and(|t| now >= t.saturating_add(super::connect::PQ_WAIT_MS))
+                !(l.community.is_some() && matches!(l.purpose, None | Some(Purpose::Resume)))
+                    && l.pq_off_since
+                        .is_some_and(|t| now >= t.saturating_add(super::connect::PQ_WAIT_MS))
             })
             .map(|l| l.friend)
             .collect();
