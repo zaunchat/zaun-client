@@ -174,3 +174,33 @@ fn a_description_over_the_memory_limit_is_refused_before_any_fetch() {
     assert_eq!(fake.store.lock().unwrap().seen.len(), seen);
     assert_eq!(sha512(b"").len(), 64);
 }
+
+/// Every chunk asked for at once, answered last first: each lands at its place.
+#[test]
+fn chunks_asked_for_at_once_and_answered_out_of_order_make_the_whole_file() {
+    let fake = Fake::new();
+    let content = random_vec(700_000).unwrap();
+    let servers = [fake.address.clone()];
+    let mut up = MemUpload::new(&content, "photo.jpg", &servers, 1, None).unwrap();
+    let fd = run(&fake, &mut up).unwrap().recipients.remove(0);
+    let mut down = MemDownload::new(&fd, 64 << 20).unwrap();
+    let mut out = Vec::new();
+    while let Some(call) = down.next_call().unwrap() {
+        out.push(call);
+    }
+    assert_eq!(out.len(), fd.chunks.len(), "every chunk out at once");
+    assert!(!down.complete());
+    let mut r = Rig::start(&fake, 1 << 20);
+    assert!(matches!(r.next(T0), SessionEvent::Ready));
+    for (chunk, call) in out.into_iter().rev() {
+        let c = &*call;
+        r.s.send(c.key.as_ref(), &c.entity, &c.cmd, &c.file, c.max_file, T0)
+            .unwrap();
+        let SessionEvent::Answer(a) = r.next(T0) else {
+            panic!()
+        };
+        down.answer(chunk, a).unwrap();
+    }
+    assert!(down.complete());
+    assert_eq!(down.finish().unwrap().bytes, content);
+}

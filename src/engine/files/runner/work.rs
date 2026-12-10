@@ -1,11 +1,17 @@
-//! The transfer a job runs: an in-memory upload or download, behind one face.
+//! The transfer a job runs: an in-memory upload or download, behind one face that may have several commands out.
 use std::path::PathBuf;
 
 use super::super::stream::FileStream;
 use crate::h2::Progress;
+use crate::xftp::XftpServer;
 use crate::xftp::{
-    Answer, BLOCK_SIZE, Fetched, MemDownload, MemStream, MemUpload, Step, Uploaded, XftpError,
+    Answer, BLOCK_SIZE, Call, Fetched, MemDownload, MemStream, MemUpload, Uploaded, XftpError,
 };
+
+/// Commands a transfer has out at once, each for its own chunk on its own connection: one
+/// connection moves a chunk at what one TCP flow through the tunnel gets, far below what the
+/// link takes, and chunks sit on different servers.
+pub(super) const CHUNKS_AT_ONCE: usize = 3;
 
 pub(super) enum Work {
     Upload {
@@ -29,61 +35,85 @@ pub(super) enum Out {
     Fetched(Fetched),
 }
 
+/// What a job does next.
+pub(super) enum Next {
+    /// A command, answered under its slot.
+    Call(usize, Box<Call>),
+    Done(Out),
+    /// Nothing more until an answer comes, or a read asks.
+    Wait,
+}
+
 impl Work {
-    /// The next command, the result, or `None` while a stream waits for reads.
-    pub(super) fn next_step(&mut self) -> Result<Option<Step<Out>>, XftpError> {
-        Ok(Some(match self {
-            Self::Upload { machine, .. } => match machine.next_step()? {
-                Step::Call(c) => Step::Call(c),
-                Step::Done(u) => Step::Done(Out::Uploaded(u)),
-            },
-            Self::Download(machine) => match machine.next_step()? {
-                Step::Call(c) => Step::Call(c),
-                Step::Done(f) => Step::Done(Out::Fetched(f)),
-            },
-            Self::Stream { stream, .. } => match stream.with(MemStream::next_call)? {
-                Some(c) => Step::Call(c),
-                None => return Ok(None),
-            },
-        }))
+    /// Commands this work may have out at once.
+    pub(super) const fn lanes(&self) -> usize {
+        CHUNKS_AT_ONCE
     }
 
-    pub(super) fn on_answer(&mut self, answer: Answer) -> Result<(), XftpError> {
+    /// The next command, the result, or a wait; `out` commands are out now. A download asks
+    /// first for a chunk on a server `warm` says a connection is kept to.
+    pub(super) fn next(
+        &mut self,
+        out: usize,
+        warm: impl Fn(&XftpServer) -> bool,
+    ) -> Result<Next, XftpError> {
+        Ok(match self {
+            Self::Upload { machine, .. } => match machine.next_call()? {
+                Some((slot, c)) => Next::Call(slot, c),
+                None if out == 0 && machine.complete() => {
+                    Next::Done(Out::Uploaded(machine.finish()?))
+                }
+                None => Next::Wait,
+            },
+            Self::Download(machine) => match machine.next_call_preferring(warm)? {
+                Some((slot, c)) => Next::Call(slot, c),
+                None if out == 0 && machine.complete() => {
+                    Next::Done(Out::Fetched(machine.finish()?))
+                }
+                None => Next::Wait,
+            },
+            Self::Stream { stream, .. } => match stream.with(MemStream::next_call)? {
+                Some((slot, c)) => Next::Call(slot, c),
+                None => Next::Wait,
+            },
+        })
+    }
+
+    pub(super) fn on_answer(&mut self, slot: usize, answer: Answer) -> Result<(), XftpError> {
         match self {
-            Self::Upload { machine, .. } => machine.on_answer(answer),
-            Self::Download(machine) => machine.on_answer(answer),
-            Self::Stream { stream, .. } => stream.with(|m| m.on_answer(answer)),
+            Self::Upload { machine, .. } => machine.answer(slot, answer),
+            Self::Download(machine) => machine.answer(slot, answer),
+            Self::Stream { stream, .. } => stream.with(|m| m.on_answer(slot, answer)),
         }
     }
 
-    /// Encrypted bytes moved and the total, counting the chunk the command in flight moves.
-    pub(super) fn progress(&self, in_flight: Option<Progress>) -> Option<(u64, u64)> {
+    /// Encrypted bytes moved and the total, counting what the commands out have moved.
+    pub(super) fn progress(&self, in_flight: &[Progress]) -> (u64, u64) {
         let past_block = |n: usize| n.saturating_sub(BLOCK_SIZE) as u64;
+        let received = || {
+            in_flight
+                .iter()
+                .map(|p| past_block(p.received))
+                .sum::<u64>()
+        };
         match self {
             Self::Upload { machine, .. } => {
                 let (done, total) = (machine.done(), machine.total());
-                match in_flight.filter(|_| machine.is_putting()) {
-                    // The whole file counts only once the server took its last chunk.
-                    Some(p) => Some((
-                        (done + past_block(p.sent)).min(total.saturating_sub(1)),
-                        total,
-                    )),
-                    None => Some((done, total)),
+                // A command's block is not the chunk's: only an FPUT's bytes past it count.
+                let sent = in_flight.iter().map(|p| past_block(p.sent)).sum::<u64>();
+                if sent == 0 {
+                    return (done, total);
                 }
+                // The whole file counts only once the server took its last chunk.
+                ((done + sent).min(total.saturating_sub(1)), total)
             }
             Self::Download(machine) => {
                 let (done, total) = machine.progress();
-                Some((
-                    done + in_flight.map_or(0, |p| past_block(p.received)),
-                    total,
-                ))
+                (done + received(), total)
             }
             Self::Stream { stream, .. } => {
                 let (done, total) = stream.progress();
-                Some((
-                    done + in_flight.map_or(0, |p| past_block(p.received)),
-                    total,
-                ))
+                (done + received(), total)
             }
         }
     }

@@ -66,6 +66,23 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   clients of a relay that comes back do not all dial it in the same moment.
 - **A file's progress reaches 100% only once its last chunk is on the servers**, not when
   its last byte went out; a message's file still moves in steps of 5%.
+- **Files move faster without threads (WebAssembly in browsers, Node.js and Bun).** The
+  transfer runner moved one chunk at a time, and as each chunk sits on a random server, it
+  dialled a fresh connection (tunnel, TLS, XFTP handshake) for almost every chunk; one
+  connection gets what one TCP flow gets, far below the link. Now an upload, a download or a
+  stream has up to three chunks out at once (`CHUNKS_AT_ONCE`), each on its own connection; a
+  download asks first for chunks on servers it is connected to, and a stream fetches chunk 0
+  alone first. Connections are kept 30 s after their command and reused by the next chunk or
+  file on that server: at most four besides each transfer's first, and through a tunnel at
+  most 20 new ones a minute (the tunnel refuses past 30 a minute, with a 30 s wait). The
+  tunnel's 8 connections are per address, shared with other tabs and devices behind it: when
+  it refuses one for that, the command waits for one of its transfer's own connections, with
+  no failed try and no wait, and the runner keeps to what the tunnel took for a minute.
+  Measured through the public tunnel: a 25 MB download from 17–20 s to about 11 s, a 5 MB one
+  from 6.5–7.5 s to about 3 s, a 25 MB upload from 44–52 s to 27 s.
+  `MemDownload` and `MemUpload` gain `next_call`, `answer(chunk, …)`, `complete` and
+  `finish` beside the one-at-a-time `next_step`/`on_answer`; `MemStream::next_call` returns
+  the chunk's index with the call, and `on_answer` takes it.
 
 #### Fixed
 

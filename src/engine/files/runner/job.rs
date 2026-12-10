@@ -1,4 +1,4 @@
-//! One transfer in the runner: its machine, the command in hand and the one connection it holds.
+//! One transfer in the runner: its machine, and its commands out, each with the connection it goes on.
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,7 @@ use super::super::stream::{FileStream, STREAM_AHEAD, STREAM_CACHE};
 use super::super::throttle::Throttle;
 use super::super::transfers::{DownloadReq, FileDone, FileKey};
 use super::link::FileLink;
+use super::links::Links;
 use super::work::{Out, Work};
 use crate::engine::jobs::JobDone;
 use crate::xftp::{Call, MemDownload, MemStream, MemUpload, XftpError};
@@ -22,15 +23,24 @@ pub(super) struct Job {
     cancel: Arc<AtomicBool>,
     pub(super) tx: Sender<JobDone>,
     pub(super) work: Work,
-    /// The command in hand, and whether it went out on the link.
-    pub(super) call: Option<(Box<Call>, bool)>,
+    /// The commands in hand. Bounded by `Work::lanes`.
+    pub(super) lanes: Vec<Lane>,
     /// A failure the machine reported; the job ends with it.
     pub(super) failed: Option<XftpError>,
-    pub(super) link: Option<FileLink>,
     /// No dial before this, after connections failed.
     pub(super) retry_at: u64,
+    /// A command waits for room to dial, which the runner's other connections make.
+    pub(super) held: bool,
     pub(super) failed_dials: u32,
     pub(super) throttle: Throttle,
+}
+
+/// A command in hand: its slot in the machine, whether it went out, and its connection.
+pub(super) struct Lane {
+    pub(super) slot: usize,
+    pub(super) call: Box<Call>,
+    pub(super) sent: bool,
+    pub(super) link: Option<FileLink>,
 }
 
 fn upload(req: &super::super::transfers::UploadReq, mem: &MemFiles) -> Result<Work, XftpError> {
@@ -103,10 +113,10 @@ impl Job {
             cancel,
             tx,
             work,
-            call: None,
+            lanes: Vec::new(),
             failed: None,
-            link: None,
             retry_at: 0,
+            held: false,
             failed_dials: 0,
             throttle: Throttle::new(key, run),
         })
@@ -152,15 +162,19 @@ impl Job {
         matches!(&self.work, Work::Stream { stream, told: true } if stream.let_go())
     }
 
-    /// Whether the job has nothing more to fetch for now: a stream whose checks are done.
-    pub(super) fn settled(&self) -> bool {
-        matches!(&self.work, Work::Stream { told: true, .. })
-    }
-
-    /// The job's result for the engine; its link closes, and its file leaves memory or arrives.
-    pub(super) fn finish(&mut self, out: Result<Out, XftpError>, mem: &MemFiles) -> FileDone {
-        if let Some(link) = self.link.take() {
-            link.close();
+    /// The job's result for the engine; its idle connections are kept for others, the rest
+    /// close, and its file leaves memory or arrives.
+    pub(super) fn finish(
+        &mut self,
+        out: Result<Out, XftpError>,
+        mem: &MemFiles,
+        links: &mut Links,
+        now: u64,
+    ) -> FileDone {
+        for lane in self.lanes.drain(..) {
+            if let Some(link) = lane.link {
+                links.put(link, now);
+            }
         }
         let (key, job) = (self.key, self.job);
         match (&self.work, out) {

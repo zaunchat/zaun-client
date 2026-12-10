@@ -55,7 +55,7 @@ pub(super) fn step(
     rig: &mut Option<Rig>,
     m: &mut MemStream,
 ) -> Result<bool, XftpError> {
-    let Some(call) = m.next_call()? else {
+    let Some((chunk, call)) = m.next_call()? else {
         return Ok(false);
     };
     let r = rig.get_or_insert_with(|| ready(fake));
@@ -67,7 +67,7 @@ pub(super) fn step(
         call.max_file,
         T0,
     )?;
-    m.on_answer(answer(r))?;
+    m.on_answer(chunk, answer(r))?;
     Ok(true)
 }
 

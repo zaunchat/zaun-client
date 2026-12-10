@@ -8,11 +8,12 @@ use super::super::mem::{Answer, Call};
 use super::machine::{InHand, MemStream};
 
 impl MemStream {
-    /// The next FGET, or `None` while nothing needs fetching.
+    /// The next FGET with its chunk's index, or `None` while nothing more needs fetching. Several
+    /// may be out at once (never two for one chunk), each answered with `on_answer`.
     ///
     /// # Errors
     /// Every replica of a needed chunk failed, or a replica's key is malformed.
-    pub fn next_call(&mut self) -> Result<Option<Box<Call>>, XftpError> {
+    pub fn next_call(&mut self) -> Result<Option<(usize, Box<Call>)>, XftpError> {
         if self.failed.is_some() {
             return Ok(None);
         }
@@ -39,8 +40,8 @@ impl MemStream {
             file: Vec::new(),
             max_file: fetched_len(c.chunk_size)?,
         };
-        self.in_hand = Some(InHand { chunk, dh, pass });
-        Ok(Some(Box::new(call)))
+        self.in_hand.insert(chunk, InHand { dh, pass });
+        Ok(Some((chunk, Box::new(call))))
     }
 
     /// A chunk that fails its checks, or a replica that keeps failing, is tried elsewhere.
@@ -48,25 +49,25 @@ impl MemStream {
     /// # Errors
     /// No command was in hand, the transfer was cancelled, or chunk 0 or the whole file failed
     /// its checks.
-    pub fn on_answer(&mut self, answer: Answer) -> Result<(), XftpError> {
-        let Some(h) = self.in_hand.take() else {
+    pub fn on_answer(&mut self, chunk: usize, answer: Answer) -> Result<(), XftpError> {
+        let Some(h) = self.in_hand.remove(&chunk) else {
             return Err(XftpError::Unexpected("an answer with no command in hand"));
         };
-        let c = &self.fd.chunks[h.chunk];
+        let c = &self.fd.chunks[chunk];
         let opened = answer.and_then(|(response, body)| {
             open_fetched(&h.dh.private, response, body, c.chunk_size, &c.digest)
         });
         match opened {
             Ok(bytes) => {
-                self.tries.reset();
+                self.tries[chunk].reset();
                 self.fetched += bytes.len() as u64;
-                self.arrived(h.chunk, bytes, h.pass)?;
+                self.arrived(chunk, bytes, h.pass)?;
             }
             Err(XftpError::Cancelled) => return Err(XftpError::Cancelled),
-            Err(e) if self.tries.again(&e) => {}
+            Err(e) if self.tries[chunk].again(&e) => {}
             Err(e) => {
-                self.replica[h.chunk] += 1;
-                self.tries.reset();
+                self.replica[chunk] += 1;
+                self.tries[chunk].reset();
                 self.last = Some(e);
             }
         }

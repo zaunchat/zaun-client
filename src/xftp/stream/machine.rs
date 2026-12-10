@@ -9,7 +9,7 @@
 //! application was promised). They add nothing against a file server or the network, which
 //! cannot forge a chunk without a SHA-256 second preimage, but they catch an author whose
 //! description and file disagree. `verdict` gives them once the last chunk went through.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crypto::{CbNonce, KeyPair, SbKey};
 
@@ -37,9 +37,8 @@ impl From<&XftpError> for Failure {
     }
 }
 
-/// The FGET in hand.
+/// An FGET out.
 pub(super) struct InHand {
-    pub(super) chunk: usize,
     pub(super) dh: KeyPair,
     /// Fetched only for the checks: fed to them, not kept.
     pub(super) pass: bool,
@@ -62,10 +61,12 @@ pub struct MemStream {
     pub(super) playhead: usize,
     /// How many bytes past the playhead are fetched before anyone asks.
     pub(super) ahead: u64,
-    pub(super) in_hand: Option<InHand>,
-    /// Each chunk's replica being tried. Bounded by the description's chunks.
+    /// The FGETs out, by chunk. Eviction: a chunk leaves when answered; bounded by the
+    /// description's chunks.
+    pub(super) in_hand: BTreeMap<usize, InHand>,
+    /// Each chunk's replica being tried, and its tries there. Bounded by the description's chunks.
     pub(super) replica: Vec<usize>,
-    pub(super) tries: Tries,
+    pub(super) tries: Vec<Tries>,
     pub(super) last: Option<XftpError>,
     pub(super) failed: Option<Failure>,
     pub(super) fetched: u64,
@@ -96,9 +97,9 @@ impl MemStream {
             wants: BTreeSet::new(),
             playhead: 0,
             ahead: ahead.min(cache_bytes / 2),
-            in_hand: None,
+            in_hand: BTreeMap::new(),
             replica: vec![0; fd.chunks.len()],
-            tries: Tries::default(),
+            tries: (0..fd.chunks.len()).map(|_| Tries::default()).collect(),
             last: None,
             failed: None,
             fetched: 0,

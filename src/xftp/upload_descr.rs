@@ -15,6 +15,7 @@ pub(super) struct Sealed {
 }
 
 /// A chunk one server holds, with the ids and keys of its sender and recipients.
+#[derive(Clone)]
 pub(super) struct SentChunk {
     pub(super) spec: ChunkSpec,
     pub(super) digest: Vec<u8>,

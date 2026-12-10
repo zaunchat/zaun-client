@@ -57,7 +57,7 @@ impl Dialer for Direct {
 
 pub(super) struct Rig {
     pub(super) runner: FileRunner,
-    wires: Wires,
+    pub(super) wires: Wires,
     pub(super) tx: crossbeam_channel::Sender<JobDone>,
     rx: Receiver<JobDone>,
     pub(super) transfers: crate::engine::files::queued::QueuedTransfers,
@@ -166,7 +166,7 @@ impl Rig {
         self.until_done()
     }
 
-    fn download(&mut self, description: FileDescription) -> FileDone {
+    pub(super) fn download(&mut self, description: FileDescription) -> FileDone {
         let req = DownloadReq {
             key: FileKey { friend: 2, item: 9 },
             job: 2,
@@ -211,6 +211,11 @@ fn a_file_in_memory_goes_up_in_chunks_and_comes_back_through_the_runner() {
     };
     assert!(rig.mem.exists(&path));
     assert_eq!(rig.mem.take(&path), Some(("cat.png".to_owned(), content)));
+    let idle = rig
+        .runner
+        .next_deadline()
+        .expect("its connections are kept a while");
+    rig.runner.tick(idle + 60_000);
     assert!(rig.runner.next_deadline().is_none(), "nothing left to do");
     assert!(
         rig.wires.borrow().iter().all(|w| FileRunner::owns(w.0)),

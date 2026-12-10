@@ -15,6 +15,9 @@ pub(super) struct FileLink {
     pub(super) session: XftpSession,
     host: String,
     port: u16,
+    /// The tunnel refused it for the connections this address holds, not for how fast it
+    /// starts them.
+    pub(super) too_many: bool,
 }
 
 /// How a tunnel refusal reads to a transfer: a temporary failure, with a longer wait when the
@@ -51,6 +54,7 @@ impl FileLink {
             session,
             host,
             port,
+            too_many: false,
         })
     }
 
@@ -75,6 +79,7 @@ impl FileLink {
                     None
                 }
                 Err(e) => {
+                    self.too_many = matches!(e, TunnelError::TooManyTunnels);
                     let (err, limited) = refused(&e);
                     return (self.session.end(err), limited);
                 }

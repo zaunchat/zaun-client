@@ -7,7 +7,6 @@ use super::super::description::{FileDescription, Party};
 use super::super::error::XftpError;
 use super::super::file_decrypt::decrypt_bytes;
 use super::download::{Fetched, MemDownload};
-use super::step::Step;
 
 /// What a description must be before anything is fetched for it.
 pub(in crate::xftp) fn check(fd: &FileDescription, limit: u64) -> Result<(), XftpError> {
@@ -37,8 +36,12 @@ pub(in crate::xftp) fn check(fd: &FileDescription, limit: u64) -> Result<(), Xft
 }
 
 impl MemDownload {
-    pub(super) fn finish(&mut self) -> Result<Step<Fetched>, XftpError> {
-        if self.fetched.len() as u64 != self.fd.size {
+    /// The file, checked, once every chunk is here (`complete`).
+    pub fn finish(&mut self) -> Result<Fetched, XftpError> {
+        if !self.complete() {
+            return Err(XftpError::Unexpected("chunks still to fetch"));
+        }
+        if self.got != self.fd.size || self.fetched.len() as u64 != self.fd.size {
             return Err(XftpError::Mismatch("file size"));
         }
         if !bool::from(sha512(&self.fetched).as_slice().ct_eq(&self.fd.digest)) {
@@ -49,9 +52,9 @@ impl MemDownload {
             CbNonce::from_slice(&self.fd.nonce)?,
         );
         let (header, bytes) = decrypt_bytes(&std::mem::take(&mut self.fetched), &key, &nonce)?;
-        Ok(Step::Done(Fetched {
+        Ok(Fetched {
             file_name: header.file_name,
             bytes,
-        }))
+        })
     }
 }

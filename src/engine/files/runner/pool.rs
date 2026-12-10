@@ -1,4 +1,4 @@
-//! Transfers without threads: driven by pipe reports and one timer, at most two at a time, each with its own connection.
+//! Transfers without threads: driven by pipe reports and one timer, at most two at a time besides the streams, over connections kept between commands.
 use std::collections::VecDeque;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -9,13 +9,14 @@ use super::super::stream::FileStream;
 use super::super::transfers::{FileDone, FileKey};
 use super::drive::Ctx;
 use super::job::Job;
+use super::links::Links;
 use crate::engine::jobs::JobDone;
 use crate::smp::{Dialer, PipeId, PipeInput};
 
-/// Transfers running at once, like the native worker threads; each holds one connection.
+/// Transfers running at once, like the native worker threads; each holds a connection or more.
 const WORKERS: usize = 2;
-/// Files read while they download, at once, besides the transfers; each holds one connection
-/// while it fetches.
+/// Files read while they download, at once, besides the transfers; each holds a connection or
+/// more while it fetches.
 const STREAMS: usize = 4;
 /// Pipe ids above this are the runner's; the relay pool counts up from 1 and never gets here.
 pub(super) const FILE_PIPES: PipeId = 1 << 48;
@@ -29,6 +30,8 @@ pub struct FileRunner {
     /// it go.
     running: Vec<Job>,
     dialer: Box<dyn Dialer>,
+    /// Every connection's count, and the idle ones kept for the next command.
+    links: Links,
     next_pipe: PipeId,
     token: Option<String>,
     mem: MemFiles,
@@ -47,6 +50,7 @@ impl FileRunner {
             waiting: VecDeque::new(),
             running: Vec::new(),
             dialer,
+            links: Links::default(),
             next_pipe: FILE_PIPES,
             token,
             mem,
@@ -62,13 +66,13 @@ impl FileRunner {
     /// What pipe `id` reported; news of a pipe no job holds any more is ignored.
     pub fn on_input(&mut self, id: PipeId, input: PipeInput, now: u64) {
         let token = self.token.as_deref();
-        let held =
-            (self.running.iter_mut()).find(|j| j.link.as_ref().is_some_and(|l| l.carrier.id == id));
-        if let Some(job) = held
-            && let Some(link) = &mut job.link
-        {
-            let (events, limited) = link.on_input(input, now, token);
-            job.on_events(events, limited, now);
+        let mut input = Some(input);
+        for job in &mut self.running {
+            let Some(i) = input.take() else { break };
+            input = job.on_input(id, i, token, &mut self.links, now);
+        }
+        if let Some(i) = input {
+            self.links.on_input(id, i, now, token);
         }
         self.settle(now);
     }
@@ -82,22 +86,18 @@ impl FileRunner {
             }
         }
         for job in &mut self.running {
-            if let Some(link) = &mut job.link {
-                let events = link.session.tick(now);
-                job.on_events(events, false, now);
-            }
+            job.tick(&mut self.links, now);
         }
+        self.links.tick(now);
         self.settle(now);
     }
 
     /// Sends what the sessions have for their pipes; call after every input.
     pub fn flush(&mut self, now: u64) {
         for job in &mut self.running {
-            if let Some(link) = &mut job.link {
-                let events = link.flush();
-                job.on_events(events, false, now);
-            }
+            job.flush(&mut self.links, now);
         }
+        self.links.flush();
         self.settle(now);
     }
 
@@ -130,11 +130,8 @@ impl FileRunner {
     /// When `tick` next has work, if ever.
     #[must_use]
     pub fn next_deadline(&self) -> Option<u64> {
-        let each = self.running.iter().map(|j| match &j.link {
-            Some(l) => l.session.next_deadline(),
-            None => Some(j.retry_at),
-        });
-        let soonest = each.flatten().min();
+        let each = self.running.iter().filter_map(Job::next_deadline);
+        let soonest = each.chain(self.links.next_deadline()).min();
         if self.waiting.is_empty() {
             soonest
         } else {
@@ -145,13 +142,16 @@ impl FileRunner {
     /// Every transfer stops; their results go nowhere, as the engine is closing too.
     pub fn close(&mut self) {
         for mut job in self.running.drain(..) {
-            if let Some(link) = job.link.take() {
-                link.close();
+            for lane in job.lanes.drain(..) {
+                if let Some(link) = lane.link {
+                    self.links.close(link);
+                }
             }
             if let Some((_, stream)) = job.stream() {
                 stream.close();
             }
         }
+        self.links.close_all();
         self.waiting.clear();
     }
 
@@ -171,6 +171,7 @@ impl FileRunner {
                 dialer: &mut *self.dialer,
                 next_pipe: &mut self.next_pipe,
                 mem: &self.mem,
+                links: &mut self.links,
                 now,
             };
             let before = self.running.len();

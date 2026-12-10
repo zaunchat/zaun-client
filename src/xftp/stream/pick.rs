@@ -4,26 +4,34 @@ use super::layout::read_front;
 use super::machine::MemStream;
 use super::verdict::Verdict;
 
+/// Chunks past the next one the whole-file checks need that may be fetched for them at once;
+/// one that arrives before its turn waits in the cache.
+const CHECKS_AHEAD: usize = 3;
+
 impl MemStream {
-    /// The chunk to fetch, and whether only the checks want it.
+    /// The chunk to fetch, and whether only the checks want it: none held or asked for already,
+    /// and nothing besides chunk 0 until it told where the content lies.
     pub(super) fn pick(&self) -> Option<(usize, bool)> {
+        let busy = |i: &usize| self.cache.contains(*i) || self.in_hand.contains_key(i);
         if self.front.is_none() {
-            return Some((0, false));
+            return (!busy(&0)).then_some((0, false));
         }
-        let held = |i: &usize| self.cache.contains(*i);
-        if let Some(&i) = self.wants.iter().find(|i| !held(i)) {
+        if let Some(&i) = self.wants.iter().find(|i| !busy(i)) {
             return Some((i, false));
         }
-        if let Some(i) = self.ahead_missing() {
+        if let Some(i) = self.ahead_missing(&busy) {
             return Some((i, false));
         }
-        let checks_need = self.outcome.is_none() && self.cursor < self.layout.chunks();
-        (checks_need && !held(&self.cursor)).then_some((self.cursor, true))
+        if self.outcome.is_some() {
+            return None;
+        }
+        let window = self.cursor..self.layout.chunks().min(self.cursor + CHECKS_AHEAD);
+        window.into_iter().find(|i| !busy(i)).map(|i| (i, true))
     }
 
     /// The first chunk not held among the next one past the playhead and those within `ahead`
     /// bytes of it. The playhead's own chunk is a read's to ask for.
-    fn ahead_missing(&self) -> Option<usize> {
+    fn ahead_missing(&self, busy: &impl Fn(&usize) -> bool) -> Option<usize> {
         let mut budget = self.ahead;
         for i in self.playhead + 1..self.layout.chunks() {
             let span = self.layout.span(i);
@@ -32,7 +40,7 @@ impl MemStream {
                 return None;
             }
             budget = budget.saturating_sub(len);
-            if !self.cache.contains(i) {
+            if !busy(&i) {
                 return Some(i);
             }
         }
@@ -70,7 +78,10 @@ impl MemStream {
             v.feed(&bytes);
             self.cursor += 1;
         }
-        if !pass {
+        // Kept for a read, or for the checks when it came before its turn; a chunk the checks
+        // took and no read waits for is not kept.
+        let fed = chunk < self.cursor;
+        if !pass || self.wants.contains(&chunk) || !fed {
             self.wants.remove(&chunk);
             self.cache.insert(chunk, bytes);
         }
