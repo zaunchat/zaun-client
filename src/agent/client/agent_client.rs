@@ -46,6 +46,9 @@ pub struct AgentClient {
     /// Tests stop a queue rotation between its stored steps, to restart there.
     #[cfg(test)]
     pub(crate) hold_switch: bool,
+    /// Tests play an agent from before `resync/pq_nudge.rs`.
+    #[cfg(test)]
+    pub(crate) no_pq_nudges: bool,
 }
 
 impl AgentClient {
@@ -104,6 +107,8 @@ impl AgentClient {
             drawn: HashMap::new(),
             #[cfg(test)]
             hold_switch: false,
+            #[cfg(test)]
+            no_pq_nudges: false,
         }
     }
 

@@ -65,6 +65,7 @@ mod relays_presets;
 mod relays_retry;
 mod restart;
 mod resync;
+mod self_repair;
 mod send;
 mod send_status;
 mod start;

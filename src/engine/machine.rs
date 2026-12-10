@@ -35,6 +35,8 @@ pub struct Engine<A: AgentPort> {
     pub(crate) files: Files,
     pub(crate) jobs: Jobs,
     pub(crate) relays: Relays,
+    /// Re-syncs the engine starts and watches itself (`inbound/self_repair.rs`).
+    pub(crate) repairs: super::inbound::Repairs,
     /// The content types that arrive as `Event::Data`; set once at the start.
     pub(crate) data_tags: BTreeSet<String>,
     /// The tag of the `Request::Tagged` being handled, while it is.
@@ -69,6 +71,7 @@ impl<A: AgentPort> Engine<A> {
             files: Files::default(),
             jobs: Jobs::default(),
             relays: Relays::default(),
+            repairs: super::inbound::Repairs::default(),
             data_tags: BTreeSet::new(),
             tagging: None,
             send_tags: BTreeMap::new(),
@@ -154,6 +157,7 @@ impl<A: AgentPort> Engine<A> {
             self.next_relay_test_wake(),
             self.next_timed_wake(),
             self.next_expire_wake(),
+            self.next_repair_wake(),
         ];
         let Some(at) = wake.into_iter().flatten().min() else {
             return IDLE;
@@ -170,6 +174,7 @@ impl<A: AgentPort> Engine<A> {
         self.expire_relay_tests(now);
         self.expire_timed(now);
         self.expire_old(now);
+        self.repair_tick(now);
         self.pump();
     }
 }

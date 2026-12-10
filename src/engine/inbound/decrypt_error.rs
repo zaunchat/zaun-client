@@ -25,6 +25,7 @@ impl<A: AgentPort> Engine<A> {
         error: DecryptError,
         n: u32,
     ) -> Result<()> {
+        self.strike(conn);
         let (chat, member) = if let Some(friend) = self.state.friend_of(conn) {
             if self.friend(friend)?.blocked {
                 return Ok(());

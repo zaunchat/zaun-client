@@ -2,6 +2,9 @@
 #![cfg(feature = "testing")]
 #![allow(clippy::unwrap_used, reason = "tests")]
 
+#[path = "in_memory/rollback.rs"]
+mod rollback;
+
 use std::path::PathBuf;
 use std::time::Duration;
 

@@ -271,6 +271,9 @@ pub trait AgentPort {
     /// Whether `conn`'s ratchet uses the PQ KEM both ways, as negotiated (chat `connPQEnabled`).
     fn pq_on(&self, conn: &ConnId) -> bool;
 
+    /// `conn`'s ratchet-sync state; `None` for a connection the agent does not know.
+    fn sync_state(&self, conn: &ConnId) -> Option<crate::agent::resync::SyncState>;
+
     /// The ratchet's associated data of `conn` (`getConnectionRatchetAdHash` hashes it):
     /// what the security code is made from.
     fn ratchet_ad(&mut self, store: &mut Store, conn: &ConnId) -> Result<Vec<u8>, AgentFailure>;

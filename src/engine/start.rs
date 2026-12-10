@@ -41,6 +41,7 @@ impl<A: AgentPort> Engine<A> {
         let conns: Vec<_> = self.state.friends.values().map(|f| f.conn).collect();
         conns.iter().for_each(|c| self.note_pq(c));
         self.pump();
+        self.watch_stored_syncs();
         // Out now, not lazily: what a waiting request answers must come after the list.
         self.state.chats_dirty = false;
         self.state.changed = Changes::default();

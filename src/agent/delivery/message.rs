@@ -8,7 +8,7 @@ use crate::agent::client::{AgentClient, AgentEvent, AgentMsgId, ConnId};
 use crate::agent::error::{AgentError, Result};
 use crate::agent::message::{AMessage, AgentMessage};
 use crate::agent::records::{self, Batch, ConnRecord, Unacked};
-use crate::agent::resync::{BeforeDecrypt, DecryptFailure};
+use crate::agent::resync::{BeforeDecrypt, DecryptFailure, pq_both};
 use crate::agent::{check_msg_integrity, msg_hash};
 
 /// `rcvExpireCount` and `rcvExpireInterval`: an unacked message stops being handed out again after both.
@@ -27,6 +27,7 @@ impl AgentClient {
         let (mut rec, ratchet) = self.editable(id)?;
         let mut ratchet = ratchet.ok_or(AgentError::Prohibited("message before the ratchet"))?;
         let before = BeforeDecrypt::of(&rec, &ratchet);
+        let was_on = pq_both(&ratchet);
         let Some(plain) = self.decrypt(store, &rec, &mut ratchet, enc)? else {
             return Ok(Handled::Ack);
         };
@@ -46,6 +47,8 @@ impl AgentClient {
         rec.chain.rcv_hash.clone_from(&hash);
         let mut b = Batch::default();
         Self::note_received(store, &mut b, id, enc)?;
+        let answered = matches!(message, AMessage::Eready(_)) && !before.had_sending_chain();
+        let nudge = self.pq_nudge(&mut rec, &mut ratchet, &mut b, (was_on, answered));
         let handled = match message {
             AMessage::AMsg(body) => {
                 rec.last_id += 1;
@@ -62,6 +65,7 @@ impl AgentClient {
                 };
                 b.unacked(id, &u)?;
                 self.save(store, rec, Some(ratchet), b)?;
+                self.queue_nudge(id, nudge)?;
                 self.emit_msg(id, u);
                 return Ok(Handled::Hold);
             }
@@ -76,6 +80,7 @@ impl AgentClient {
             AMessage::Eready(_) => self.on_eready(&mut rec, &mut ratchet, &mut b, &before)?,
         };
         self.save(store, rec, Some(ratchet), b)?;
+        self.queue_nudge(id, nudge)?;
         Ok(handled)
     }
 

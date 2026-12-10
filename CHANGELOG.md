@@ -86,6 +86,24 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 #### Fixed
 
+- **A connection whose messages all fail to decrypt mends itself.** A peer restored from an
+  older copy of its store (a browser tab that closed before its last save) sends with a
+  ratchet behind the one it already used: its friend fails every message with an earlier-message
+  error (`Allowed`) while the restored side decrypts its friend's messages and notices nothing.
+  simplex-chat leaves `Allowed` to a "fix connection" button, so a host (and any client without
+  that button) stayed broken for good. The engine now starts the re-sync itself on the second
+  failure in a row with nothing decrypted between (`ALLOWED_STRIKES`).
+- **A re-sync that does not complete is asked again.** A connection left in `Started` or
+  `Agreed` (a lost key, a peer that never answered) is offered new keys after 60 s, then after
+  a wait that doubles up to 30 minutes; one a restart left mid re-sync is watched again. The
+  engine used to wait for ever. `AgentPort::sync_state` reads a connection's state.
+- **Post-quantum comes back after a re-sync without the application's messages.** A new
+  ratchet turns the KEM on both ways only after several steps, while a re-sync exchanges one or
+  two ratchet messages; an application that sends nothing until post-quantum is back (Zaun,
+  both sides) could wait until it closed the connection. On a connection that has re-synced, a
+  message received while the KEM is not on both ways is answered with a content-free `EREADY`
+  (at most 8 until it is on). A peer without this change gets it back from ours; against such a
+  peer, a re-sync we start leaves only our receiving side without the KEM until its next message.
 - **A stale copy of a message no longer breaks the ratchet.** A connection keeps the hashes of
   the last 128 encrypted messages it decrypted (`encrypted_rcv_message_hashes`); a copy that
   arrives again after the ratchet moved on (a SEND a relay read late from a dropped connection,

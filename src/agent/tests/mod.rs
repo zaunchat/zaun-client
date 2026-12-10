@@ -23,6 +23,7 @@ mod restart;
 mod resubscribe;
 pub(crate) mod resync;
 mod resync_rules;
+mod rollback;
 mod rotation;
 mod rotation_events;
 mod rotation_give_up;

@@ -61,6 +61,8 @@ pub(crate) struct Conn {
     pub sub: SubState,
     /// When it was deleted while sends still waited: it goes once they are delivered.
     pub deleting: Option<i64>,
+    /// `EREADY`s sent to bring the KEM back after a re-sync (`resync/pq_nudge.rs`).
+    pub pq_nudges: u8,
 }
 
 impl Conn {
@@ -73,6 +75,7 @@ impl Conn {
             step: StepState::default(),
             sub: SubState::default(),
             deleting: None,
+            pq_nudges: 0,
         }
     }
 }

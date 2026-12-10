@@ -84,6 +84,8 @@ pub struct FakeAgent {
     pub waited: Vec<ConnId>,
     /// Connections whose ratchet negotiated no PQ KEM; the rest have it both ways.
     pub classical: Vec<ConnId>,
+    /// Ratchet-sync states the agent answers with; the rest are `Ok`.
+    pub sync: std::collections::BTreeMap<ConnId, crate::agent::resync::SyncState>,
     /// The last routing settings given.
     pub routing: Option<(ProxyMode, ProxyFallback)>,
     conns: i64,
@@ -306,6 +308,10 @@ impl AgentPort for FakeAgent {
 
     fn pq_on(&self, conn: &ConnId) -> bool {
         !self.classical.contains(conn)
+    }
+
+    fn sync_state(&self, conn: &ConnId) -> Option<crate::agent::resync::SyncState> {
+        Some(self.sync.get(conn).copied().unwrap_or_default())
     }
 
     fn ratchet_ad(&mut self, _: &mut Store, _: &ConnId) -> Result<Vec<u8>, AgentFailure> {

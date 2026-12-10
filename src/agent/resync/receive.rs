@@ -23,6 +23,12 @@ pub(crate) struct BeforeDecrypt {
 }
 
 impl BeforeDecrypt {
+    /// Whether the ratchet could send before this message (an `EREADY` to one that could not
+    /// is answered by `on_eready`).
+    pub(crate) const fn had_sending_chain(&self) -> bool {
+        self.had_sending_chain
+    }
+
     pub(crate) fn of(rec: &ConnRecord, ratchet: &Ratchet) -> Self {
         Self {
             had_sending_chain: ratchet.has_sending_chain(),

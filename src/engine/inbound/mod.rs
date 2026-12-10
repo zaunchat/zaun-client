@@ -11,8 +11,10 @@ mod message;
 mod net;
 mod peer_range;
 mod pq;
+pub(crate) mod self_repair;
 mod sync;
 mod x_msg;
 mod x_react;
 
 pub(crate) use message::asks_receipt;
+pub use self_repair::Repairs;
