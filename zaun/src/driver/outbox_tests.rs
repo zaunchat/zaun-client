@@ -53,6 +53,7 @@ fn states(d: &Driver) -> Vec<(u64, OutboxState)> {
 const SENDING: OutboxState = OutboxState::Sending {
     retry_at: None,
     error: None,
+    hold: None,
 };
 
 #[test]

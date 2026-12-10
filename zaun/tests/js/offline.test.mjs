@@ -49,6 +49,10 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
   // The outbox: nothing on its way, a post for a community this client is not in is refused at
   // once, and only a failed post can be retried or discarded.
   assert.deepEqual(client.outbox(), []);
+  // Rate limits: none in force, for every community or one; a bad id is refused.
+  assert.deepEqual(client.rateLimits(), []);
+  assert.deepEqual(client.rateLimits(stranger), []);
+  assert.throws(() => client.raw.rateLimits("nope"), (e) => e.code === "bad_argument");
   assert.throws(() => stranger.channel(CHANNEL).sendPending("hi"), code("unknown_community"));
   assert.throws(
     () => client.raw.sendPending(COMMUNITY, CHANNEL, { content: "x", attachments: ["A".repeat(22)] }),

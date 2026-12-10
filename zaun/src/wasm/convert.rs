@@ -198,5 +198,7 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
             json!({ "pending": pending, "community": community, "channel": channel,
                     "error": error }),
         ),
+        Event::RateLimited(hold) => ("rateLimited", json!(hold)),
+        Event::RateLimitCleared(hold) => ("rateLimitCleared", json!(hold)),
     }
 }

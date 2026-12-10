@@ -23,6 +23,7 @@ impl Driver {
         item.entry.state = OutboxState::Sending {
             retry_at: None,
             error: None,
+            hold: None,
         };
         let community = item.entry.community;
         self.outbox_save(community);

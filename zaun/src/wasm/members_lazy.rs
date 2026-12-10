@@ -200,6 +200,8 @@ where
     shared.ask(
         |reply| Request::Command {
             community,
+            kind,
+            channel: None,
             send: Box::new(move |s, now| s.send(&body, Some(community), None, now)),
             reply,
         },

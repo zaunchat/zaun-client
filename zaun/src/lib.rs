@@ -67,6 +67,7 @@ pub mod mention;
 #[cfg(not(target_arch = "wasm32"))]
 mod message_mentions;
 // presence: status, activities and their cache (§10.5).
+mod limits;
 mod named;
 #[cfg(not(target_arch = "wasm32"))]
 mod objects;
@@ -75,6 +76,7 @@ mod owner;
 mod perms;
 mod pins;
 pub mod presence;
+mod rate;
 // Bot registries: catalog, history and package checks for apps.
 pub mod registry;
 pub mod search;
@@ -136,6 +138,7 @@ pub use objects::{
 pub use outbox::{OutboxEntry, OutboxState};
 pub use owner::RecoveryStatus;
 pub use presence::Presence;
+pub use rate::{RateHold, RateReason};
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 pub use sync_stats::SyncStats;

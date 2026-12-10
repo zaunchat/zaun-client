@@ -257,6 +257,7 @@ fn perf_driver_event_burst() {
         voice: crate::voice::Routes::default(),
         stats: std::sync::Arc::default(),
         outbox: std::sync::Arc::default(),
+        rate: std::sync::Arc::default(),
     };
     shares.cache.lock().unwrap().insert(COMMUNITY, large());
     let cache = std::sync::Arc::clone(&shares.cache);

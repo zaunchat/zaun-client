@@ -198,4 +198,9 @@ pub enum Event {
         /// Why.
         error: String,
     },
+    /// A user action was refused for now by a rate limit or slowmode, or this client holds it
+    /// back so the host does not: it waits in the client and goes once the hold passes.
+    RateLimited(crate::rate::RateHold),
+    /// A hold told as [`Event::RateLimited`] passed: what it held goes now.
+    RateLimitCleared(crate::rate::RateHold),
 }

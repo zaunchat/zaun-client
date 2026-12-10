@@ -57,6 +57,8 @@ pub(crate) struct Driver {
     pub(crate) outbox: super::outbox::Outbox,
     /// The outbox as the client handle reads it.
     pub(crate) outbox_view: super::outbox::Shared,
+    /// Rate limits: holds, pacing and the commands waiting for them (driver/rate.rs).
+    pub(crate) rate: super::rate::Rate,
     clock: crate::sx::WallClock,
     last_save_ms: u64,
     /// presence: the wished presence and where it still has to go (driver/presence.rs).
@@ -79,6 +81,7 @@ pub(crate) struct Shares {
     pub(crate) voice: crate::voice::Routes,
     pub(crate) stats: crate::sync_stats::Shared,
     pub(crate) outbox: super::outbox::Shared,
+    pub(crate) rate: super::rate::View,
 }
 
 impl Driver {
@@ -95,6 +98,7 @@ impl Driver {
             voice,
             stats,
             outbox: outbox_view,
+            rate,
         } = shares;
         Self {
             sx,
@@ -114,6 +118,7 @@ impl Driver {
             moves: HashMap::new(),
             outbox: super::outbox::Outbox::default(),
             outbox_view,
+            rate: super::rate::Rate::new(rate),
             clock: crate::sx::WallClock::default(),
             last_save_ms: 0,
             presence_out: super::presence::PresenceOut::default(),
@@ -221,6 +226,9 @@ impl Driver {
                     }
                 }
                 self.offline = offline;
+                if !offline {
+                    self.rate_reconnected(None, now);
+                }
                 self.emit(Event::Offline(offline));
             }
             Wire::FileOffered {
@@ -297,6 +305,7 @@ impl Driver {
             crate::sync_stats::add(t, l.session.stats())
         });
         self.stats.sessions(total);
+        self.rate_tick(now);
         self.expire(now);
         self.expire_relays(now);
         self.pq_timeouts(now);

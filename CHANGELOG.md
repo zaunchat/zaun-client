@@ -157,6 +157,27 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   `Community::search_members`): members by the start of their name, found by the host.
 - Raw `communityInfo(id)` (the cache without `members` and `presences`), `members(id, ids)`
   (chosen members) and `presences(id)`: reads that do not copy every member.
+- **Smart rate limits.** A `RATE_LIMITED` or `SLOWMODE_ACTIVE` refusal becomes a hold, keyed
+  by community, scope, channel (channel scope and slowmode) and budget, until the host's
+  `retry_after_ms`; a command it covers is not sent but waits in the client and goes, in the
+  order asked, once it passes (the refused request itself is resent by the session with the
+  same `request_id`, so nothing is lost or sent twice). The welcome's new `limits.rate`
+  budgets are mirrored (GCRA, at 90 % of the burst, content budgets scaled by `scale_pct`), so
+  what the host would refuse waits instead of being sent; a host that advertises none is
+  learned from its refusals (one command per the wait it says, for a minute). A channel's
+  `slowmode_s` paces new messages there unless the member bypasses it. Background reading
+  (history, member and presence lists, sync, expression and attachment fetches) goes behind
+  user actions and leaves a quarter of the `commands` budget to them; what waited goes out
+  spread at random after a hold or a reconnect (user actions within 250 ms, reading after
+  0.5 to 3 s). A command that would wait more than 30 s is answered at once with the hold's
+  refusal (with `retry_after_ms` and `reason`) instead; outbox posts always wait. Works with
+  any host: the new `reason` (`duplicate`, `cooldown`, `overload`) is read from the error's
+  existing field, and older hosts are paced by `retry_after_ms` alone.
+- `rateLimited` / `rateLimitCleared` events with a `RateHold` (`community`, `channel`,
+  `scope`, `category`, `reason`, `until`, `command`, `pending`) for each user action held
+  (Rust `Event::RateLimited` / `RateLimitCleared`); `client.rateLimits(community?)` (Rust
+  `Client::rate_limits`) lists the holds in force; an outbox entry's `state.sending` gains
+  `hold` (its other fields unchanged).
 
 #### Changed
 
@@ -164,6 +185,9 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   post-quantum did not come back within a minute after a re-sync was removed (the member's only
   connection to the host); it is now kept, held as before, reported and repaired. A join or a
   move still closes.
+- Commands no longer go out while a rate limit the host gave holds them: they wait in the
+  client (see above) instead of being refused again. The raw client's `ZaunEvent` names
+  `messageSent` and `messageSendFailed`, which it already emitted.
 - **Reading a large community no longer copies every member.** `Community.data` copies
   `members` and `presences` only when they are read, `Member.data` copies that member alone,
   and an event forgets the copies of its own community only (a store write, `change`, none):

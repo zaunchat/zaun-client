@@ -3,13 +3,15 @@
 //! `request_id` and bytes; its answer settles it.
 
 use zaun_community_protocol::client::{Prepared, Response, SessionState};
-use zaun_community_protocol::command::message;
+use zaun_community_protocol::command::{Body, message};
 use zaun_community_protocol::envelope::ErrorBody;
 
 use super::outbox::Item;
+use super::rate_wait::Going;
 use super::run::Driver;
 use super::state::{PendingPost, Waiter};
 use crate::event::{Event, Message};
+use crate::limits::kind::Lane;
 use crate::outbox::{OutboxEntry, OutboxState};
 
 impl Driver {
@@ -31,6 +33,7 @@ impl Driver {
             state: OutboxState::Sending {
                 retry_at: None,
                 error: None,
+                hold: None,
             },
         };
         self.outbox.items.push(Item {
@@ -46,7 +49,8 @@ impl Driver {
     }
 
     /// Sends every post on its way whose community's session is ready and does not hold it
-    /// already, oldest first (a session resends what it holds itself).
+    /// already, oldest first (a session resends what it holds itself). A post a rate limit,
+    /// slowmode or this client's pacing holds back waits, its `hold` saying until when.
     pub(crate) fn outbox_flush(&mut self) {
         let now = self.now();
         for i in 0..self.outbox.items.len() {
@@ -54,14 +58,27 @@ impl Driver {
             if !matches!(item.entry.state, OutboxState::Sending { .. }) {
                 continue;
             }
-            let (pending, community, created) = (
-                item.entry.pending,
-                item.entry.community,
-                item.entry.created_at,
-            );
+            let e = &item.entry;
+            let (pending, community, channel, created) =
+                (e.pending, e.community, e.channel, e.created_at);
+            let mentions = crate::limits::kind::mention_cost(&e.mentions);
             let Some(prepared) = item.prepared() else {
                 continue;
             };
+            let id = prepared.request_id;
+            let Some(link) = self.links.values().find(|l| l.community == Some(community)) else {
+                continue;
+            };
+            if *link.session.state() != SessionState::Ready || link.session.is_pending(&id) {
+                continue;
+            }
+            let mut g = Going::new(community, Some(channel), message::Send::NAME, Lane::User);
+            g.pending = Some(pending);
+            g.mentions = mentions;
+            if let Some(h) = self.rate_wait(&g, now) {
+                self.outbox_hold(pending, Some(h));
+                continue;
+            }
             let Some(link) = self
                 .links
                 .values_mut()
@@ -69,12 +86,13 @@ impl Driver {
             else {
                 continue;
             };
-            let id = prepared.request_id;
-            if *link.session.state() != SessionState::Ready || link.session.is_pending(&id) {
-                continue;
-            }
             if link.session.send_prepared(&prepared, created, now).is_ok() {
                 link.waiters.insert(id, Waiter::Outbox(pending));
+                self.rate.channels.insert(id, channel);
+                if let Some(p) = self.rate.pacers.get_mut(&community) {
+                    p.take(g.cost(), now);
+                }
+                self.outbox_hold(pending, None);
             }
         }
     }
@@ -134,11 +152,16 @@ impl Driver {
         let Some(item) = self.outbox_item(pending) else {
             return;
         };
+        let hold = match &mut item.entry.state {
+            OutboxState::Sending { hold, .. } => hold.take(),
+            OutboxState::Failed { .. } => None,
+        };
         item.entry.state = OutboxState::Sending {
             retry_at: Some(retry_at),
             error: serde_json::to_value(error.code)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned)),
+            hold,
         };
         let community = item.entry.community;
         self.outbox_save(community);

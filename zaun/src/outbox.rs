@@ -41,12 +41,16 @@ pub struct OutboxEntry {
 pub enum OutboxState {
     /// On its way; sent again until the host answers. After a refusal for now (`RATE_LIMITED`,
     /// `BUSY`, `SLOWMODE_ACTIVE`) `error` names it and `retry_at` (ms since the epoch) says
-    /// when it goes again.
+    /// when it goes again. While a rate limit or slowmode holds it back (refused by the host,
+    /// or paced by this client so it is not), `hold` says which and until when.
     Sending {
         /// When it is sent again after a refusal for now.
         retry_at: Option<u64>,
         /// The code of that refusal.
         error: Option<String>,
+        /// The rate limit holding it back, if any.
+        #[serde(default)]
+        hold: Option<crate::rate::RateHold>,
     },
     /// The host refused it for good, or nobody answered for a day (after which the host may
     /// have forgotten it). It stays until the application retries it (as a new post) or

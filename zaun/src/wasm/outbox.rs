@@ -27,7 +27,7 @@ export interface OutboxEntry {
   stickers: string[];
   created_at: number;
   state:
-    | { state: "sending"; retry_at: number | null; error: string | null }
+    | { state: "sending"; retry_at: number | null; error: string | null; hold?: RateHold | null }
     | { state: "failed"; error: string };
 }
 /** What `sendPending` posts: text, or `{ content?, reply_to?, mentions?, sticker_ids? }` with

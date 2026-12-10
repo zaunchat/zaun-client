@@ -56,6 +56,8 @@ struct Inner {
     stats: crate::sync_stats::Shared,
     /// The outbox as the driver last published it.
     outbox: driver::OutboxView,
+    /// The rate limit holds as the driver last published them.
+    rate: driver::RateView,
 }
 
 impl Drop for Inner {
@@ -90,6 +92,7 @@ impl Client {
         let voice = crate::voice::Routes::default();
         let stats = crate::sync_stats::Shared::default();
         let outbox = driver::OutboxView::default();
+        let rate = driver::RateView::default();
         let (restored, wait_restored) = bounded(1);
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let handle = driver::spawn(
@@ -101,6 +104,7 @@ impl Client {
                 voice: Arc::clone(&voice),
                 stats: Arc::clone(&stats),
                 outbox: Arc::clone(&outbox),
+                rate: Arc::clone(&rate),
             },
             out,
             (rx, restored),
@@ -127,6 +131,7 @@ impl Client {
                 images: Mutex::default(),
                 stats,
                 outbox,
+                rate,
             }),
         })
     }
@@ -139,6 +144,24 @@ impl Client {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The rate limit holds in force now, of `community` or of every community: what the
+    /// host refused for now, slowmode, and this client's own pacing under the host's budgets.
+    /// User actions they hold wait in the client and go, in order, once each passes
+    /// ([`Event::RateLimited`](crate::Event::RateLimited) and `RateLimitCleared` say when).
+    #[must_use]
+    pub fn rate_limits(&self, community: Option<CommunityId>) -> Vec<crate::RateHold> {
+        let holds = self
+            .inner
+            .rate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        holds
+            .iter()
+            .filter(|h| community.is_none_or(|c| h.community == c))
+            .cloned()
+            .collect()
     }
 
     /// Sends failed post `pending` again, as a new post.
@@ -481,6 +504,8 @@ impl Client {
         let r: Response = self.ask(
             |reply| Request::Command {
                 community,
+                kind: B::NAME,
+                channel,
                 send,
                 reply,
             },
@@ -512,6 +537,8 @@ impl Client {
         let r: Response = self.ask(
             |reply| Request::Command {
                 community,
+                kind,
+                channel,
                 send,
                 reply,
             },

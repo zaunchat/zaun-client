@@ -82,6 +82,7 @@ impl Driver {
         }
         self.moves.remove(&community);
         self.outbox_forget(community);
+        self.rate_forget(community);
         if let Ok(mut cache) = self.cache.lock() {
             known |= cache.remove(&community).is_some();
         }

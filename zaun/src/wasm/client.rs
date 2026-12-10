@@ -30,7 +30,8 @@ const TYPES: &str = r#"
 export type ZaunEvent =
   | "ready" | "message" | "update" | "removed" | "moving" | "moved" | "moveRefused"
   | "disconnected" | "offline" | "online" | "warning" | "resync" | "change"
-  | "downloadProgress";
+  | "downloadProgress" | "messageSent" | "messageSendFailed" | "rateLimited"
+  | "rateLimitCleared";
 
 /** What a call rejects with: a lowercase `code` for a local failure (`timeout`, `closed`,
  * `bad_link`, `unknown_community`, `protocol`, …), or the host's own code (`FORBIDDEN`,
@@ -988,6 +989,8 @@ pub(super) fn named(
     shared.ask(
         |reply| Request::Command {
             community,
+            kind,
+            channel,
             send,
             reply,
         },
@@ -1035,6 +1038,7 @@ impl ZaunClient {
             voice: std::sync::Arc::clone(&routes),
             stats: crate::sync_stats::Shared::default(),
             outbox: crate::driver::OutboxView::default(),
+            rate: crate::driver::RateView::default(),
         };
         let port = Sx(sx.handle(), Rc::default());
         let store = Store::new(port.clone());

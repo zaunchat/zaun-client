@@ -49,7 +49,16 @@ impl Driver {
             return;
         };
         match serde_json::from_slice::<Vec<Item>>(&bytes) {
-            Ok(items) => self.outbox.items.extend(items),
+            // A hold was for the session it was saved in: the next one learns its own.
+            Ok(items) => self
+                .outbox
+                .items
+                .extend(items.into_iter().map(|mut i: Item| {
+                    if let OutboxState::Sending { hold, .. } = &mut i.entry.state {
+                        *hold = None;
+                    }
+                    i
+                })),
             Err(e) => self.emit(Event::Warning(format!("unreadable outbox: {e}"))),
         }
         self.outbox_publish();
@@ -76,7 +85,7 @@ impl Driver {
         self.outbox_publish();
     }
 
-    fn outbox_publish(&self) {
+    pub(crate) fn outbox_publish(&self) {
         let view = self.outbox.items.iter().map(|i| i.entry.clone()).collect();
         *self
             .outbox_view

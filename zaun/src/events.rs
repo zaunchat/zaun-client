@@ -331,6 +331,13 @@ pub enum Event {
         /// Why (the host refused, an upload failed, or the connection gave up).
         error: String,
     },
+    /// A user action was refused for now by a rate limit or slowmode, or this client holds it
+    /// back so the host does not refuse it: it waits in the client (an outbox post's state
+    /// says so too) and goes, in order, once the hold passes. Show "you can send again in …"
+    /// counting down to [`RateHold::until`](crate::RateHold::until).
+    RateLimited(crate::RateHold),
+    /// A hold told as [`Event::RateLimited`] passed: what it held goes now.
+    RateLimitCleared(crate::RateHold),
     /// Part of an attachment this client is downloading arrived (each change of its
     /// percentage): `received` of `total` bytes. The download still checks the whole file.
     DownloadProgress {
@@ -596,6 +603,8 @@ impl Client {
                 channel: community(c).channel(channel),
                 error,
             },
+            Inner::RateLimited(hold) => Event::RateLimited(hold),
+            Inner::RateLimitCleared(hold) => Event::RateLimitCleared(hold),
         }
     }
 

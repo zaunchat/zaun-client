@@ -7,6 +7,9 @@ import type {
   OutboxEntry,
   PendingPostBody,
   PresenceStatus,
+  RateHold,
+  RateReason,
+  RateScope,
   RawAttachmentReader,
   RawClient,
   SimplexClient,
@@ -23,6 +26,9 @@ export {
   OutboxEntry,
   PendingPostBody,
   PresenceStatus,
+  RateHold,
+  RateReason,
+  RateScope,
   RawAttachmentReader,
   RawClient,
   SimplexClient,
@@ -1549,6 +1555,14 @@ export interface ClientEvents {
    * verdict (the uploader only). Messages shown with it take it with
    * `message.applyAttachmentUpdate(update.data)`. */
   attachmentUpdate: [update: { community: Community; channel: Channel | null; data: AttachmentData }];
+  /** A user action was refused for now by a rate limit or slowmode, or this client holds it
+   * back so the host does not refuse it: it waits in the client (an outbox post's
+   * `state.hold` says so too) and goes, in order, once the hold passes. Show "you can send
+   * again in …" counting down to `hold.until`; keep the draft. Background reading (history,
+   * member lists, sync) waits quietly and is not reported. */
+  rateLimited: [hold: RateHold];
+  /** A hold reported by `rateLimited` passed: what it held goes now. */
+  rateLimitCleared: [hold: RateHold];
   /** Part of an attachment this client is downloading arrived: `received` of `total` bytes
    * (each change of its percentage). The file is still checked once whole. */
   downloadProgress: [progress: { community: Community; attachment: string; received: number; total: number }];
@@ -1577,6 +1591,10 @@ export class Client {
   setViewing(community: Community | string, channel: Channel | string | null): boolean;
   /** The posts on their way and the failed ones (`channel.sendPending`), oldest first. */
   outbox(): OutboxEntry[];
+  /** The rate limit holds in force now, of `community` (a `Community` or its id) or of every
+   * community: refusals for now, slowmode, and this client's own pacing under the host's
+   * advertised budgets (background ones included). */
+  rateLimits(community?: Community | string | null): RateHold[];
   /** Sends failed post `pending` again, as a new post. */
   retryPost(pending: number): Promise<void>;
   /** Drops failed post `pending` from the outbox. */

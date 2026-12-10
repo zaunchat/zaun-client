@@ -60,9 +60,12 @@ pub(crate) enum Request {
         recovery: SecretKey,
         reply: Sender<Result<CommunityId>>,
     },
-    /// Send a command in a community.
+    /// Send a command in a community: `kind` (its name) and `channel` (its envelope's) say
+    /// which rate limits it falls under before it is sent.
     Command {
         community: CommunityId,
+        kind: &'static str,
+        channel: Option<ChannelId>,
         send: SendFn,
         reply: Sender<Result<Response>>,
     },

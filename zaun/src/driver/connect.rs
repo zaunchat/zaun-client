@@ -95,27 +95,11 @@ impl Driver {
             }
             Request::Command {
                 community,
+                kind,
+                channel,
                 send,
                 reply,
-            } => {
-                let now = self.now();
-                let Some(link) = self
-                    .links
-                    .values_mut()
-                    .find(|l| l.community == Some(community))
-                else {
-                    let _ = reply.send(Err(Error::UnknownCommunity));
-                    return;
-                };
-                match send(&mut link.session, now) {
-                    Ok(id) => {
-                        link.waiters.insert(id, Waiter::User(reply));
-                    }
-                    Err(e) => {
-                        let _ = reply.send(Err(Error::Protocol(e.to_string())));
-                    }
-                }
-            }
+            } => self.command(community, kind, channel, send, reply),
             Request::Upload {
                 community,
                 id,
@@ -363,6 +347,7 @@ impl Driver {
         fail_waiters(link.waiters, || Error::Closed);
         if let Some(community) = link.community {
             self.outbox_closed(community);
+            self.rate_closed(community);
             crate::voice::end(&self.voice, community);
             self.emit(crate::event::Event::Disconnected(community));
         }

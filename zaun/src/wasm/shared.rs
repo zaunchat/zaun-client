@@ -259,6 +259,8 @@ impl Shared {
             .answer(
                 |reply| Request::Command {
                     community,
+                    kind: B::NAME,
+                    channel,
                     send,
                     reply,
                 },

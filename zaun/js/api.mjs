@@ -1842,6 +1842,8 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         this.#emit("channelResync", new Channel(c, channel));
       });
       for (const name of ["offline", "online", "warning"]) on(name, (v) => this.#emit(name, v));
+      // Rate limits: the hold as is (ids as strings), so the app can count down to `until`.
+      for (const name of ["rateLimited", "rateLimitCleared"]) on(name, (h) => this.#emit(name, h));
       // DM: dmCreate(channel, recipient), dmDelete(channel).
       dmEvents(on, this, { Channel, Member });
     }
@@ -1874,6 +1876,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     /** The posts on their way and the failed ones (`channel.sendPending`), oldest first. */
     outbox() {
       return this.#raw.outbox();
+    }
+    /** The rate limit holds in force now, of `community` (a `Community` or its id) or of
+     * every community. */
+    rateLimits(community = null) {
+      const c = community == null ? undefined : typeof community === "string" ? community : community.id;
+      return this.#raw.rateLimits(c);
     }
     /** Sends failed post `pending` again, as a new post. */
     retryPost(pending) {

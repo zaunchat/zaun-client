@@ -29,6 +29,8 @@ impl Client {
             let (reply, answer) = bounded(1);
             self.tell(Request::Command {
                 community,
+                kind: what,
+                channel: None,
                 send,
                 reply,
             })?;

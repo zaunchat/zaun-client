@@ -17,6 +17,7 @@ mod members_lazy;
 mod outbox;
 mod owner;
 mod presence;
+mod rate;
 mod reader;
 mod reader_open;
 mod registry;

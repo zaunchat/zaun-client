@@ -47,6 +47,7 @@ impl Driver {
             }
             ClientEvent::Response(r) => self.answered(friend, r),
             ClientEvent::GaveUp { request_id, kind } => {
+                self.rate_gave_up(&request_id);
                 if let Some(pending) = self.outbox_waiter(friend, &request_id) {
                     return self.outbox_fail(pending, "no answer from the host for a day".into());
                 }
@@ -71,13 +72,15 @@ impl Driver {
             }
             ClientEvent::Retrying {
                 request_id,
+                kind,
                 error,
                 retry_at_ms,
-                ..
             } => {
-                if let Some(pending) = self.outbox_pending(friend, &request_id) {
+                let pending = self.outbox_pending(friend, &request_id);
+                if let Some(pending) = pending {
                     self.outbox_retrying(pending, &error, retry_at_ms);
                 }
+                self.rate_refused(friend, &request_id, kind, &error, retry_at_ms, pending);
             }
             ClientEvent::Gap(_) => {}
             ClientEvent::ProtocolError(ProtocolError::UncorrelatedError(e)) => {
@@ -272,6 +275,7 @@ impl Driver {
     }
 
     fn answered(&mut self, friend: i64, r: Response) {
+        self.rate_answered(friend, &r);
         let Some(waiter) = self
             .links
             .get_mut(&friend)
@@ -521,6 +525,7 @@ impl Driver {
             c.set_host_voice(voice);
             c.expression_limits = expressions;
         }
+        self.rate_welcomed(friend);
     }
 
     /// Asks for the community, roles and channels parts; `Ready` follows the last page.
