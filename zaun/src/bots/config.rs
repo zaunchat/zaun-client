@@ -1,5 +1,6 @@
 //! A bot's settings (`bot.configure`, zaun:bot 0.2.0 `[config]`): the card declares them
-//! (`BotCard::config`), the owner sets their values, and secret values are never shown again.
+//! (`BotCard::config`), the owner or a bot manager sets their values, and secret values are never
+//! shown again.
 
 use std::collections::BTreeMap;
 
@@ -39,16 +40,17 @@ where
 }
 
 impl Community {
-    /// Owner only: sets (`Some`) or clears (`None`, back to the default) the values of the
-    /// settings `bot`'s manifest declares (its card's `config`), and answers every value the
-    /// owner has set, a secret one as `"••••"` ([`MASKED`](crate::protocol::command::bot::MASKED)).
-    /// The bot gets them at once. Keys are `[a-z][a-z0-9_]{0,63}`, values ≤ 4 KiB, ≤ 32 of
-    /// each.
+    /// `MANAGE_BOTS` (the owner always): sets (`Some`) or clears (`None`, back to the default) the
+    /// values of the settings `bot`'s manifest declares (its card's `config`), and answers every
+    /// value the owner has set, a secret one as `"••••"`
+    /// ([`MASKED`](crate::protocol::command::bot::MASKED)). The bot gets them at once. Keys are
+    /// `[a-z][a-z0-9_]{0,63}`, values ≤ 4 KiB, ≤ 32 of each.
     ///
     /// # Errors
-    /// A malformed key or value ([`Error::Protocol`](crate::Error::Protocol)), or the host
-    /// refused: `FORBIDDEN` (not the owner), `NOT_FOUND` (no such bot), `BAD_REQUEST` with
-    /// field `config.<key>` (a key the manifest does not declare). Needs zaun-host 0.4.0.
+    /// A malformed key or value ([`Error::Protocol`](crate::Error::Protocol)), or the host refused:
+    /// `FORBIDDEN` (no `MANAGE_BOTS`, or the bot is not below this member), `NOT_FOUND` (no such
+    /// bot), `BAD_REQUEST` with field `config.<key>` (a key the manifest does not declare). Needs
+    /// zaun-host 0.4.0.
     pub fn configure_bot<K, V>(
         &self,
         bot: BotId,
@@ -62,8 +64,8 @@ impl Community {
         Ok(done.values)
     }
 
-    /// Owner only: the values set for `bot`'s settings, a secret one as `"••••"`; a key
-    /// not here uses its card's `default`.
+    /// `MANAGE_BOTS` (the owner always): the values set for `bot`'s settings, a secret one as
+    /// `"••••"`; a key not here uses its card's `default`.
     ///
     /// # Errors
     /// As [`configure_bot`](Self::configure_bot).

@@ -105,6 +105,16 @@ test("a client with no relay reachable refuses bad calls and saves cleanly", asy
   assert.ok(mods.has(Permissions.Flags.KickMembers) && !mods.has(Permissions.Flags.ManageRoles));
   assert.deepEqual(mods.toArray(), ["KickMembers", "BanMembers"]);
   assert.ok(new Permissions(Permissions.Flags.Administrator).has(Permissions.Flags.ManageRoles));
+  assert.equal(Permissions.Flags.PinMessages, 1n << 29n);
+  assert.equal(Permissions.Flags.ManageBots, 1n << 30n);
+  // Administrator implies every bit but ManageBots, which only the owner gives (H6).
+  const admin = new Permissions(Permissions.Flags.Administrator);
+  assert.ok(admin.has(Permissions.Flags.PinMessages));
+  assert.ok(!admin.has(Permissions.Flags.ManageBots));
+  assert.ok(!admin.has([Permissions.Flags.ManageBots, Permissions.Flags.KickMembers]));
+  const both = new Permissions([Permissions.Flags.Administrator, Permissions.Flags.ManageBots]);
+  assert.ok(both.has([Permissions.Flags.ManageBots, Permissions.Flags.KickMembers]));
+  assert.deepEqual(new Permissions(Permissions.Flags.ManageBots).toArray(), ["ManageBots"]);
 
   // An owner's keys: none here for a community this client is not in.
   assert.deepEqual(stranger.recoveryStatus(), { held: false, exported_at: null });

@@ -27,7 +27,8 @@ impl Community {
             .unwrap_or_default()
     }
 
-    /// Asks the host for every bot's card (owners also get each bot's full request).
+    /// Asks the host for every bot's card (the owner and bot managers also get each bot's
+    /// full request).
     ///
     /// # Errors
     /// The host refused or did not answer.
@@ -44,8 +45,9 @@ impl Community {
         self.client.command(self.id, None, Target { bot_id: bot })
     }
 
-    /// Owner only: installs the `.zbot` package uploaded as `package` (an attachment not on
-    /// a message). `grants` absent: everything the manifest asks for, within the host's ceiling.
+    /// `MANAGE_BOTS` (the owner always): installs the `.zbot` package uploaded as `package` (an
+    /// attachment not on a message). `grants` absent: everything the manifest asks for, within the
+    /// host's ceiling.
     ///
     /// The package must be kept on the host: upload it with
     /// [`UploadOptions::keep`](crate::UploadOptions::keep) (`Channel::upload`); a relay-only
@@ -53,7 +55,8 @@ impl Community {
     /// catalog and history ([`install_bot_from`](Self::install_bot_from)).
     ///
     /// # Errors
-    /// The host refused (not the owner, a bad package, over the ceiling) or did not answer.
+    /// The host refused (no `MANAGE_BOTS`, a role position or grant this member may not give,
+    /// a bad package, over the ceiling) or did not answer.
     pub fn install_bot(
         &self,
         package: AttachmentId,
@@ -69,7 +72,7 @@ impl Community {
         self.client.command(self.id, None, body)
     }
 
-    /// Owner only: updates a bot to a newer package of the same publisher.
+    /// `MANAGE_BOTS` (the owner always): updates a bot to a newer package of the same publisher.
     ///
     /// # Errors
     /// As [`install_bot`](Self::install_bot).
@@ -85,7 +88,8 @@ impl Community {
         )
     }
 
-    /// Owner only: replaces a bot's grants (approves a waiting update when it covers it).
+    /// `MANAGE_BOTS` (the owner always): replaces a bot's grants (approves a waiting update when it
+    /// covers it).
     ///
     /// # Errors
     /// The host refused or did not answer.
@@ -103,7 +107,7 @@ impl Community {
         self.client.command(self.id, None, body)
     }
 
-    /// Owner only: starts a disabled bot.
+    /// `MANAGE_BOTS` (the owner always): starts a disabled bot.
     ///
     /// # Errors
     /// The host refused or did not answer.
@@ -111,7 +115,7 @@ impl Community {
         self.client.command(self.id, None, Enable { bot_id: bot })
     }
 
-    /// Owner only: stops a bot and hides its commands.
+    /// `MANAGE_BOTS` (the owner always): stops a bot and hides its commands.
     ///
     /// # Errors
     /// The host refused or did not answer.
@@ -119,7 +123,8 @@ impl Community {
         self.client.command(self.id, None, Disable { bot_id: bot })
     }
 
-    /// Owner only: removes a bot, its role and commands (and its data unless `keep_data`).
+    /// `MANAGE_BOTS` (the owner always): removes a bot, its role and commands (and its data unless
+    /// `keep_data`).
     ///
     /// # Errors
     /// The host refused or did not answer.
@@ -131,7 +136,8 @@ impl Community {
         self.client.command(self.id, None, body).map(|_| ())
     }
 
-    /// Owner only: marks `member` (a client connected over SimpleX) as an external bot.
+    /// `MANAGE_BOTS` (the owner always): marks `member` (a client connected over SimpleX) as an
+    /// external bot.
     ///
     /// # Errors
     /// The host refused or did not answer.
@@ -173,7 +179,7 @@ impl Member {
 }
 
 impl Role {
-    /// The bot whose managed role this is: only that bot holds it, and only the owner's
+    /// The bot whose managed role this is: only that bot holds it, and only `bot.grant`'s
     /// grants change it.
     #[must_use]
     pub fn managed_by(&self) -> Option<BotId> {

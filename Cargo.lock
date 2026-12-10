@@ -2874,7 +2874,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -3964,8 +3964,8 @@ dependencies = [
 
 [[package]]
 name = "zaun-bot-runtime"
-version = "0.8.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=7151d0f854a0bb7012644d0ba9d405afc7d82821#7151d0f854a0bb7012644d0ba9d405afc7d82821"
+version = "0.8.1"
+source = "git+https://github.com/zaunchat/zaun-community?rev=08a8514e8756c91571c45b46d897850ff7a4e8ac#08a8514e8756c91571c45b46d897850ff7a4e8ac"
 dependencies = [
  "crossbeam-channel",
  "rusqlite",
@@ -3996,15 +3996,15 @@ dependencies = [
  "zaun-community-engine",
  "zaun-community-protocol",
  "zaun-host",
- "zaun-registry 0.1.2 (git+https://github.com/zaunchat/zaun-registry?rev=4d71c1cb76004b9e12b0aa0948f90db23fa6c061)",
+ "zaun-registry 0.1.3 (git+https://github.com/zaunchat/zaun-registry?rev=bd3a449876539221210e1c2af8fb9b9a2cf97f40)",
  "zaun-registry-wasm",
  "zeroize",
 ]
 
 [[package]]
 name = "zaun-community-engine"
-version = "0.8.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=7151d0f854a0bb7012644d0ba9d405afc7d82821#7151d0f854a0bb7012644d0ba9d405afc7d82821"
+version = "0.8.1"
+source = "git+https://github.com/zaunchat/zaun-community?rev=08a8514e8756c91571c45b46d897850ff7a4e8ac#08a8514e8756c91571c45b46d897850ff7a4e8ac"
 dependencies = [
  "aho-corasick",
  "chacha20poly1305",
@@ -4023,8 +4023,8 @@ dependencies = [
 
 [[package]]
 name = "zaun-community-protocol"
-version = "0.8.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=7151d0f854a0bb7012644d0ba9d405afc7d82821#7151d0f854a0bb7012644d0ba9d405afc7d82821"
+version = "0.8.1"
+source = "git+https://github.com/zaunchat/zaun-community?rev=08a8514e8756c91571c45b46d897850ff7a4e8ac#08a8514e8756c91571c45b46d897850ff7a4e8ac"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -4044,13 +4044,15 @@ dependencies = [
 
 [[package]]
 name = "zaun-host"
-version = "0.8.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=7151d0f854a0bb7012644d0ba9d405afc7d82821#7151d0f854a0bb7012644d0ba9d405afc7d82821"
+version = "0.8.1"
+source = "git+https://github.com/zaunchat/zaun-community?rev=08a8514e8756c91571c45b46d897850ff7a4e8ac#08a8514e8756c91571c45b46d897850ff7a4e8ac"
 dependencies = [
  "argon2",
  "base64 0.23.1",
  "chacha20poly1305",
  "crossbeam-channel",
+ "ed25519-dalek",
+ "flate2",
  "getrandom 0.3.4",
  "hmac",
  "rusqlite",
@@ -4058,23 +4060,25 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "sha2 0.11.1",
  "simplex-client",
  "tempfile",
  "thiserror",
  "toml 0.9.12+spec-1.1.0",
+ "ureq",
  "url",
  "zaun-bot-runtime",
  "zaun-community-engine",
  "zaun-community-protocol",
- "zaun-registry 0.1.2 (git+https://github.com/zaunchat/zaun-registry?branch=main)",
+ "zaun-registry 0.1.3 (git+https://github.com/zaunchat/zaun-registry?branch=main)",
  "zaun-voice",
  "zeroize",
 ]
 
 [[package]]
 name = "zaun-registry"
-version = "0.1.2"
-source = "git+https://github.com/zaunchat/zaun-registry?branch=main#4d71c1cb76004b9e12b0aa0948f90db23fa6c061"
+version = "0.1.3"
+source = "git+https://github.com/zaunchat/zaun-registry?branch=main#bd3a449876539221210e1c2af8fb9b9a2cf97f40"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -4096,8 +4100,8 @@ dependencies = [
 
 [[package]]
 name = "zaun-registry"
-version = "0.1.2"
-source = "git+https://github.com/zaunchat/zaun-registry?rev=4d71c1cb76004b9e12b0aa0948f90db23fa6c061#4d71c1cb76004b9e12b0aa0948f90db23fa6c061"
+version = "0.1.3"
+source = "git+https://github.com/zaunchat/zaun-registry?rev=bd3a449876539221210e1c2af8fb9b9a2cf97f40#bd3a449876539221210e1c2af8fb9b9a2cf97f40"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -4118,8 +4122,8 @@ dependencies = [
 
 [[package]]
 name = "zaun-registry-wasm"
-version = "0.1.2"
-source = "git+https://github.com/zaunchat/zaun-registry?rev=4d71c1cb76004b9e12b0aa0948f90db23fa6c061#4d71c1cb76004b9e12b0aa0948f90db23fa6c061"
+version = "0.1.3"
+source = "git+https://github.com/zaunchat/zaun-registry?rev=bd3a449876539221210e1c2af8fb9b9a2cf97f40#bd3a449876539221210e1c2af8fb9b9a2cf97f40"
 dependencies = [
  "getrandom 0.3.4",
  "js-sys",
@@ -4127,13 +4131,13 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "zaun-community-protocol",
- "zaun-registry 0.1.2 (git+https://github.com/zaunchat/zaun-registry?rev=4d71c1cb76004b9e12b0aa0948f90db23fa6c061)",
+ "zaun-registry 0.1.3 (git+https://github.com/zaunchat/zaun-registry?rev=bd3a449876539221210e1c2af8fb9b9a2cf97f40)",
 ]
 
 [[package]]
 name = "zaun-voice"
-version = "0.8.0"
-source = "git+https://github.com/zaunchat/zaun-community?rev=7151d0f854a0bb7012644d0ba9d405afc7d82821#7151d0f854a0bb7012644d0ba9d405afc7d82821"
+version = "0.8.1"
+source = "git+https://github.com/zaunchat/zaun-community?rev=08a8514e8756c91571c45b46d897850ff7a4e8ac#08a8514e8756c91571c45b46d897850ff7a4e8ac"
 dependencies = [
  "crossbeam-channel",
  "rustls",

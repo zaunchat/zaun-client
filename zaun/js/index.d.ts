@@ -190,7 +190,7 @@ export type PermissionFlag =
   | "EmbedLinks" | "AddReactions" | "MentionEveryone" | "CreateThreads" | "ManageThreads"
   | "SendMessagesInThreads" | "BypassSlowmode" | "Connect" | "Speak" | "Stream" | "Video"
   | "MuteMembers" | "DeafenMembers" | "MoveMembers" | "ManageReports" | "ManageSafety"
-  | "UseApplicationCommands" | "KeepFiles";
+  | "UseApplicationCommands" | "KeepFiles" | "PinMessages" | "ManageBots";
 export type PermissionResolvable = bigint | string | Permissions | PermissionResolvable[];
 
 export class Permissions {
@@ -198,6 +198,7 @@ export class Permissions {
   static resolve(p: PermissionResolvable): bigint;
   constructor(bits?: PermissionResolvable);
   bitfield: bigint;
+  /** Every bit of `flag` set; `Administrator` counts as all but `ManageBots` (owner-granted). */
   has(flag: PermissionResolvable): boolean;
   toArray(): PermissionFlag[];
 }
@@ -420,13 +421,13 @@ export class Community {
   readonly bots: Collection<string, BotCard>;
   fetchBots(): Promise<BotCard[]>;
   bot(botId: string): Promise<BotCard>;
-  /** Owner only: installs the `.zbot` uploaded as attachment `pkg`, uploaded kept
+  /** ManageBots (the owner always): installs the `.zbot` uploaded as attachment `pkg`, uploaded kept
    * (`raw.upload(…, { keep: true })`): a relay-only package is refused (`CONFLICT`). */
   /** presence: every member not offline. */
   readonly presences: Array<Presence & { member: Member }>;
   /** Sets this member's custom status here; no text and no emoji clears it. */
   setStatusText(text: string | null, options?: { emoji?: string; expiresAt?: Date | number }): Promise<any>;
-  /** Owner only: installs the `.zbot` uploaded as attachment `pkg`, with the registry `source`
+  /** ManageBots (the owner always): installs the `.zbot` uploaded as attachment `pkg`, with the registry `source`
    * it was verified against, if any. */
   installBot(pkg: string, options?: { grants?: { permissions?: string; capabilities?: BotCapabilities }; rolePosition?: number; source?: InstallSource }): Promise<BotCard>;
   updateBot(botId: string, pkg: string, options?: { source?: InstallSource }): Promise<BotCard>;
@@ -434,15 +435,15 @@ export class Community {
   enableBot(botId: string): Promise<BotCard>;
   disableBot(botId: string): Promise<BotCard>;
   removeBot(botId: string, options?: { keepData?: boolean }): Promise<void>;
-  /** Owner only: sets or clears (`null`: back to the card's `default`) the values of the
+  /** ManageBots (the owner always): sets or clears (`null`: back to the card's `default`) the values of the
    * settings a bot declares (`BotCard.config`); resolves with every value the owner has set,
    * a secret one as `"••••"` (write-only). Rejects with `FORBIDDEN` (not the owner),
    * `NOT_FOUND`, or `BAD_REQUEST` for a key the bot does not declare. zaun-host 0.4.0. */
   configureBot(bot: BotCard | string, values: Record<string, string | null>): Promise<Record<string, string>>;
-  /** Owner only: the values set for a bot's settings (secrets as `"••••"`); a key not
+  /** ManageBots (the owner always): the values set for a bot's settings (secrets as `"••••"`); a key not
    * there uses its card's `default`. */
   botConfig(bot: BotCard | string): Promise<Record<string, string>>;
-  /** Owner only: marks a member connected over SimpleX as an external bot. */
+  /** ManageBots (the owner always): marks a member connected over SimpleX as an external bot. */
   registerBot(member: Member | string, name?: string): Promise<BotCard>;
   /** As a bot: replaces this bot's commands. */
   setCommands(commands: (CommandBuilder | ApplicationCommandData)[]): Promise<ApplicationCommandData[]>;

@@ -80,10 +80,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     ManageNicknames: 14, ApproveMembers: 15, SendMessages: 16, ReadMessageHistory: 17,
     ManageMessages: 18, AttachFiles: 19, EmbedLinks: 20, AddReactions: 21, MentionEveryone: 22,
     CreateThreads: 23, ManageThreads: 24, SendMessagesInThreads: 25, BypassSlowmode: 26,
-    UseApplicationCommands: 27, KeepFiles: 28, PinMessages: 29,
+    UseApplicationCommands: 27, KeepFiles: 28, PinMessages: 29, ManageBots: 30,
     Connect: 32, Speak: 33, Stream: 34, Video: 35, MuteMembers: 36, DeafenMembers: 37,
     MoveMembers: 38, ManageReports: 48, ManageSafety: 49,
   };
+  /** Bits `Administrator` does not imply: only the owner grants them (permissions.md H6). */
+  const OWNER_GRANTED = 1n << 30n;
   /** Permission bits as a bigint: `Permissions.Flags.KickMembers | …`. */
   class Permissions {
     static Flags = Object.fromEntries(Object.entries(FLAGS).map(([k, b]) => [k, 1n << BigInt(b)]));
@@ -97,11 +99,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     constructor(bits) {
       this.bitfield = Permissions.resolve(bits ?? 0n);
     }
-    /** Whether every bit of `flag` is set (Administrator counts as all). */
+    /** Whether every bit of `flag` is set. Administrator counts as all but ManageBots, which
+     * only the owner gives and which an administrator holds only when a role gives it. */
     has(flag) {
       const f = Permissions.resolve(flag);
+      if ((this.bitfield & f) === f) return true;
       const admin = Permissions.Flags.Administrator;
-      return (this.bitfield & f) === f || (this.bitfield & admin) === admin;
+      return (this.bitfield & admin) === admin && (f & OWNER_GRANTED & ~this.bitfield) === 0n;
     }
     toArray() {
       return Object.entries(Permissions.Flags)
@@ -453,7 +457,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get permissions() {
       return new Permissions(this.data?.permissions ?? "0");
     }
-    /** The bot whose managed role this is (only the owner's grants change it). */
+    /** The bot whose managed role this is (only `bot.grant` changes it). */
     get managedBy() {
       return this.data?.managed_by ?? null;
     }
@@ -1358,7 +1362,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       for (const [id, b] of Object.entries(this.data?.bots ?? {})) out.set(id, b);
       return out;
     }
-    /** Every bot's card from the host (owners also get each one's full request). */
+    /** Every bot's card from the host (the owner and bot managers also get each one's full request). */
     async fetchBots() {
       return (await this._command("bot.list", {})).bots;
     }
@@ -1383,7 +1387,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         expires_at: expiresAt instanceof Date ? expiresAt.getTime() : (expiresAt ?? undefined),
       });
     }
-    /** Owner only: installs the `.zbot` uploaded as attachment `pkg`; `grants`: `{ permissions?,
+    /** ManageBots (the owner always): installs the `.zbot` uploaded as attachment `pkg`; `grants`: `{ permissions?,
      * capabilities? }`, absent for everything the manifest asks within the host's ceiling.
      * `source`: `{ catalog, signature, history? }`, the registry it was verified against
      * (`catalog` and `history` are attachment ids of the uploaded files), so the host can
@@ -1395,11 +1399,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         package: pkg, grants, role_position: rolePosition, source: sourceOf(source),
       });
     }
-    /** Owner only: a newer package of the same publisher, with its registry `source` if any. */
+    /** ManageBots (the owner always): a newer package of the same publisher, with its registry `source` if any. */
     updateBot(botId, pkg, { source } = {}) {
       return this._command("bot.update", { bot_id: botId, package: pkg, source: sourceOf(source) });
     }
-    /** Owner only: replaces a bot's grants (approves a waiting update when it covers it). */
+    /** ManageBots (the owner always): replaces a bot's grants (approves a waiting update when it covers it). */
     grantBot(botId, { permissions, capabilities } = {}) {
       const bits = permissions == null ? undefined : Permissions.resolve(permissions).toString();
       return this._command("bot.grant", { bot_id: botId, permissions: bits, capabilities });
@@ -1410,11 +1414,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     disableBot(botId) {
       return this._command("bot.disable", { bot_id: botId });
     }
-    /** Owner only: removes a bot, its role and commands, and its data unless `keepData`. */
+    /** ManageBots (the owner always): removes a bot, its role and commands, and its data unless `keepData`. */
     async removeBot(botId, { keepData = false } = {}) {
       await this._command("bot.remove", { bot_id: botId, delete_data: !keepData });
     }
-    /** Owner only: sets or clears (`null`, back to the default) the values of settings bot
+    /** ManageBots (the owner always): sets or clears (`null`, back to the default) the values of settings bot
      * `bot` (a card or its id) declares in its card's `config`; resolves with every value
      * the owner has set, a secret one as `"••••"`. */
     async configureBot(bot, values = {}) {
@@ -1429,12 +1433,12 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       if (unset.length) body.unset = unset;
       return (await this._command("bot.configure", body)).values;
     }
-    /** Owner only: the values set for a bot's settings (secrets as `"••••"`); a key not
+    /** ManageBots (the owner always): the values set for a bot's settings (secrets as `"••••"`); a key not
      * there uses its card's `default`. */
     botConfig(bot) {
       return this.configureBot(bot);
     }
-    /** Owner only: marks `member` (connected over SimpleX) as an external bot. */
+    /** ManageBots (the owner always): marks `member` (connected over SimpleX) as an external bot. */
     registerBot(member, name) {
       const id = typeof member === "string" ? member : member.id;
       return this._command("bot.register", { member_id: id, name });

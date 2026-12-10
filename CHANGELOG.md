@@ -84,6 +84,27 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.12.2)
+
+Built on zaun-community `main` at 08a8514 and zaun-registry bd3a449.
+
+#### Added
+
+- **Manage Bots** (`Permissions.Flags.ManageBots`, bit 30; Rust
+  `Permissions::MANAGE_BOTS`): a role permission only the community owner grants. With it a
+  member installs, updates, grants, configures, enables, disables and removes bots below it,
+  within what it may give; the owner alone grants the sensitive capabilities
+  (`message_content`, `review`, `dms`, `voice`, `network`, `local_network`) and reads bot logs.
+  Hosts before the zaun-community release that carries it keep bot management owner-only.
+- `PinMessages` (bit 29) is named in the TypeScript `PermissionFlag` type; the runtime already
+  had it.
+
+#### Changed
+
+- **`Administrator` no longer implies Manage Bots**, in the Rust resolver and in JS
+  `Permissions.has`: an administrator holds it only when one of its roles (or `@everyone`)
+  does.
+
 ### zaun-client 0.12.2 (zaun-v0.12.2, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.12.1)
 
 0.12.2 is a small stable release that changes how the JavaScript/WebAssembly packages are built and trims their size. It works with zaun-host 0.8.0 or later.
