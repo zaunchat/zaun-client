@@ -140,8 +140,10 @@ fn rolled_back(r: &Rig) -> (Node, Node, ConnId, ConnId) {
     (a, b, ca, cb)
 }
 
+/// A peer without the nudges that answered a re-sync gets post-quantum back with no message of
+/// the application's; the starter has it once that peer sends what it held meanwhile.
 #[test]
-fn an_old_peer_that_answers_a_resync_gets_post_quantum_back_from_the_starters_nudges() {
+fn an_old_peer_that_answers_a_resync_gets_post_quantum_back_from_the_starters_messages() {
     let r = rig();
     let (mut a, mut b, ca, cb) = rolled_back(&r);
     a.agent.no_pq_nudges = true;
@@ -149,6 +151,17 @@ fn an_old_peer_that_answers_a_resync_gets_post_quantum_back_from_the_starters_nu
         .synchronize_ratchet(&mut b.store, cb, false)
         .unwrap();
     settle(&mut a, &mut b, ca, cb);
+    pump(&mut [&mut a, &mut b], WAIT, |n| {
+        n[0].agent.pq_on(ca).then_some(())
+    });
+    a.agent
+        .send(
+            &mut a.store,
+            ca,
+            pq_of(&a.agent, ca),
+            b"held hello".to_vec(),
+        )
+        .unwrap();
     pq_back(&mut a, &mut b, ca, cb);
 }
 

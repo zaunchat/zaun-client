@@ -4,7 +4,7 @@
 //! re-syncs the ratchet on its own and the two talk again.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use simplex_client::agent::testing::{Dir, FakeSmp};
 use simplex_client::{Client, Event};
@@ -39,11 +39,11 @@ fn say(from: &Client, to: &Client, text: &str) {
     );
 }
 
-/// Whether `c` heard a message whose text starts with `prefix` within `wait`.
+/// Whether `c` heard a message whose text starts with `prefix`, waiting about `wait`.
 fn heard(c: &Client, prefix: &str, wait: Duration) -> bool {
-    let end = Instant::now() + wait;
-    while let Some(left) = end.checked_duration_since(Instant::now()) {
-        if let Ok(Event::Message(m)) = c.next_event(left)
+    let step = Duration::from_millis(25);
+    for _ in 0..wait.as_millis() / step.as_millis() {
+        if let Ok(Event::Message(m)) = c.next_event(step)
             && !m.mine()
             && m.text().starts_with(prefix)
         {
@@ -97,16 +97,13 @@ fn a_peer_restored_from_an_older_store_and_its_friend_resync_and_talk_again() {
     }
     assert!(to_bob, "bob hears alice again");
     assert!(to_alice, "alice hears bob again");
-    let end = Instant::now() + Duration::from_secs(10);
+    // Post-quantum both ways again, within about ten seconds.
+    let mut waits = 0;
     while !(friend(&alice).info().pq && friend(&bob).info().pq) {
-        assert!(
-            Instant::now() < end,
-            "post-quantum both ways again: alice {} bob {}",
-            friend(&alice).info().pq,
-            friend(&bob).info().pq
-        );
-        let _ = alice.next_event(Duration::from_millis(50));
-        let _ = bob.next_event(Duration::from_millis(50));
+        waits += 1;
+        assert!(waits < 200, "post-quantum both ways again");
+        let _ = alice.next_event(Duration::from_millis(25));
+        let _ = bob.next_event(Duration::from_millis(25));
     }
     alice.close();
     bob.close();
