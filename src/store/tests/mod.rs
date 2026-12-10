@@ -8,6 +8,7 @@ mod disk;
 mod group;
 mod items;
 mod kdf;
+mod perf;
 #[cfg(feature = "native")]
 mod pragmas;
 mod reopen;
