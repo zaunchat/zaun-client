@@ -171,7 +171,6 @@ impl AgentClient {
 
     /// The network changed: every SMP connection dials again now (`reconnectAllServers`).
     pub fn reconnect_all(&self) {
-        #[cfg(feature = "native")]
         self.servers.reconnect_all();
     }
 

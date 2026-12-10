@@ -13,6 +13,7 @@ mod pool;
 mod pool_hello;
 mod pool_lifetime;
 mod pool_rig;
+mod pool_wake;
 mod proxy_codec;
 mod proxy_pkey;
 mod proxy_reflect;

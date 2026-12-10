@@ -31,6 +31,14 @@ impl Servers {
         }
     }
 
+    /// The network changed: every relay is dialled again now.
+    pub(crate) fn reconnect_all(&self) {
+        let now = self.clock.now_ms();
+        if let Ok(mut pool) = self.pool.try_borrow_mut() {
+            pool.reconnect_now(now);
+        }
+    }
+
     pub(crate) fn close_all(&mut self) {
         if let Ok(mut pool) = self.pool.try_borrow_mut() {
             pool.close_all();

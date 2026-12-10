@@ -13,6 +13,7 @@ use crate::smp::flow::Request;
 use super::dial::send_all;
 use super::pipe::{Dialer, PipeId, PipeInput};
 use super::slot::Slot;
+use super::why::Why;
 
 /// The Worker allows this many tunnels open at once per address.
 pub const MAX_PIPES: usize = 8;
@@ -91,6 +92,27 @@ impl TunnelPool {
 
     pub fn close_all(&mut self) {
         self.retain(|_| false);
+    }
+
+    /// The network changed (back online, a page shown again after a while): every link is
+    /// dropped (it may be dead without having said so) and every relay dialled again now, and
+    /// the back-offs start over, as `SmpConnection::reconnect_now` does natively.
+    pub fn reconnect_now(&mut self, now: u64) {
+        let keys: Vec<SmpServer> = self.slots.keys().cloned().collect();
+        for key in &keys {
+            let Some(slot) = self.slots.get_mut(key) else {
+                continue;
+            };
+            let mut out = Vec::new();
+            slot.end(Why::Failed(SmpError::Closed), now, &mut out);
+            slot.backoff.reset();
+            slot.retry_at = now;
+            let server = Arc::clone(&slot.server);
+            send_all(&self.events, &server, out);
+        }
+        for key in &keys {
+            self.dial(key, now);
+        }
     }
 
     /// What pipe `id` reported. News of a pipe the pool has replaced is ignored.
