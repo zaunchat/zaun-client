@@ -13,9 +13,9 @@ use crate::engine::requests::sized;
 use crate::limits::ROLE_TO_SEND;
 
 use super::invite::PQ;
+use super::pack::{Packed, pack};
 use super::size::encode_sized;
-use crate::chat::batch::encode_json_batch;
-use crate::limits::{MAX_BATCH_ELEMENT_COUNT, MAX_ENCODED_MSG_LENGTH_PQ};
+use crate::limits::MAX_ENCODED_MSG_LENGTH_PQ;
 
 impl<A: AgentPort> Engine<A> {
     /// The chat's timer goes with it, so the fallback an official app shows goes when the
@@ -103,86 +103,5 @@ impl<A: AgentPort> Engine<A> {
             self.agent_send(&f.conn, f.pq, body)?;
         }
         Ok(())
-    }
-}
-
-/// One item's body: its JSON, or the compressed body of one too large to share a message.
-enum Packed {
-    Plain(Vec<u8>),
-    Alone(Vec<u8>),
-}
-
-/// The SimpleX message bodies for `items`, in order: runs of plain JSON as `[a,b]` batches
-/// within the limits (one element goes bare), each compressed body alone.
-fn pack(items: Vec<Packed>) -> Result<Vec<Vec<u8>>> {
-    let mut out = Vec::new();
-    let mut run: Vec<Vec<u8>> = Vec::new();
-    // `[`, `]` and a comma before every element but the first.
-    let mut run_len = 2;
-    for item in items {
-        match item {
-            Packed::Plain(json) => {
-                let full = run.len() == MAX_BATCH_ELEMENT_COUNT
-                    || run_len + json.len() + usize::from(!run.is_empty())
-                        > MAX_ENCODED_MSG_LENGTH_PQ;
-                if full && !run.is_empty() {
-                    out.push(encode_json_batch(&std::mem::take(&mut run))?);
-                    run_len = 2;
-                }
-                run_len += json.len() + usize::from(!run.is_empty());
-                run.push(json);
-            }
-            Packed::Alone(body) => {
-                if !run.is_empty() {
-                    out.push(encode_json_batch(&std::mem::take(&mut run))?);
-                    run_len = 2;
-                }
-                out.push(body);
-            }
-        }
-    }
-    if !run.is_empty() {
-        out.push(encode_json_batch(&run)?);
-    }
-    Ok(out)
-}
-
-#[cfg(test)]
-mod pack_tests {
-    use super::*;
-
-    fn plain(n: usize) -> Packed {
-        Packed::Plain(vec![b'x'; n])
-    }
-
-    #[test]
-    fn small_items_share_a_message_and_large_ones_do_not() {
-        let out = pack(vec![plain(10), plain(20), plain(30)]).unwrap();
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].len(), 2 + 10 + 20 + 30 + 2);
-        assert_eq!(out[0][0], b'[');
-
-        let big = MAX_ENCODED_MSG_LENGTH_PQ - 10;
-        let out = pack(vec![plain(big), plain(20), plain(30)]).unwrap();
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].len(), big, "one element goes bare");
-        assert!(out.iter().all(|b| b.len() <= MAX_ENCODED_MSG_LENGTH_PQ));
-
-        let exact = MAX_ENCODED_MSG_LENGTH_PQ - 2;
-        assert_eq!(pack(vec![plain(exact)]).unwrap()[0].len(), exact);
-    }
-
-    #[test]
-    fn a_compressed_item_goes_alone_in_order() {
-        let out = pack(vec![plain(5), Packed::Alone(vec![b'X'; 7]), plain(6)]).unwrap();
-        assert_eq!(out, vec![vec![b'x'; 5], vec![b'X'; 7], vec![b'x'; 6]]);
-    }
-
-    #[test]
-    fn a_batch_holds_at_most_255_elements() {
-        let items = (0..300).map(|_| plain(1)).collect();
-        let out = pack(items).unwrap();
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].iter().filter(|b| **b == b'x').count(), 255);
     }
 }

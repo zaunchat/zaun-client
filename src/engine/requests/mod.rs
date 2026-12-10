@@ -12,6 +12,7 @@ mod invite;
 mod kind;
 mod live;
 mod local;
+mod pack;
 mod picture;
 mod profile;
 mod react;
