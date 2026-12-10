@@ -61,6 +61,7 @@ mod event;
 mod events;
 pub mod expressions;
 pub mod files;
+pub mod lazy;
 pub mod mention;
 #[cfg(not(target_arch = "wasm32"))]
 mod message_mentions;

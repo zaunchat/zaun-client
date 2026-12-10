@@ -22,6 +22,8 @@ mod fingerprint;
 #[cfg(not(target_arch = "wasm32"))]
 mod members;
 #[cfg(not(target_arch = "wasm32"))]
+mod members_lazy;
+#[cfg(not(target_arch = "wasm32"))]
 mod messages;
 mod moves;
 #[cfg(not(target_arch = "wasm32"))]

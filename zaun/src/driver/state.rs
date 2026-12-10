@@ -288,8 +288,9 @@ pub(crate) enum Waiter {
     Snapshot(SnapshotPart),
     /// `command.list` or `bot.list`, after the snapshot.
     Apps(super::apps::AppsPart),
-    /// presence: `presence.list`, asked for once the community is ready.
-    Presences,
+    /// presence: a `presence.list` page, asked for once the community is ready; `true` for
+    /// the first, which replaces the presences the cache held.
+    Presences(bool),
     /// `migration.reauth` at a community's new host.
     Reauth(CommunityId),
     /// `community.descriptor.publish` of a hand-off.

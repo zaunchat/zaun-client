@@ -89,6 +89,12 @@ impl CommunityData {
         self.presences = list.into_iter().map(|p| (p.member_id, p)).collect();
     }
 
+    /// A further `presence.list` page: its members' presences, besides those held.
+    pub(crate) fn add_presences(&mut self, list: Vec<PresenceSignal>) {
+        self.presences
+            .extend(list.into_iter().map(|p| (p.member_id, p)));
+    }
+
     /// `member`'s presence (offline when the cache has none).
     #[must_use]
     pub fn presence_of(&self, member: MemberId) -> Presence {

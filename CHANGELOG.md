@@ -101,26 +101,32 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
-### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.12.2)
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.13.0)
 
-Built on zaun-community `main` at 08a8514 and zaun-registry bd3a449.
+Built on zaun-community `main` at 08a8514 and zaun-registry bd3a449. The new calls need
+zaun-host 0.11.0's `members.lazy`; with an older host everything works as before.
 
 #### Added
 
-- **Manage Bots** (`Permissions.Flags.ManageBots`, bit 30; Rust
-  `Permissions::MANAGE_BOTS`): a role permission only the community owner grants. With it a
-  member installs, updates, grants, configures, enables, disables and removes bots below it,
-  within what it may give; the owner alone grants the sensitive capabilities
-  (`message_content`, `review`, `dms`, `voice`, `network`, `local_network`) and reads bot logs.
-  Hosts before the zaun-community release that carries it keep bot management owner-only.
-- `PinMessages` (bit 29) is named in the TypeScript `PermissionFlag` type; the runtime already
-  had it.
+- **Members of a large community without loading them all** (`members.lazy`, offered in every
+  hello). Once a community is ready the client pages `presence.list` 200 at a time with the
+  listed members' objects, so the members online have names without `fetchMembers`; older
+  hosts answer the whole list as before. `memberCount` and `onlineCount` (Rust
+  `Community::member_count`, cache `member_count` / `online_count`) say how many there are.
+- `community.members.fetchById(ids)` (raw `fetchMembersById`, Rust
+  `Community::fetch_members_by_id`): the members of `ids` the cache lacks, 100 per
+  `member.get_many`; for the authors and mentions on screen.
+- `community.members.search(query, { limit })` (raw `searchMembers`, Rust
+  `Community::search_members`): members by the start of their name, found by the host.
+- Raw `communityInfo(id)` (the cache without `members` and `presences`), `members(id, ids)`
+  (chosen members) and `presences(id)`: reads that do not copy every member.
 
 #### Changed
 
-- **`Administrator` no longer implies Manage Bots**, in the Rust resolver and in JS
-  `Permissions.has`: an administrator holds it only when one of its roles (or `@everyone`)
-  does.
+- **Reading a large community no longer copies every member.** `Community.data` copies
+  `members` and `presences` only when they are read, `Member.data` copies that member alone,
+  and an event forgets the copies of its own community only (a store write, `change`, none):
+  before, every event made the next read serialize the whole community, members included.
 
 ### zaun-client 0.13.0 (zaun-v0.13.0, 2026-12-10: the `zaun` crate and its JS package, since zaun-v0.12.2)
 

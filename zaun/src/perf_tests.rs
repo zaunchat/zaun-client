@@ -332,3 +332,35 @@ fn perf_driver_event_burst() {
     drop(driver);
     client.close();
 }
+
+#[test]
+#[ignore = "a timing, not a check: run with --ignored --nocapture"]
+fn perf_copies_for_js_whole_and_without_members() {
+    // What `raw.community(id)` serializes on every read after an event, against
+    // `raw.communityInfo(id)` and `raw.members(id, [one])` (the JS side's JSON.parse comes on
+    // top of each, in proportion to the text).
+    let mut c = large();
+    for n in MEMBERS..MEMBERS * 2 {
+        let m: Member = serde_json::from_value(member_json(n)).unwrap();
+        c.members.insert(m.member_id, m);
+    }
+    let n = 20;
+    let whole = serde_json::to_string(&serde_json::to_value(&c).unwrap()).unwrap();
+    time("whole community (20 000 members) to JSON", n, |_| {
+        serde_json::to_string(&serde_json::to_value(&c).unwrap()).unwrap()
+    });
+    let members = std::mem::take(&mut c.members);
+    let info = serde_json::to_string(&serde_json::to_value(&c).unwrap()).unwrap();
+    time("community without members to JSON", n, |_| {
+        serde_json::to_string(&serde_json::to_value(&c).unwrap()).unwrap()
+    });
+    c.members = members;
+    time("one member to JSON", 1_000, |i| {
+        serde_json::to_string(&c.members[&member_id(i)]).unwrap()
+    });
+    eprintln!(
+        "PERF text: whole {} KiB, without members {} KiB",
+        whole.len() / 1024,
+        info.len() / 1024
+    );
+}

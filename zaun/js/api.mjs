@@ -498,9 +498,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       this.id = id;
     }
     get data() {
-      return this.community.data?.members?.[this.id] ?? null;
+      return this.community.client._member(this.community.id, this.id);
     }
-    /** Whether the cache has this member (fetch the members for everyone). */
+    /** Whether the cache has this member (`community.members.fetchById` loads it). */
     get partial() {
       return this.data === null;
     }
@@ -515,7 +515,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     /** presence: `{ status, activity }` as everyone sees it (`offline` when unknown). */
     get presence() {
-      const p = this.community.data?.presences?.[this.id];
+      const p = this.community.client._presences(this.community.id)?.[this.id];
       return { status: p?.status?.t ?? "offline", activity: p?.activity ?? null };
     }
     /** Their custom status text, if set. */
@@ -1162,15 +1162,37 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     /** Loads every member into the cache and answers them all. */
     async fetch() {
       await call(this.community.client.raw.fetchMembers(this.community.id));
-      this.community.client._fresh();
+      this.community.client._fresh(this.community.id);
       return this.community.members;
+    }
+    /** Loads the members of `ids` (ids or `Member`s) the cache does not hold, 100 per request
+     * (zaun-host 0.11.0's `member.get_many`; an older host rejects with
+     * `UNSUPPORTED_COMMAND`): the authors and mentions on screen, without loading everyone.
+     * Resolves with the members it loaded. */
+    async fetchById(ids) {
+      const want = [...ids].map((m) => (typeof m === "string" ? m : m.id));
+      const got = await call(this.community.client.raw.fetchMembersById(this.community.id, want));
+      this.community.client._fresh(this.community.id);
+      return this.#of(got);
+    }
+    /** The members whose display name starts with `query` (ignoring case), at most `limit`
+     * (1–200), as the host finds them; they go into the cache too. */
+    async search(query, { limit = 25 } = {}) {
+      const got = await call(this.community.client.raw.searchMembers(this.community.id, query, limit));
+      this.community.client._fresh(this.community.id);
+      return this.#of(got);
+    }
+    #of(ids) {
+      const out = new MemberManager(this.community);
+      for (const id of ids) out.set(id, new Member(this.community, id));
+      return out;
     }
     /** The members who joined after `since` (ms since the epoch, or a Date), oldest first:
      * who came in a raid. */
     async fetchJoinedAfter(since) {
       const ms = since instanceof Date ? since.getTime() : Number(since);
       const ids = await call(this.community.client.raw.fetchMembersJoinedAfter(this.community.id, ms));
-      this.community.client._fresh();
+      this.community.client._fresh(this.community.id);
       const out = new MemberManager(this.community);
       for (const id of ids) out.set(id, new Member(this.community, id));
       return out;
@@ -1230,9 +1252,10 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       super(client);
       this.id = id;
     }
-    /** The cache as plain data. */
+    /** The cache as plain data. `members` and `presences` are copied only when read: in a
+     * large community they are most of it. */
     get data() {
-      return this.client._snapshot(this.id);
+      return this.client._info(this.id);
     }
     get name() {
       return this.data?.name ?? "";
@@ -1242,6 +1265,15 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     get isOwner() {
       return this.data?.is_owner ?? false;
+    }
+    /** Admitted members, bots included, as the host last said (zaun-host 0.11.0); `null`
+     * before, or from an older host. */
+    get memberCount() {
+      return this.client._info(this.id)?.member_count ?? null;
+    }
+    /** Members not offline, as the host last said (zaun-host 0.11.0); `null` before. */
+    get onlineCount() {
+      return this.client._info(this.id)?.online_count ?? null;
     }
     /** The host's voice `ice_policy` (`"relay"`, `"all"`, `"direct"`) from its welcome: ask the
      * user with `voiceConsentText` before the first join. `null` while the host's welcome
@@ -1372,7 +1404,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     }
     /** presence: every member not offline, with what they are doing. */
     get presences() {
-      const all = this.data?.presences ?? {};
+      const all = this.client._presences(this.id) ?? {};
       return Object.values(all).map((p) => ({
         member: new Member(this, p.member_id),
         status: p.status?.t ?? "offline",
@@ -1740,6 +1772,9 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     #raw;
     #handlers = new Map();
     #snapshots = new Map();
+    #infos = new Map();
+    #members = new Map();
+    #presences = new Map();
 
     /**
      * Starts a client: `key` (the store's passphrase), `name`, `relays`, `tunnel` (in a
@@ -1753,8 +1788,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
 
     constructor(rawClient) {
       this.#raw = rawClient;
+      // An event changes the cache of its own community only; `change` (the store was
+      // written) changes no cache.
       const on = (name, f) => rawClient.on(name, (v) => {
-        this._fresh();
+        if (typeof v?.community === "string") this._fresh(v.community);
+        else if (name !== "change") this._fresh();
         f(v);
       });
       on("ready", ({ community }) => this.#emit("ready", this.community(community)));
@@ -2079,13 +2117,48 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       }
     }
 
-    /** Forgets the cache copies, after anything that may have changed them. */
-    _fresh() {
-      this.#snapshots.clear();
+    /** Forgets the cache copies of community `id` (of every community without one), after
+     * anything that may have changed them. */
+    _fresh(id) {
+      for (const memo of [this.#snapshots, this.#infos, this.#members, this.#presences]) {
+        if (id === undefined) memo.clear();
+        else memo.delete(id);
+      }
     }
     _snapshot(id) {
       if (!this.#snapshots.has(id)) this.#snapshots.set(id, this.#raw.community(id));
       return this.#snapshots.get(id);
+    }
+    /** The community without its members and presences: cheap to copy in a large one. */
+    _info(id) {
+      if (!this.#raw.communityInfo) return this._snapshot(id);
+      if (!this.#infos.has(id)) {
+        const info = this.#raw.communityInfo(id);
+        if (info) {
+          Object.defineProperty(info, "members", { enumerable: true, get: () => this._snapshot(id)?.members ?? {} });
+          Object.defineProperty(info, "presences", { enumerable: true, get: () => this._presences(id) ?? {} });
+        }
+        this.#infos.set(id, info);
+      }
+      return this.#infos.get(id);
+    }
+    /** One member's data, copied alone (not with every other member). */
+    _member(id, member) {
+      if (!this.#raw.members) return this._snapshot(id)?.members?.[member] ?? null;
+      let held = this.#members.get(id);
+      if (!held) this.#members.set(id, (held = new Map()));
+      if (!held.has(member)) held.set(member, this.#raw.members(id, [member])[member] ?? null);
+      return held.get(member);
+    }
+    /** The presences by member id. */
+    _presences(id) {
+      if (!this.#raw.presences) return this._snapshot(id)?.presences;
+      if (!this.#presences.has(id)) {
+        const by = {};
+        for (const p of this.#raw.presences(id) ?? []) by[p.member_id] = p;
+        this.#presences.set(id, by);
+      }
+      return this.#presences.get(id);
     }
   }
 

@@ -184,6 +184,34 @@ impl Community {
         Ok(self.members())
     }
 
+    /// Loads the members of `ids` the cache does not hold yet (`member.get_many`, zaun-host
+    /// 0.11.0): the authors and mentions on screen, without loading everyone. Returns those
+    /// it loaded.
+    ///
+    /// # Errors
+    /// The host refused (an older host: `UNSUPPORTED_COMMAND`) or did not answer.
+    pub fn fetch_members_by_id(&self, ids: &[MemberId]) -> Result<Vec<Member>> {
+        let loaded = self.client.fetch_members_by_id(self.id, ids)?;
+        Ok(loaded.into_iter().map(|m| self.member(m)).collect())
+    }
+
+    /// The members whose display name starts with `query` (ignoring case), at most `limit`,
+    /// as the host finds them, loaded into the cache.
+    ///
+    /// # Errors
+    /// The host refused or did not answer.
+    pub fn search_members(&self, query: &str, limit: u32) -> Result<Vec<Member>> {
+        let ids = self.client.search_members(self.id, query, limit)?;
+        Ok(ids.into_iter().map(|m| self.member(m)).collect())
+    }
+
+    /// How many members the community has (admitted, bots included), as the host last said
+    /// (zaun-host 0.11.0); `None` before, or from an older host.
+    #[must_use]
+    pub fn member_count(&self) -> Option<u32> {
+        self.read(|c| c.member_count).flatten()
+    }
+
     /// Makes a channel of `kind` named `name`.
     ///
     /// # Errors

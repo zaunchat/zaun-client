@@ -63,6 +63,13 @@ pub struct CommunityData {
     /// Presence: every member not offline, as others see them (`presence.list`, then each
     /// `signal.presence`); see [`CommunityData::presence_of`].
     pub presences: BTreeMap<MemberId, zaun_community_protocol::event::PresenceSignal>,
+    /// Admitted members, from the host's last `presence.list` (zaun-host 0.11.0 and later);
+    /// `None` before one, or from an older host. A client loads every member when there are
+    /// few, and only those it shows when there are many.
+    pub member_count: Option<u32>,
+    /// Members not offline, from the same answer; `presences` holds them once every page
+    /// came.
+    pub online_count: Option<u32>,
     /// Unread: events of a channel the host reported above this client's cursor
     /// (`channel.activity` digests and early mentions, specification §10.5), per channel. A
     /// channel with none has no entry, and an entry leaves with its channel.
@@ -124,6 +131,8 @@ impl CommunityData {
             typing: BTreeMap::new(),
             typing_seq: BTreeMap::new(),
             presences: BTreeMap::new(),
+            member_count: None,
+            online_count: None,
             unread: BTreeMap::new(),
             voice_mesh_max: None,
             voice_policy: None,

@@ -18,14 +18,17 @@ pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig
 }
 
 /// Every session's configuration: this client's text budget and the capabilities it offers in
-/// `session.hello` (the protocol's, plus `embeds`), then `config`'s changes.
+/// `session.hello` (the protocol's, plus `embeds` and `members.lazy`), then `config`'s changes.
 pub(super) fn session_config(
     host: ExpectedHost,
     config: impl FnOnce(&mut SessionConfig),
 ) -> SessionConfig {
     let mut c = SessionConfig::new(host, None);
     c.text_budget = TEXT_BUDGET;
-    for cap in crate::embed::CAPABILITIES {
+    for cap in crate::embed::CAPABILITIES
+        .iter()
+        .chain([&crate::lazy::CAPABILITY])
+    {
         if !c.capabilities.iter().any(|have| have == cap) {
             c.capabilities.push((*cap).to_owned());
         }
@@ -421,7 +424,7 @@ pub(crate) fn fail_waiters(
             }
             Waiter::Snapshot(_)
             | Waiter::Apps(_)
-            | Waiter::Presences
+            | Waiter::Presences(_)
             | Waiter::Reauth(_)
             | Waiter::Outbox(_) => {}
         }
@@ -435,8 +438,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_hello_offers_embeds_beside_the_protocols_own_capabilities() {
+    fn the_hello_offers_embeds_and_lazy_members_beside_the_protocols_own_capabilities() {
         let c = session_config(ExpectedHost::Id(HostId::from_bytes([7; 32])), |_| {});
-        assert_eq!(c.capabilities, ["frag", "embeds"]);
+        assert_eq!(c.capabilities, ["frag", "embeds", "members.lazy"]);
     }
 }

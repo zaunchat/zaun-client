@@ -8,12 +8,13 @@ use std::collections::{HashMap, HashSet};
 
 use zaun_community_protocol::client::Response;
 use zaun_community_protocol::command::object::Activity;
-use zaun_community_protocol::command::presence;
 use zaun_community_protocol::command::signal::{Presence, PresenceStatus};
+use zaun_community_protocol::ids::MemberId;
 
 use super::run::Driver;
 use super::state::Waiter;
 use crate::event::Event;
+use crate::lazy;
 
 /// The host's presence window (§10.5).
 const WINDOW_MS: u64 = 3_000;
@@ -89,33 +90,63 @@ impl Driver {
         }
     }
 
-    /// A community became ready: ask who is online. The wish went (or waits) since the
-    /// welcome.
+    /// A community became ready: ask who is online, a page at a time with the members listed
+    /// when the host has `members.lazy` (the whole list in one answer otherwise). The wish
+    /// went (or waits) since the welcome.
     pub(crate) fn request_presences(&mut self, friend: i64) {
+        self.ask_presences(friend, None);
         let now = self.now();
-        if let Some(link) = self.links.get_mut(&friend)
-            && let Some(community) = link.community
-            && let Ok(id) = link
-                .session
-                .send(&presence::List {}, Some(community), None, now)
-        {
-            link.waiters.insert(id, Waiter::Presences);
-        }
         self.flush_presence(now);
     }
 
-    /// The `presence.list` answer: replaces the community's presences.
-    pub(crate) fn presences_page(&mut self, friend: i64, r: &Response) {
+    fn ask_presences(&mut self, friend: i64, after: Option<MemberId>) {
+        let now = self.now();
+        let Some(link) = self.links.get_mut(&friend) else {
+            return;
+        };
+        let Some(community) = link.community else {
+            return;
+        };
+        let lazy = self
+            .cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&community).map(|d| d.supports(lazy::CAPABILITY)))
+            .unwrap_or(false);
+        let body = lazy::PresencePage::of(after, lazy);
+        if let Ok(id) = link.session.send(&body, Some(community), None, now) {
+            link.waiters.insert(id, Waiter::Presences(after.is_none()));
+        }
+    }
+
+    /// A `presence.list` page: the first replaces the community's presences, later ones add
+    /// to them; the members it carries go into the cache. Asks for the next page, if any.
+    pub(crate) fn presences_page(&mut self, friend: i64, first: bool, r: &Response) {
         let Some(community) = self.links.get(&friend).and_then(|l| l.community) else {
             return;
         };
-        let Ok(list) = r.decode::<presence::List>() else {
+        let Ok(page) = r.decode::<lazy::PresencePage>() else {
             return;
         };
         if let Ok(mut cache) = self.cache.lock()
             && let Some(c) = cache.get_mut(&community)
         {
-            c.set_presences(list.presences);
+            if first {
+                c.set_presences(Vec::new());
+            }
+            c.add_presences(page.presences);
+            for m in page.members {
+                c.members.insert(m.member_id, m);
+            }
+            if page.count.is_some() {
+                c.online_count = page.count;
+            }
+            if page.member_count.is_some() {
+                c.member_count = page.member_count;
+            }
+        }
+        if let Some(next) = page.next {
+            self.ask_presences(friend, Some(next));
         }
         self.emit(Event::Presences(community));
     }

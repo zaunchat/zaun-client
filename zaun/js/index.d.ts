@@ -357,6 +357,11 @@ export class Community {
   readonly name: string;
   readonly description: string | null;
   readonly isOwner: boolean;
+  /** Admitted members, bots included, as the host last said (zaun-host 0.11.0); `null`
+   * before, or from an older host. */
+  readonly memberCount: number | null;
+  /** Members not offline, as the host last said (zaun-host 0.11.0); `null` before. */
+  readonly onlineCount: number | null;
   /** The host's voice `ice_policy` from its welcome: ask with `voiceConsentText` before the
    * first join. `null` while the welcome named no voice (not yet, or voice is off there). */
   readonly voicePolicy: IcePolicy | null;
@@ -379,10 +384,17 @@ export class Community {
      * who came in a raid. A lockdown's `restrict_expensive` spares `BAN_MEMBERS` and
      * `MANAGE_SAFETY` holders. */
     fetchJoinedAfter(since: number | Date): Promise<Collection<string, Member>>;
+    /** Loads the members of `ids` the cache does not hold, 100 per request (zaun-host
+     * 0.11.0's `member.get_many`; an older host rejects with `UNSUPPORTED_COMMAND`): the
+     * authors and mentions on screen, without loading everyone. */
+    fetchById(ids: Iterable<Member | string>): Promise<Collection<string, Member>>;
+    /** The members whose display name starts with `query` (ignoring case), at most `limit`
+     * (1–200, default 25), as the host finds them; they go into the cache too. */
+    search(query: string, options?: { limit?: number }): Promise<Collection<string, Member>>;
     /** Bans up to 100 members at once, each checked on its own (`BAN_MEMBERS`). */
     ban(members: Iterable<Member | string>, options?: { reason?: string | null; deleteMessagesSeconds?: number; revokeInvites?: boolean }): Promise<BanResult>;
   };
-  /** The cache as plain data. */
+  /** The cache as plain data; `members` and `presences` are copied only when read. */
   readonly data: any;
   channel(id: string): Channel;
   member(id: string): Member;
