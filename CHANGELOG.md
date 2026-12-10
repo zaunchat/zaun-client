@@ -15,7 +15,7 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 - **`Client::reconnect()` (`Request::Reconnect`)**: the network changed, so every relay
   connection is dropped and dialled again now, and a back-off (which grows to 180 s) ends at
   once; queues are subscribed again as after any reconnect (upstream `reconnectAllServers`).
-  Native only; in WebAssembly it does nothing yet.
+  In WebAssembly through `request({ t: "reconnect" })`.
 
 - **`Request::ReleaseUpload { name }`** forgets an upload made with `UploadFile` without
   taking it off the file servers. A ready one is told as `Event::Upload` with the new
@@ -62,6 +62,19 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 #### Changed
 
+- **A friend's application data takes fewer messages** (`SendDataBatch`): a run of items
+  that does not fit one message plain now goes as one compressed `X` body when that fits
+  (up to 64 KiB of JSON per message, simplex-chat's `compressedBatchMsgBody_`), and plain as
+  before when it does not compress. Each message costs a relay round trip to send and one
+  to take, so a large frame in parts or a burst of frames arrives sooner: a zaun-host's
+  50-message history page (two 13 KB parts) went from two messages to one, and from 196 to
+  109 ms over a 50 ms relay round trip. Small batches are unchanged.
+- **Relay connections acknowledge at once** (`TCP_QUICKACK` on Linux and Android, asked for
+  again after every block read and written). A relay writes each answer without
+  `TCP_NODELAY`, so a delayed ACK here held its next small answer (a message delivered
+  right after an `OK`) for up to 40 ms.
+- **`Client::reconnect()` works in WebAssembly too**: every tunnelled relay is dropped and
+  dialled again now, and its back-off starts over.
 - **Reconnect waits are spread** at random over the upper half of their back-off, so the
   clients of a relay that comes back do not all dial it in the same moment.
 - **A file's progress reaches 100% only once its last chunk is on the servers**, not when
