@@ -16,13 +16,15 @@ use super::transport::{Closer, Connector, Established, Reader, Wire, Writer};
 
 pub struct TlsConnector;
 
-struct Rd(TlsReader<TcpStream>);
-struct Wr(TlsWriter<TcpStream>);
+struct Rd(TlsReader<TcpStream>, QuickAck);
+struct Wr(TlsWriter<TcpStream>, QuickAck);
 struct SocketCloser(TcpStream);
 
 impl Reader for Rd {
     fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
-        io::Read::read_exact(&mut self.0, buf)
+        let read = io::Read::read_exact(&mut self.0, buf);
+        self.1.again();
+        read
     }
 
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
@@ -32,7 +34,11 @@ impl Reader for Rd {
 
 impl Writer for Wr {
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-        io::Write::write_all(&mut self.0, buf)
+        let written = io::Write::write_all(&mut self.0, buf);
+        // Writing soon after reading makes the kernel delay its ACKs again (it expects to
+        // carry them on the next write), so quick ACKs are asked for after writes too.
+        self.1.again();
+        written
     }
 }
 
@@ -40,6 +46,34 @@ impl Closer for SocketCloser {
     fn close(&self) {
         let _ = self.0.shutdown(Shutdown::Both); // already closed is the goal
     }
+}
+
+/// Acknowledges what the relay sends at once instead of up to 40 ms later (Linux).
+///
+/// A relay writes each answer as it is ready without `TCP_NODELAY`, so a small answer waits
+/// until the relay's previous segment is acknowledged: with a delayed ACK here, a message
+/// delivered right after another answer (an ACK's `OK`, a SEND's) waits for the delay. The
+/// kernel leaves quick-ACK mode on its own, so it is asked for again after every block read and
+/// written.
+struct QuickAck(Option<TcpStream>);
+
+impl QuickAck {
+    fn new(sock: &TcpStream) -> Self {
+        let quick = Self(sock.try_clone().ok());
+        quick.again();
+        quick
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn again(&self) {
+        if let Some(sock) = &self.0 {
+            // Only a latency hint: a socket that refuses it acknowledges as before.
+            let _ = socket2::SockRef::from(sock).set_tcp_quickack(true);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn again(&self) {}
 }
 
 fn io_err(e: impl std::fmt::Display) -> SmpError {
@@ -94,10 +128,11 @@ fn handshake(
         key_hash: server.key_hash.clone(),
         now: (cfg.wall_clock)(),
     };
+    let (quick_rd, quick_wr) = (QuickAck::new(&sock), QuickAck::new(&sock));
     let tls = TlsStream::connect_pinned(sock, &["smp/1"], pin).map_err(tls_failure)?;
     let (tls_unique, peer_chain) = (*tls.tls_unique(), tls.peer_cert_chain().to_vec());
     let (r, w) = tls.split();
-    let (mut rd, mut wr) = (Rd(r), Wr(w));
+    let (mut rd, mut wr) = (Rd(r, quick_rd), Wr(w, quick_wr));
     let facts = TlsFacts {
         tls_unique: &tls_unique,
         peer_chain: &peer_chain,
@@ -110,4 +145,25 @@ fn handshake(
     };
     let session = client_handshake(&mut rd, &mut wr, &facts, &server.key_hash, &hs)?;
     Ok((rd, wr, session))
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[test]
+    fn relay_sockets_acknowledge_at_once_and_ask_again_after_reads() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let sock = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _peer = listener.accept().unwrap();
+        let quick = QuickAck::new(&sock);
+        assert!(socket2::SockRef::from(&sock).tcp_quickack().unwrap());
+        socket2::SockRef::from(&sock)
+            .set_tcp_quickack(false)
+            .unwrap();
+        quick.again();
+        assert!(socket2::SockRef::from(&sock).tcp_quickack().unwrap());
+    }
 }

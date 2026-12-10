@@ -20,7 +20,7 @@ crate-type = ["rlib"]
 [features]
 default = ["native"]
 # Threads, TCP, SQLite and the engine: everything a running client needs.
-native = ["dep:rusqlite", "dep:zstd"]
+native = ["dep:rusqlite", "dep:zstd", "dep:socket2"]
 # The client in a browser, Node.js or Bun: randomness from `crypto.getRandomValues`, time from
 # `Date.now`, relays through a WebSocket tunnel, and the `wasm` module's JS bindings.
 # The in-memory SMP server and agent test doubles (`agent::testing`) and
@@ -69,6 +69,11 @@ unicode-properties = { version = "0.1.5", default-features = false, features = [
 wasm-bindgen = { version = "=0.2.130", optional = true }
 js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", optional = true, features = ["BinaryType", "CloseEvent", "Event", "MessageEvent", "WebSocket"] }
+
+# `TCP_QUICKACK` on relay connections (`smp/tls_connector.rs`): a relay holds a small answer
+# until its last one is acknowledged, so a delayed ACK here delays the next message.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+socket2 = { version = "0.6.5", features = ["all"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
