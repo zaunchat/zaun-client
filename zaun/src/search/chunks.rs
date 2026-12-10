@@ -29,8 +29,8 @@ pub fn split(input: &str) -> Vec<((usize, usize), String)> {
     out
 }
 
-/// A `has:` word (lowercase): Zaun's kinds, Discord's synonyms, and Discord's kinds Zaun has
-/// no counterpart for.
+/// A `has:` word (lowercase): Zaun's kinds, their common synonyms, and kinds the syntax names
+/// that Zaun has no counterpart for.
 pub fn has_kind(word: &str) -> Result<HasKind, ValueError> {
     Ok(match word {
         "link" => HasKind::Link,

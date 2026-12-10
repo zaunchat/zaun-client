@@ -46,7 +46,7 @@ pub fn render(text: &str, community: &CommunityData) -> Vec<Piece> {
         .collect()
 }
 
-/// The most emoji a message may hold and still be shown large (as Discord does).
+/// The most emoji a message may hold and still be shown large.
 pub const JUMBO_MAX: usize = 27;
 
 /// Whether `text` is only emoji (custom ones the community has, and Unicode ones) and

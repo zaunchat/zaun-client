@@ -45,7 +45,7 @@ pub enum ResolveError {
         /// Where.
         span: (usize, usize),
     },
-    /// Valid in Discord, not in Zaun: `pinned:` (no pins), `has:poll`, `authorType:webhook`.
+    /// Valid in the syntax, not in Zaun: `pinned:` (no pins), `has:poll`, `authorType:webhook`.
     #[error("{key}:{raw} is not supported")]
     Unsupported {
         /// The key.

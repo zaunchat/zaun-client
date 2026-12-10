@@ -1,5 +1,5 @@
-//! Communities, channels, members, roles and messages as objects that act for themselves, in
-//! the spirit of discord.js: `message.reply("pong")`, `channel.send("hi")`, `member.kick(…)`,
+//! Communities, channels, members, roles and messages as objects that act for themselves:
+//! `message.reply("pong")`, `channel.send("hi")`, `member.kick(…)`,
 //! `channel.join()`. Each is a cheap handle (the [`Client`] and ids); what it reports comes
 //! from the cache when asked, so a handle kept for later sees later changes.
 

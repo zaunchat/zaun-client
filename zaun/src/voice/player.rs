@@ -1,6 +1,6 @@
-//! Playing audio into voice sessions, in the shape of discord.js's `@discordjs/voice`: an
-//! [`AudioPlayer`] plays [`AudioResource`]s, and every [`VoiceSession`] subscribed to it sends
-//! what it plays. One player can feed sessions in several communities at once.
+//! Playing audio into voice sessions: an [`AudioPlayer`] plays [`AudioResource`]s, and every
+//! [`VoiceSession`] subscribed to it sends what it plays. One player can feed sessions in
+//! several communities at once.
 //!
 //! ```no_run
 //! # use zaun_client::{AudioPlayer, AudioPlayerEvent, AudioResource, Community};
@@ -351,9 +351,9 @@ impl AudioResource {
         Self::spawn(&FfmpegInput::Pcm, &options, Some(Box::new(reader)))
     }
 
-    /// Any audio file: an Ogg Opus file is sent as it is (no ffmpeg, no quality lost, like
-    /// discord.js's `demuxProbe`), anything else goes through ffmpeg. `options` apply only
-    /// when ffmpeg runs; a volume or seek asks for it even for Ogg Opus.
+    /// Any audio file: an Ogg Opus file is sent as it is (no ffmpeg, no quality lost),
+    /// anything else goes through ffmpeg. `options` apply only when ffmpeg runs; a volume or
+    /// seek asks for it even for Ogg Opus.
     ///
     /// # Errors
     /// As [`ogg_file`](Self::ogg_file) and [`ffmpeg_file`](Self::ffmpeg_file).

@@ -73,7 +73,7 @@ export function searchBody(parsed, data, extra = {}) {
         body.before = min(body.before, midnight(v.date, 1));
         break;
       default:
-        // `pinned:` parses (Discord has it) but Zaun has no pins.
+        // `pinned:` parses but Zaun has no pins.
         throw refused(t, "is not supported");
     }
   }

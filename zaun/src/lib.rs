@@ -3,7 +3,7 @@
 //! [`Client`] runs one SimpleX client and keeps a post-quantum connection per community to the
 //! community's host (`zaun-host`). It verifies the host, registers a member key, and keeps a
 //! local cache of each community (channels, roles, members) up to date from the host's events.
-//! In the spirit of discord.js, what it reports are objects that act for themselves:
+//! What it reports are objects that act for themselves:
 //! [`Community`], [`Channel`], [`Message`], [`Member`], [`Role`], [`Attachment`].
 //! [`Client::command`] sends any command the objects do not wrap.
 //!
@@ -26,11 +26,11 @@
 //! # Ok::<(), zaun_client::Error>(())
 //! ```
 //!
-//! Messages carry rich embeds as discord.js's do: build one with [`EmbedBuilder`] and post it
+//! Messages carry rich embeds: build one with [`EmbedBuilder`] and post it
 //! with [`MessageOptions`]. Its pictures are files uploaded as the message's attachments, never
 //! remote URLs, so no reader's client fetches anything from a third party.
 //!
-//! Voice channels join like discord.js's: `channel.join()?` gives a [`VoiceSession`], and an
+//! Voice channels join with `channel.join()?`, which gives a [`VoiceSession`], and an
 //! [`AudioPlayer`] subscribed to it plays files for a music bot.
 //!
 //! The host is the authority: the cache and [`Member::can`] are a local view that lets an

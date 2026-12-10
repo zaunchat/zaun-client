@@ -1,4 +1,4 @@
-//! What a post or an edit says: discord.js's `MessageCreateOptions` and `MessageEditOptions`.
+//! What a post or an edit says: its text, embeds, files and mentions.
 
 use std::path::PathBuf;
 

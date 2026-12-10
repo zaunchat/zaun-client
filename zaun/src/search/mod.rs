@@ -1,4 +1,4 @@
-//! Discord-style message search (specification §8.5 `message.search`): a typed
+//! Message search (specification §8.5 `message.search`): a typed
 //! [`SearchQuery`], a parser for the search bar's syntax ([`parse`]: `from:` `mentions:`
 //! `has:` `before:` `after:` `during:` `in:` `pinned:` `authorType:` and free text) that keeps
 //! where each filter sits for chips and autocomplete, and the resolution of names and days

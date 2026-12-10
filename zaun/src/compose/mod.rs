@@ -1,4 +1,4 @@
-//! Posts and edits with embeds and files, in the style of discord.js's message options.
+//! Posts and edits with embeds and files, as message options.
 
 mod edit;
 mod edit_mentions;

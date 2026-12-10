@@ -1,5 +1,5 @@
 // Builders for bot messages, modals and commands (specification §8.14), named as in
-// discord.js and the zaun-bot SDKs. Each `toJSON()` gives the wire object; anything that takes
+// the zaun-bot SDKs. Each `toJSON()` gives the wire object; anything that takes
 // a component or command also takes a builder.
 
 export const ComponentType = {

@@ -1,4 +1,4 @@
-//! Who a post notifies: discord.js's `allowedMentions`, named explicitly as the protocol does.
+//! Who a post notifies, named explicitly as the protocol does.
 
 use zaun_community_protocol::command::object::Mentions;
 use zaun_community_protocol::ids::{MemberId, RoleId};

@@ -418,12 +418,12 @@ attachments (`attachment.upload` with `file`, `attachment.keep`,
   / `stickers`, `message.reactWith`, `emojiMarkup`, `findEmoji`, and the events
   `expressionCreate`, `expressionUpdate`, `expressionDelete`. The raw client adds
   `cachedExpressionBytes` and `cacheExpressionBytes` for an app that keeps images itself.
-- **Message search, as Discord's** (needs a host with `message.search`). `Community::search`
+- **Message search** (needs a host with `message.search`). `Community::search`
   takes a typed `SearchQuery` (words, `"phrases"`, `prefix*`, `from`, `mentions`, `has`,
   `in_channel`, `author_type`, `before`/`after`/`during`, `sort`, `limit`) and answers
   `SearchResults`: hits as `Message` objects with the readable message before and after each
   and highlight ranges, the total (exact up to 1 000, then "1000+") and `next_page`.
-  `search::parse` reads a search bar's Discord syntax (`from:` `mentions:` `has:` `before:`
+  `search::parse` reads a search bar's filter syntax (`from:` `mentions:` `has:` `before:`
   `after:` `during:` `in:` `pinned:` `authorType:` and free text) into typed filters with
   their places in the text, the remaining text and what is being typed, for filter chips and
   autocomplete; `ParsedSearch::to_query` resolves names from the cache and days in a time

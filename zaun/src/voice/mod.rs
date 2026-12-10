@@ -201,7 +201,7 @@ impl VoiceSession {
         }
     }
 
-    /// Sends what `player` plays (discord.js's `connection.subscribe(player)`), instead of
+    /// Sends what `player` plays, instead of
     /// any player subscribed before. The player does not keep this session alive.
     pub fn subscribe(&self, player: &AudioPlayer) {
         player.subscribe(player::Sink {

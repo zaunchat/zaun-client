@@ -1,5 +1,5 @@
-//! `EmbedBuilder`: a rich embed in the style of discord.js's, whose pictures are files to
-//! attach (discord.js's `attachment://`) or attachments the message already has.
+//! `EmbedBuilder`: a rich embed whose pictures are files to attach (`attachment://name`) or
+//! attachments the message already has.
 
 use std::path::{Path, PathBuf};
 

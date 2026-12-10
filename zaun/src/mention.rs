@@ -9,20 +9,20 @@ pub use zaun_community_protocol::command::object::Mentions;
 /// The text that shows `@everyone`.
 pub const EVERYONE: &str = "@everyone";
 
-/// The text that shows a member mention, `<@id>` (discord.js `userMention`). It only shows
+/// The text that shows a member mention, `<@id>`. It only shows
 /// where the mention is: the message's mentions list is what notifies.
 #[must_use]
 pub fn member(id: MemberId) -> String {
     format!("<@{}>", id.to_b64())
 }
 
-/// The text that shows a role mention, `<@&id>` (discord.js `roleMention`).
+/// The text that shows a role mention, `<@&id>`.
 #[must_use]
 pub fn role(id: RoleId) -> String {
     format!("<@&{}>", id.to_b64())
 }
 
-/// The mentions `content` shows: `<@id>` (and Discord's `<@!id>`) for members, `<@&id>` for
+/// The mentions `content` shows: `<@id>` (and the older `<@!id>`) for members, `<@&id>` for
 /// roles, `@everyone`. Each id once, in order, at most 50 members and 20 roles; malformed
 /// ids are skipped. Use it on text this member wrote, not on text from someone else.
 #[must_use]

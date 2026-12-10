@@ -129,7 +129,7 @@ export interface ParsedSearch {
   text: string;
   typing: { key: SearchKey | null; partial: string } | null;
 }
-/** Parses a search bar's text (Discord's syntax). */
+/** Parses a search bar's text (`from:`, `has:`, `before:`… and free text). */
 export function parseSearch(input: string): Promise<ParsedSearch>;
 /** One match, with the readable messages just before and after it in its channel. */
 export interface SearchHit {
@@ -875,7 +875,7 @@ export interface EmbedFieldData {
   inline?: boolean;
 }
 
-/** A rich embed, built like discord.js's. Up to 10 per message; limits as the protocol's
+/** A rich embed, built with chained setters. Up to 10 per message; limits as the protocol's
  * (title 256, description 4 096, 25 fields, 6 000 characters in all). */
 export class EmbedBuilder {
   constructor(data?: EmbedData | Embed);
@@ -937,7 +937,7 @@ export type MessageOptions =
       /** Who it notifies (each once; ≤ 50 members, ≤ 20 roles). The content only shows
        * mentions (`userMention`, `roleMention`); nothing in it notifies on its own. */
       mentions?: MentionsInput;
-      /** discord.js's: lets the mentions the content shows notify, all of a kind (`parse`) or
+      /** Lets the mentions the content shows notify, all of a kind (`parse`) or
        * these ids only (`users`, `roles`). */
       allowedMentions?: AllowedMentions;
       /** Keep the files and pictures on the host for good (`KEEP_FILES`). By default
@@ -1001,7 +1001,7 @@ export interface MentionsInput {
   roles?: (Role | string)[];
 }
 
-/** discord.js's `allowedMentions`, applied to the mentions the content shows. */
+/** Which of the mentions the content shows notify. */
 export interface AllowedMentions {
   parse?: ("users" | "roles" | "everyone")[];
   users?: (Member | string)[];
@@ -1015,7 +1015,7 @@ export interface MentionsData {
   roles: string[];
 }
 
-/** Who a message mentions, as the host honoured them (discord.js's `MessageMentions`). */
+/** Who a message mentions, as the host honoured them. */
 export class MessageMentions {
   readonly everyone: boolean;
   readonly memberIds: string[];

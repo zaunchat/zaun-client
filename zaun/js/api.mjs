@@ -1,4 +1,4 @@
-// zaun-client's JavaScript API, in the spirit of discord.js: a Client whose events carry
+// zaun-client's JavaScript API: a Client whose events carry
 // objects (Community, Channel, Message, Member, Role, Attachment, VoiceConnection) that act
 // for themselves. It sits on the WebAssembly module's RawClient, which takes ids.
 //
@@ -24,7 +24,7 @@ const { mentionsBody } = mention;
 /** Builds the API over `raw` (the module's exports); `ready` loads the module first, and
  * `prepareVoice` (when given) readies the runtime's voice transport before a first join. */
 export function create(raw, ready, prepareVoice = async () => {}) {
-  /** A Map with the helpers discord.js's Collection has. */
+  /** A Map with array-like helpers (`find`, `filter`, `map`, …). */
   class Collection extends Map {
     find(f) {
       for (const [k, v] of this) if (f(v, k, this)) return v;
@@ -208,7 +208,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     return { file: fileOf(p) };
   }
 
-  /** A rich embed, built like discord.js's: `new EmbedBuilder().setTitle("…").addFields(…)`.
+  /** A rich embed, built with chained setters: `new EmbedBuilder().setTitle("…").addFields(…)`.
    * A picture (`setImage`, `setThumbnail`, an author's or footer's `icon`) is a file
    * (`{ name, data, contentType? }` or a Blob), `"attachment://name"` for one of the
    * message's `files`, or an Attachment: it goes up as one of the message's attachments. */

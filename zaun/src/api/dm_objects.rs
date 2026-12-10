@@ -1,4 +1,4 @@
-//! The DM calls on the object handles, as discord.js has them (`member.send`, `channel.isDMBased`).
+//! The DM calls on the object handles (`member.send`, `channel.isDMBased`).
 
 use zaun_community_protocol::ids::ChannelId;
 

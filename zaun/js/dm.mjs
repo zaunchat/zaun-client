@@ -1,5 +1,5 @@
 // Direct messages with bots: private channels between one bot and one member, relayed by
-// the host. Adds DM calls to the api.mjs classes (as discord.js has them: member.send,
+// the host. Adds DM calls to the api.mjs classes (member.send,
 // channel.isDMBased) and the dmCreate / dmDelete events.
 
 /** Patches the classes of one `create()` API; `call` turns a raw promise into the API's. */

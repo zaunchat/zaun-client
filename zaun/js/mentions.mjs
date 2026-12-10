@@ -1,6 +1,6 @@
 // Mentions (specification §8.5): a message names who it notifies in `mentions` (members, roles,
 // `@everyone`); the host never reads them from the text, where `<@id>` and `<@&id>` only show
-// them. The helpers format and parse that text; MessageMentions is discord.js's
+// them. The helpers format and parse that text; MessageMentions is
 // `message.mentions`, resolved from the community cache.
 
 /** The text that shows `@everyone`. */
@@ -25,7 +25,7 @@ const add = (list, id, max = Infinity) => {
   if (list.length < max && !list.includes(id)) list.push(id);
 };
 
-/** The mentions `content` shows: `<@id>` (and Discord's `<@!id>`), `<@&id>`, `@everyone`.
+/** The mentions `content` shows: `<@id>` (and the older `<@!id>`), `<@&id>`, `@everyone`.
  * Each id once, in order, at most 50 members and 20 roles; malformed ids are skipped. */
 export function parseMentions(content) {
   const text = String(content ?? "");
@@ -40,7 +40,7 @@ export function parseMentions(content) {
 
 /**
  * The `mentions` a post sends, or `undefined` for none: `mentions` (`{ everyone, members |
- * users, roles }`, of ids or objects) names them; `allowedMentions`, as in discord.js, lets the
+ * users, roles }`, of ids or objects) names them; `allowedMentions` lets the
  * mentions the content shows notify: `parse` (`"users"`, `"roles"`, `"everyone"`) for all of a
  * kind, `users` / `roles` for those ids only. Nothing else in the content notifies. `bad`
  * makes the error for too many.
@@ -74,7 +74,7 @@ export function mentionsBody(o, content, bad) {
 
 /** The MessageMentions class over one `create()` API's Collection, Member and Role. */
 export function mentionClasses({ Collection, Member, Role }) {
-  /** Who a message mentions, as the host honoured them (discord.js's `MessageMentions`). */
+  /** Who a message mentions, as the host honoured them. */
   class MessageMentions {
     #message;
     constructor(message, data) {
@@ -89,7 +89,7 @@ export function mentionClasses({ Collection, Member, Role }) {
       for (const id of this.memberIds) out.set(id, new Member(this.#message.community, id));
       return out;
     }
-    /** Same as `members` (discord.js's `mentions.users`). */
+    /** Same as `members` (`mentions.users`). */
     get users() {
       return this.members;
     }

@@ -1,6 +1,6 @@
 # zaun-client
 
-**Build Zaun apps and bots in Rust, like discord.js but for Zaun.** Join a community, read and
+**Build Zaun apps and bots in Rust and JavaScript.** Join a community, read and
 post messages, manage channels and roles, and moderate, all over private, post-quantum
 [SimpleX](https://simplex.chat) connections, with no accounts and no central server.
 
@@ -35,9 +35,8 @@ client.on("messageCreate", async (message) => {
 ## What is Zaun?
 
 A Zaun community is run by a small program, [`zaun-host`](https://github.com/zaunchat/zaun-community),
-that the owner runs on a PC, a VPS or a Raspberry Pi. It works like a Discord server: it has
-channels, roles, permissions, invites, bans and history. `zaun-client` is the other side: it
-lets your app or bot talk to that host.
+that the owner runs on a PC, a VPS or a Raspberry Pi. It holds the community's channels, roles,
+permissions, invites, bans and history. `zaun-client` is the other side: it lets your app or bot talk to that host.
 
 ```
    your app or bot                                     the community's host
@@ -67,7 +66,7 @@ file holds no secrets, so a restarted client reconnects on its own.
 
 ## What you can do
 
-Everything is an object that acts for itself, as in discord.js:
+Everything is an object that acts for itself:
 
 | Object | What it does |
 |---|---|
@@ -78,7 +77,7 @@ Everything is an object that acts for itself, as in discord.js:
 | `Member` | `kick`, `ban`, `timeout`, `add_role`, `remove_role`, `can`, `permissions`, `fingerprint` |
 | `Attachment` | `download` |
 
-Events arrive from `events()` (blocking) or `next_event(timeout)`, named as in discord.js:
+Events arrive from `events()` (blocking) or `next_event(timeout)`, named for what happened:
 `Ready`, `MessageCreate`, `MessageUpdate`, `MessageDelete`, `ReactionAdd`, `ChannelCreate`,
 `MemberAdd`, `VoiceStateUpdate`, `CommunityDelete` (you were kicked, banned or left),
 `CommunityMoving`/`CommunityMoved` (the owner moved the community to a new host; the client
@@ -101,7 +100,7 @@ let saved = message.attachments()[0].download("./downloads")?;
 With your own SMP relay, add an XFTP relay too (`.relay("xftp://…")`), or there is no file
 server to carry the bytes.
 
-**Embeds** work like Discord's: a title, description, link, colour, timestamp, author,
+**Embeds** hold a title, description, link, colour, timestamp, author,
 footer, fields, an image and a thumbnail (`EmbedBuilder` in Rust and JS). Pictures are never
 fetched from the web, which would show readers' IP addresses to whoever runs the server:
 they are attachments of the message, uploaded and end-to-end encrypted like any other file.
@@ -110,7 +109,7 @@ they are attachments of the message, uploaded and end-to-end encrypted like any 
 where (`mention::member`, `Member::mention`; `userMention` in JS); the message's mentions list
 is what the host honours, so pasted text never pings anyone on its own. A post or an edit names
 them with `MessageOptions` / `EditMessage` (`mention_member`, `mention_role`,
-`mention_everyone`, `mentions_from_content`), or in JS with `mentions` and discord.js's
+`mention_everyone`, `mentions_from_content`), or in JS with `mentions` and
 `allowedMentions`:
 
 ```js

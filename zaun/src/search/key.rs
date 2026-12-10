@@ -1,4 +1,4 @@
-//! The filter keys of Discord's search syntax, as written and matched.
+//! The filter keys of the search syntax, as written and matched.
 
 /// A filter key, matched without regard to case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

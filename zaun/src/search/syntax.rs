@@ -1,4 +1,4 @@
-//! Discord's search-bar syntax: `from:` `mentions:` `has:` `before:` `after:` `during:` `in:`
+//! The search bar's syntax: `from:` `mentions:` `has:` `before:` `after:` `during:` `in:`
 //! `pinned:` `authorType:` and free text, parsed into typed filters (with where each sits in
 //! the input, for filter chips) and the remaining text, which the host reads as words,
 //! `"phrases"` and `prefix*` (specification §8.5). Nothing is resolved here: names stay names
@@ -44,7 +44,7 @@ pub enum ValueError {
     Empty,
     /// Not a value this key takes (`has:pizza`, `before:yesterday`).
     Invalid,
-    /// Valid in Discord, not in Zaun (`has:poll`, `authorType:webhook`).
+    /// Valid in the syntax, not in Zaun (`has:poll`, `authorType:webhook`).
     Unsupported,
 }
 
