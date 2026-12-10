@@ -122,6 +122,28 @@ Built on zaun-community `main` at 08a8514 and zaun-registry bd3a449.
   `Permissions.has`: an administrator holds it only when one of its roles (or `@everyone`)
   does.
 
+### zaun-client 0.13.0 (zaun-v0.13.0, 2026-12-10: the `zaun` crate and its JS package, since zaun-v0.12.2)
+
+This release makes file transfers much faster for clients without threads (WebAssembly in browsers, Node.js and Bun) and adds a `ManageBots` permission. It requires zaun-host 0.8.0 or later.
+
+#### Breaking changes
+
+- **Upgrade zaun-host to 0.8.0 or later.** zaun-client 0.13.0 works with zaun-host 0.8.0 or later.
+- **`Administrator` no longer implies Manage Bots**, in the Rust resolver and in JS `Permissions.has`. An administrator holds `ManageBots` only when one of its roles (or `@everyone`) grants it. Grant the permission explicitly to any role that should keep managing bots.
+- **`MemStream` calls now carry the chunk index.** `MemStream::next_call` returns the chunk's index with the call, and `on_answer` takes it. Update code that drives `MemStream` directly.
+
+#### Added
+
+- **Manage Bots** (`Permissions.Flags.ManageBots`, bit 30; Rust `Permissions::MANAGE_BOTS`): a role permission only the community owner grants. With it a member installs, updates, grants, configures, enables, disables and removes bots below it, within what it may give; the owner alone grants the sensitive capabilities (`message_content`, `review`, `dms`, `voice`, `network`, `local_network`) and reads bot logs. Hosts running a zaun-community release without it keep bot management owner-only.
+- `PinMessages` (bit 29) is named in the TypeScript `PermissionFlag` type; the runtime already had it.
+- `MemDownload` and `MemUpload` gain `next_call`, `answer(chunk, …)`, `complete` and `finish` beside the one-at-a-time `next_step`/`on_answer`.
+
+#### Changed
+
+- **Files move faster without threads.** An upload, a download or a stream now has up to three chunks out at once (`CHUNKS_AT_ONCE`), each on its own connection, instead of one chunk at a time with a fresh tunnel, TLS and XFTP handshake for almost every chunk. A download asks first for chunks on servers it is already connected to, and a stream fetches chunk 0 alone first.
+- **Connections are kept 30 s after their command** and reused by the next chunk or file on that server: at most four besides each transfer's first, and through a tunnel at most 20 new ones a minute (the tunnel refuses past 30 a minute, with a 30 s wait). The tunnel's 8 connections are per address and shared with other tabs and devices behind it: when it refuses one for that, the command waits for one of its transfer's own connections, with no failed try and no wait, and the runner keeps to what the tunnel took for a minute.
+- Measured through the public tunnel: a 25 MB download from 17–20 s to about 11 s, a 5 MB one from 6.5–7.5 s to about 3 s, a 25 MB upload from 44–52 s to 27 s.
+
 ### zaun-client 0.12.2 (zaun-v0.12.2, 2026-12-09: the `zaun` crate and its JS package, since zaun-v0.12.1)
 
 0.12.2 is a small stable release that changes how the JavaScript/WebAssembly packages are built and trims their size. It works with zaun-host 0.8.0 or later.
