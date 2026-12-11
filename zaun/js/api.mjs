@@ -1736,6 +1736,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     "invite.used": "inviteUsed",
     "automod.rules_updated": "automodRulesUpdated",
     "automod.alert": "automodAlert",
+    "safety.alert": "safetyAlert",
     "command.permissions_updated": "commandPermissionsUpdated",
     "message.updated": "messageUpdate",
     "message.deleted": "messageDelete",
@@ -2032,6 +2033,7 @@ export function create(raw, ready, prepareVoice = async () => {}) {
         case "inviteUsed":
         case "automodRulesUpdated":
         case "automodAlert":
+        case "safetyAlert":
         case "commandPermissionsUpdated":
           return this.#emit(name, { community, channel, actor, data: e });
         case "messageUpdate":

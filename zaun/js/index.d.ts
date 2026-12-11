@@ -1463,6 +1463,8 @@ export interface ClientEvents {
   automodRulesUpdated: [event: CommunityToolEvent<{ rule_id: string; rule?: AutomodRule }>];
   automodAlert: [event: CommunityToolEvent<{ rule_id: string; rule_name: string; trigger: AutomodTrigger["t"]; member_id: string; source: string; source_channel_id?: string; message_id?: string; matched: string; actions: string[]; timeout_until?: number }>];
   commandPermissionsUpdated: [event: CommunityToolEvent<CommandPermissions>];
+  /** The host's raid or repeated-abuse notice, delivered to the owner and safety managers. */
+  safetyAlert: [event: CommunityToolEvent<{ kind: "raid" | "abuse"; member_id?: string; count: number; window_s: number; until: number; suggestion?: string }>];
   ready: [community: Community];
   messageCreate: [message: Message];
   messageUpdate: [message: Message];

@@ -374,6 +374,7 @@ impl CommunityData {
             // Owner and manager views, listed on demand (`command.permissions.get`,
             // `automod.rules.list`).
             | Event::CommandPermissionsUpdated(_)
+            | Event::SafetyAlert(_)
             | Event::AutomodRulesUpdated(_)
             | Event::AutomodAlert(_) => {}
             Event::BotUpdated(card) => {

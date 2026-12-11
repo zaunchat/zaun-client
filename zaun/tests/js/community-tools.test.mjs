@@ -118,3 +118,23 @@ test("all host 0.8 events reach subscribers with their protocol bodies and voice
   assert.equal(voice.selfVideo, true);
   assert.equal(voice.selfStream, true);
 });
+
+test("host safety alerts keep their counts, expiry and null actor in both event APIs", async () => {
+  const f = await setup();
+  const raw = [], alerts = [];
+  f.client.on("raw", (e) => raw.push(e));
+  f.client.on("safetyAlert", (e) => alerts.push(e));
+  for (const data of [
+    { kind: "raid", count: 50, window_s: 600, until: 123456, suggestion: "lockdown" },
+    { kind: "abuse", member_id: me, count: 2, window_s: 600, until: 234567 },
+  ]) {
+    f.handlers.update({ community: c, channel: null, actor: null, type: "safety.alert", event: data });
+    assert.equal(alerts.at(-1).community.id, c);
+    assert.equal(alerts.at(-1).channel, null);
+    assert.equal(alerts.at(-1).actor, null);
+    assert.deepEqual(alerts.at(-1).data, data);
+    assert.deepEqual(raw.at(-1).event, data);
+  }
+  assert.equal(alerts.length, 2);
+  assert.equal(raw.length, 2);
+});
