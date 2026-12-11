@@ -7,9 +7,22 @@ use super::ids::AgentMsgId;
 use crate::agent::delivery::Retry;
 use crate::agent::records::ConnRecord;
 
+/// A SEND waiting for the relay's answer.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Flying {
+    pub msg: AgentMsgId,
+    /// It went behind another of its connection (`AgentClient::pipelined`).
+    pub behind: bool,
+    /// It went on the server's SEND connection (`Servers::send_on`); one behind it must too.
+    pub lane: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SendState {
-    pub in_flight: bool,
+    /// The SENDs waiting for the relay's answer, oldest first: always the first of `sends`,
+    /// in order, but for one that failed while later ones were out. Eviction: its answer,
+    /// which every SEND gets (an error when the session ends first).
+    pub in_flight: VecDeque<Flying>,
     pub retry: Option<Retry>,
     /// Wall-clock ms before which the head is not tried again.
     pub next_at: i64,

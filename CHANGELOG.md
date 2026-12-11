@@ -62,6 +62,19 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 #### Changed
 
+- **Several messages of one connection in flight** (`delivery/worker.rs`): a message queued
+  behind another goes before the relay answers that one, up to 8 per connection (and 256
+  behind another, all connections together), on a direct route to an active connection that is
+  not between queues and has no retry pending. simplexmq sends one and waits for its answer,
+  so a message right behind another waited a relay round trip on the sender's side however
+  near the recipient was: a post right after a typing signal from a phone or a browser tab,
+  whose way to the relay is long, waited for the typing signal's answer. The relay takes one
+  client's commands in order on one connection, so a message goes behind others only on the
+  connection they took (not while the server's SEND connection comes up or goes down), and the
+  queue still gets them in order; a failure sends the failed message and those behind it
+  again, in order, after one wait, not one per refusal (the recipient drops a copy it already
+  has). Through a proxy, which forwards each command on its
+  own, a connection still sends one at a time.
 - **A friend's application data takes fewer messages** (`SendDataBatch`): a run of items
   that does not fit one message plain now goes as one compressed `X` body when that fits
   (up to 64 KiB of JSON per message, simplex-chat's `compressedBatchMsgBody_`), and plain as

@@ -69,7 +69,7 @@ pub fn step_of(a: &Node, ca: ConnId) -> Option<Step> {
 pub fn wait_settled(a: &mut Node, b: &mut Node, ca: ConnId) {
     pump(&mut [a, b], WAIT, |n| {
         let c = n[0].agent.conn(ca).unwrap();
-        (c.rec.switch.is_none() && c.sends.is_empty() && !c.send.in_flight).then_some(())
+        (c.rec.switch.is_none() && c.sends.is_empty() && c.send.in_flight.is_empty()).then_some(())
     });
 }
 
@@ -128,7 +128,7 @@ pub fn assert_v7(a: &Node, ca: ConnId) {
 /// QKEY is queued and has gone: the switch waits for QUSE.
 pub fn waiting_quse(a: &Node, ca: ConnId) -> bool {
     let c = a.agent.conn(ca).unwrap();
-    step_of(a, ca) == Some(Step::WaitingQuse) && c.sends.is_empty() && !c.send.in_flight
+    step_of(a, ca) == Some(Step::WaitingQuse) && c.sends.is_empty() && c.send.in_flight.is_empty()
 }
 
 /// The peer reads QKEY, secures its new queue with the key in it (KEY), and answers QUSE.

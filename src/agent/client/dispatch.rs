@@ -93,7 +93,8 @@ impl AgentClient {
             .iter()
             .filter(|(_, c)| {
                 let step = !c.step.in_flight && c.step.retry_at > 0 && c.step.retry_at <= now;
-                let send = !c.sends.is_empty() && !c.send.in_flight && c.send.next_at <= now;
+                let send =
+                    !c.sends.is_empty() && c.send.in_flight.is_empty() && c.send.next_at <= now;
                 step || send
             })
             .map(|(id, _)| *id)

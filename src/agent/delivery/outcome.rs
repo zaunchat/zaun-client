@@ -2,7 +2,7 @@
 use crate::store::Store;
 
 use super::retry::{Retry, RetryMode};
-use crate::agent::client::{AgentClient, AgentEvent, ConnId, ms};
+use crate::agent::client::{AgentClient, AgentEvent, AgentMsgId, ConnId, ms};
 use crate::agent::error::{AgentError, Result};
 use crate::agent::records::{self, Batch, ConnStatus, PendingSend, SendKind};
 
@@ -13,7 +13,7 @@ impl AgentClient {
             b.delete(records::send_key(id, p.id));
             b.apply(store)?;
         }
-        self.pop_send(id);
+        self.pop_send(id, p.id);
         match p.kind {
             SendKind::Msg => self.emit(AgentEvent::Sent {
                 conn: id,
@@ -46,7 +46,7 @@ impl AgentClient {
         let mut b = Batch::default();
         b.delete(records::send_key(id, p.id));
         b.apply(store)?;
-        self.pop_send(id);
+        self.pop_send(id, p.id);
         match p.kind {
             SendKind::Msg => self.emit(AgentEvent::Merr {
                 conn: id,
@@ -77,11 +77,16 @@ impl AgentClient {
         now - p.created_at > ms(limit)
     }
 
-    pub(super) fn pop_send(&mut self, id: ConnId) {
+    /// `msg` leaves the queue. Only the head's departure ends a retry: a message before it
+    /// still waits for its own.
+    pub(super) fn pop_send(&mut self, id: ConnId, msg: AgentMsgId) {
         if let Some(c) = self.conns.get_mut(&id) {
-            c.sends.pop_front();
-            c.send.retry = None;
-            c.send.next_at = 0;
+            let head = c.sends.front() == Some(&msg);
+            c.sends.retain(|m| *m != msg);
+            if head {
+                c.send.retry = None;
+                c.send.next_at = 0;
+            }
         }
     }
 

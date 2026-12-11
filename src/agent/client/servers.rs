@@ -1,6 +1,6 @@
 //! One SMP connection per server, opened when a queue first needs it and closed when no connection uses the server; and beside it, once this client sends there, one for its SENDs.
 //!
-//! A relay writes each answer as it is ready, without `TCP_NODELAY`, so a small answer written while an earlier one on the same connection is unacknowledged waits a round trip. With SENDs and their OKs on a connection of their own, a message delivered to this client (MSG) or the OK of its ACK never waits behind a SEND's OK, nor the other way round. A SEND uses that connection only while it is up, else the main one; one queue's messages go one at a time (each waits for its OK), so switching cannot reorder them.
+//! A relay writes each answer as it is ready, without `TCP_NODELAY`, so a small answer written while an earlier one on the same connection is unacknowledged waits a round trip. With SENDs and their OKs on a connection of their own, a message delivered to this client (MSG) or the OK of its ACK never waits behind a SEND's OK, nor the other way round. A SEND uses that connection only while it is up, else the main one; a queue's messages go together only on one connection (`send_on`), so switching cannot reorder them.
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -127,8 +127,25 @@ impl Servers {
         request: Request,
         tag: u64,
     ) -> Result<(), SmpError> {
+        self.send_on(server, request, tag, None).map(drop)
+    }
+
+    /// [`Servers::send`] on the connection `lane` names (the SEND one when `true`), refused
+    /// with `Busy` when the request would take the other: a SEND that goes while another of
+    /// its queue waits for its answer must take the same connection, or it could overtake it.
+    /// Returns whether it went on the SEND connection.
+    pub(crate) fn send_on(
+        &mut self,
+        server: &SmpServer,
+        request: Request,
+        tag: u64,
+        lane: Option<bool>,
+    ) -> Result<bool, SmpError> {
         self.ensure(server)?;
         let send_lane = self.on_send_lane(server, &request);
+        if lane.is_some_and(|l| l != send_lane) {
+            return Err(SmpError::Busy);
+        }
         let up = match self.lane(server, send_lane) {
             Some(c) => c.is_up(),
             None => return Err(SmpError::Closed),
@@ -137,11 +154,11 @@ impl Servers {
             // The same refusals as `send_tagged`, so that the caller retries as it would.
             Some(held) if up => {
                 held.push((server.clone(), send_lane, request, tag));
-                Ok(())
+                Ok(send_lane)
             }
             Some(_) => Err(SmpError::NotConnected),
             None => match self.lane(server, send_lane) {
-                Some(c) => c.send_tagged(request, tag),
+                Some(c) => c.send_tagged(request, tag).map(|()| send_lane),
                 None => Err(SmpError::Closed),
             },
         }

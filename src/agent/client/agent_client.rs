@@ -43,6 +43,9 @@ pub struct AgentClient {
     /// Relays drawn ahead per operator for the next queue (`choice.rs`). Eviction: an entry
     /// leaves when one of its relays is used, or leaves the configuration.
     pub(crate) drawn: HashMap<Option<u8>, Vec<SmpServer>>,
+    /// SENDs in flight behind another of their connection (`delivery/worker.rs`), at most
+    /// `PIPELINED_MAX`; each answer of one takes it off.
+    pub(crate) pipelined: usize,
     /// Tests stop a queue rotation between its stored steps, to restart there.
     #[cfg(test)]
     pub(crate) hold_switch: bool,
@@ -104,6 +107,7 @@ impl AgentClient {
             events: Vec::new(),
             orphans: HashMap::new(),
             held_requests: HashMap::new(),
+            pipelined: 0,
             drawn: HashMap::new(),
             #[cfg(test)]
             hold_switch: false,
@@ -123,7 +127,8 @@ impl AgentClient {
         self.conns
             .values()
             .flat_map(|c| {
-                let send = (!c.sends.is_empty() && !c.send.in_flight).then_some(c.send.next_at);
+                let send =
+                    (!c.sends.is_empty() && c.send.in_flight.is_empty()).then_some(c.send.next_at);
                 let waiting = c.step.retry_at > 0 && c.step.retry_at < i64::MAX;
                 let step = (!c.step.in_flight && waiting).then_some(c.step.retry_at);
                 let sub = (!c.sub.subscribed && !c.sub.in_flight && c.sub.retry_at > 0)
@@ -178,6 +183,11 @@ impl AgentClient {
     pub fn close(&mut self) {
         self.servers.close_all();
         self.ops.forget_server(|_| false);
+        // The answers of the forgotten SENDs never come: none is in flight any more.
+        for c in self.conns.values_mut() {
+            c.send.in_flight.clear();
+        }
+        self.pipelined = 0;
         self.orphans.clear();
         self.held_requests.clear();
         self.proxies.clear();
@@ -211,12 +221,23 @@ impl AgentClient {
         server: &SmpServer,
         request: Request,
     ) -> bool {
+        self.request_on(conn, kind, server, request, None).is_some()
+    }
+
+    /// [`AgentClient::request`] on the connection `lane` names (`Servers::send_on`): which
+    /// one it went on, or `None` when it did not go.
+    pub(crate) fn request_on(
+        &mut self,
+        conn: ConnId,
+        kind: OpKind,
+        server: &SmpServer,
+        request: Request,
+        lane: Option<bool>,
+    ) -> Option<bool> {
         let tag = self.ops.next_tag();
-        if self.servers.send(server, request, tag).is_err() {
-            return false;
-        }
+        let went = self.servers.send_on(server, request, tag, lane).ok()?;
         let server = server.clone();
         self.ops.insert(tag, Op { conn, kind, server });
-        true
+        Some(went)
     }
 }

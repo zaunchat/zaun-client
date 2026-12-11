@@ -32,7 +32,7 @@ impl AgentClient {
             return Ok(());
         };
         let idle = !c.step.in_flight && c.step.retry_at <= now;
-        let (sending, version) = (c.send.in_flight, c.rec.agent_version);
+        let (sending, version) = (!c.send.in_flight.is_empty(), c.rec.agent_version);
         if now - sw.started_at() > ms(self.cfg.delivery.message_timeout) {
             return self.give_up(store, id, AgentError::Expired);
         }

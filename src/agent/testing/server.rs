@@ -17,6 +17,9 @@ pub struct Session {
     pub session_id: Vec<u8>,
 }
 
+/// An answer to a SEND held back: session, corr id, entity, answer.
+pub type HeldAnswer = (u64, Vec<u8>, Vec<u8>, crate::smp::Response);
+
 pub struct Inner {
     pub queues: Queues,
     pub sessions: HashMap<u64, Session>,
@@ -39,6 +42,9 @@ pub struct Inner {
     pub lose_subs: usize,
     /// The command being handled was dropped: its answer goes nowhere.
     pub lost: bool,
+    /// While set, the answers to SENDs wait here (session, corr id, entity, answer) until
+    /// [`FakeSmp::release_sends`]: a relay far away. Eviction: emptied by that call.
+    pub held_sends: Option<Vec<HeldAnswer>>,
 }
 
 pub struct FakeSmp {
@@ -79,6 +85,7 @@ impl FakeSmp {
                 no_forwarding: false,
                 lose_subs: 0,
                 lost: false,
+                held_sends: None,
             }),
         })
     }
@@ -103,6 +110,28 @@ impl FakeSmp {
 
     pub fn refuse(&self, on: bool) {
         self.lock().refuse = on;
+    }
+
+    /// Holds the answers to SENDs from now until [`FakeSmp::release_sends`].
+    pub fn hold_sends(&self) {
+        self.lock().held_sends = Some(Vec::new());
+    }
+
+    /// Sends the held answers, each with `answer` in place of its own when given, in order,
+    /// and stops holding.
+    pub fn release_sends(&self, answer: impl Fn(usize) -> Option<crate::smp::Response>) {
+        let mut i = self.lock();
+        let held = i.held_sends.take().unwrap_or_default();
+        for (n, (s, corr, entity, r)) in held.into_iter().enumerate() {
+            if let Some(tx) = i.sessions.get(&s).map(|x| x.tx.clone()) {
+                write(&tx, self.version, &corr, &entity, &answer(n).unwrap_or(r));
+            }
+        }
+    }
+
+    /// The SENDs whose answers are held.
+    pub fn held_sends(&self) -> usize {
+        self.lock().held_sends.as_ref().map_or(0, Vec::len)
     }
 
     pub fn count(&self, name: &str) -> usize {
