@@ -207,6 +207,13 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
 
 #### Changed
 
+- **Commands made together leave together.** The native driver handles every request and
+  SimpleX event already waiting before it sends (the WebAssembly one already did), so frames
+  made at once go in one batch, in as few SimpleX messages as fit (specification §5.4). A host
+  takes a connection's messages one relay round trip at a time, so this is what lets a burst
+  arrive at once: over a 50 ms relay round trip, 30 posts sent at once all reached another
+  member within 325 ms (1.8 s before), and a post sent right after a typing signal in 109 ms
+  (207 ms).
 - **A saved community's connection is never deleted for want of post-quantum.** One whose
   post-quantum did not come back within a minute after a re-sync was removed (the member's only
   connection to the host); it is now kept, held as before, reported and repaired. A join or a

@@ -24,6 +24,11 @@ use zaun_community_protocol::ids::{AttachmentId, CommunityId};
 
 /// How often session timers are polled while anything is connected or connecting.
 pub(crate) const TICK: Duration = Duration::from_millis(100);
+
+/// Inputs handled in one pass before its frames go (`take_waiting`): enough for a burst,
+/// few enough that a flood of them still sends now and then.
+#[cfg(not(target_arch = "wasm32"))]
+const TAKEN_AT_ONCE: usize = 256;
 /// How often changed cursors are written to `state.json`.
 const SAVE_EVERY_MS: u64 = 1_000;
 
@@ -202,10 +207,42 @@ impl Driver {
                 },
                 default(TICK) => {}
             }
+            if !self.take_waiting(wire, requests) {
+                break;
+            }
             self.tick();
             self.flush();
         }
         self.save_all(true);
+    }
+
+    /// Handles what else is already waiting before the frames go, as the WebAssembly driver
+    /// does: frames made together then leave together, in as few SimpleX messages as fit
+    /// (specification §5.4), and posts sent in a burst are not a relay round trip each at the
+    /// host, which takes a connection's messages one at a time. At most [`TAKEN_AT_ONCE`];
+    /// `false` when the client stops.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_waiting(
+        &mut self,
+        wire: &Receiver<Wire>,
+        requests: &Receiver<Request>,
+    ) -> bool {
+        for _ in 0..TAKEN_AT_ONCE {
+            if let Ok(r) = requests.try_recv() {
+                if matches!(r, Request::Stop) {
+                    return false;
+                }
+                self.on_request(r);
+            } else if let Ok(e) = wire.try_recv() {
+                if matches!(e, Wire::Exited) {
+                    return false;
+                }
+                self.on_wire(e);
+            } else {
+                break;
+            }
+        }
+        true
     }
 
     pub(crate) fn on_wire(&mut self, event: Wire) {

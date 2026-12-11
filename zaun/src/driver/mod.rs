@@ -70,6 +70,9 @@ mod unread;
 mod viewing;
 #[cfg(test)]
 mod viewing_tests;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod waiting_tests;
 mod welcome_peek;
 
 pub(crate) use outbox::Shared as OutboxView;
