@@ -206,6 +206,38 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.14.0 (zaun-v0.14.0, 2026-12-11: the `zaun` crate and its JS package, since zaun-v0.13.0)
+
+zaun-client 0.14.0 makes a broken community connection report itself and repair itself, adds client-side rate-limit holds and pacing, loads a large community's members lazily, and sends batched application data in fewer messages. Works with zaun-host 0.8.0 or later; built on zaun-community `main` at 08a8514 and zaun-registry bd3a449.
+
+#### Added
+
+- **Connection problems are reported and repaired.** A saved community whose host's welcome has not come for a minute while relays are reachable (`WELCOME_WAIT_MS`), whose host's messages fail to decrypt, or whose post-quantum did not come back after a re-sync is reported once as `Event::ConnectionProblem` (JS `connectionProblem` with `{ kind: "no_welcome" | "undecryptable" | "no_post_quantum" | "refused" }`), then repaired: a forced ratchet re-sync with the host and a new hello once it is through (`ConnectionRepairing`), again after 2 minutes and doubling up to an hour (`ConnectionBroken` before each), until the welcome verifies (`ConnectionRepaired`).
+- `Client::repair_connection(community)` / `Community::repair_connection()` (JS `community.repairConnection()`, raw `repairConnection(id)`) starts a repair now. `connection_details` / `community.connectionDetails()` (raw `connectionDetails(id)`) returns the session state: since when it waits for its welcome, when the host was last heard, post-quantum, offline, the ratchet re-sync state, decryption failures, repairs and the last refusal. `client.connectionRepair` is `true`.
+- **Members of a large community without loading them all** (`members.lazy`, offered in every hello; needs zaun-host 0.11.0, and an older host answers the whole list as before). Once a community is ready the client pages `presence.list` 200 at a time with the listed members' objects, so the members online have names without `fetchMembers`. `memberCount` and `onlineCount` (Rust `Community::member_count`, cache `member_count` / `online_count`) say how many there are.
+- `community.members.fetchById(ids)` (raw `fetchMembersById`, Rust `Community::fetch_members_by_id`) fetches the members of `ids` the cache lacks, 100 per `member.get_many`; `community.members.search(query, { limit })` (raw `searchMembers`, Rust `Community::search_members`) finds members by the start of their name on the host.
+- Raw `communityInfo(id)` (the cache without `members` and `presences`), `members(id, ids)` and `presences(id)` read without copying every member.
+- **Smart rate limits.** A `RATE_LIMITED` or `SLOWMODE_ACTIVE` refusal becomes a hold keyed by community, scope, channel and budget until the host's `retry_after_ms`; a command it covers waits in the client and goes, in the order asked, once it passes (the refused request is resent with the same `request_id`). The welcome's `limits.rate` budgets are mirrored (GCRA at 90 % of the burst, content budgets scaled by `scale_pct`); a host that advertises none is learned from its refusals. A channel's `slowmode_s` paces new messages unless the member bypasses it. Background reading goes behind user actions and leaves a quarter of the `commands` budget to them; what waited goes out spread at random after a hold or a reconnect. A command that would wait more than 30 s is answered at once with the hold's refusal (`retry_after_ms` and `reason`); outbox posts always wait. The new `reason` (`duplicate`, `cooldown`, `overload`) is read from the error's existing field, so older hosts are paced by `retry_after_ms` alone.
+- `rateLimited` / `rateLimitCleared` events with a `RateHold` (`community`, `channel`, `scope`, `category`, `reason`, `until`, `command`, `pending`) for each held user action (Rust `Event::RateLimited` / `RateLimitCleared`); `client.rateLimits(community?)` (Rust `Client::rate_limits`) lists the holds in force; an outbox entry's `state.sending` gains `hold`.
+- **Message search** (needs a host with `message.search`): `Community::search`, and `search::parse`, which reads a search bar's filter syntax (`from:`, `mentions:`, `has:`, `before:`).
+
+#### Changed
+
+- **A friend's application data takes fewer messages** (`SendDataBatch`): a run of items that does not fit one message plain now goes as one compressed `X` body when that fits (up to 64 KiB of JSON per message, simplex-chat's `compressedBatchMsgBody_`), and plain as before when it does not compress. Small batches are unchanged.
+- **Relay connections acknowledge at once** (`TCP_QUICKACK` on Linux and Android, asked for again after every block read and written), so a relay's next small answer is not held by a delayed ACK for up to 40 ms.
+- Commands no longer go out while a rate limit the host gave holds them: they wait in the client instead of being refused again.
+- **Reading a large community no longer copies every member.** `Community.data` copies `members` and `presences` only when they are read, `Member.data` copies that member alone, and an event forgets the copies of its own community only.
+- SimpleX's refusals of the client's requests (a send refused while a ratchet re-syncs, for example) are told as `warning` events (`Heard::Failed` in the WebAssembly layer) instead of being dropped.
+
+#### Fixed
+
+- **A connection whose messages all fail to decrypt mends itself.** A peer restored from an older copy of its store sends with a ratchet behind the one it already used, and its friend fails every message with an earlier-message error (`Allowed`) while the restored side notices nothing. The engine now starts the re-sync itself on the second failure in a row with nothing decrypted between (`ALLOWED_STRIKES`), instead of waiting for a "fix connection" button.
+- **A re-sync that does not complete is asked again.** A connection left in `Started` or `Agreed` is offered new keys after 60 s, then after a wait that doubles up to 30 minutes; one a restart left mid re-sync is watched again. `AgentPort::sync_state` reads a connection's state.
+- **Post-quantum comes back after a re-sync without the application's messages.** On a connection that has re-synced, a message received while the KEM is not on both ways is answered with a content-free `EREADY` (at most 8 until it is on), so an application that sends nothing until post-quantum is back does not wait until it closes the connection.
+- **`Client::reconnect()` works in WebAssembly too**: every tunnelled relay is dropped and dialled again, and its back-off starts over.
+- **A saved community's connection is never deleted for want of post-quantum.** One whose post-quantum did not come back within a minute after a re-sync is kept, held as before, reported and repaired; a join or a move still closes.
+- The raw client's `ZaunEvent` names `messageSent` and `messageSendFailed`, which it already emitted.
+
 ### zaun-client 0.13.0 (zaun-v0.13.0, 2026-12-10: the `zaun` crate and its JS package, since zaun-v0.12.2)
 
 This release makes file transfers much faster for clients without threads (WebAssembly in browsers, Node.js and Bun) and adds a `ManageBots` permission. It requires zaun-host 0.8.0 or later.
