@@ -7,6 +7,7 @@
 //! cargo test --release -p zaun-client --test live_latency -- --ignored --nocapture
 //! ```
 //!
+//! The host's message and reaction budgets are raised: what is measured is the way there.
 //! `ZAUN_LATENCY_N` sets the samples per scenario (default 30). To add a relay's round trip,
 //! run it in a private network namespace with `tc qdisc add dev lo root netem delay 25ms`
 //! (`scripts/latency.sh` does both); every hop (client → relay → host → relay → member) then
@@ -89,6 +90,22 @@ fn timed_log(name: &str) -> Box<dyn std::io::Write + Send> {
         n += 1;
     };
     Box::new(Stamped(std::fs::File::create(path).unwrap(), true))
+}
+
+/// A pause of 100–219 ms, a different one for each `i`: a person acts at no fixed moment,
+/// and a fixed one can fall in step with the clients' own timers (an ack's 100 ms wait for a
+/// command to go with) and measure that coincidence.
+fn pause(i: usize) {
+    let spread = u64::try_from(i * 37 % 120).unwrap();
+    std::thread::sleep(Duration::from_millis(100 + spread));
+}
+
+/// Message and reaction budgets far above what a scenario spends: a burst then measures the
+/// relays and the host, not the rate limits (which refuse it and say when to send again).
+fn roomy_budgets(config: &mut HostConfig) {
+    for rule in ["member.messages", "member.reactions"] {
+        config.limits.rules.push((rule.to_owned(), 10_000, 60_000));
+    }
 }
 
 /// What an observer saw, keyed by what it was about, with when it arrived.
@@ -219,6 +236,7 @@ fn what_members_feel() {
         vec![smp.clone()],
     );
     config.creation = CreationPolicy::Open;
+    roomy_budgets(&mut config);
     if std::env::var_os("ZAUN_LIVE_HOST_DEBUG").is_some() {
         config.log_level = zaun_host::log::Level::Debug;
     }
@@ -304,18 +322,18 @@ fn what_members_feel() {
         react.push(ms(
             seen_at(&owners, &format!("react {} 👍", p.id()), 30) - t0
         ));
-        std::thread::sleep(Duration::from_millis(100));
+        pause(2 * i);
         let text = format!("edited {i}");
         let t0 = Instant::now();
         p.edit(text.as_str()).unwrap();
         edit.push(ms(seen_at(&owners, &format!("update {text}"), 30) - t0));
-        std::thread::sleep(Duration::from_millis(100));
+        pause(2 * i + 1);
     }
-    for p in posts.iter().take(n.min(15)) {
+    for (i, p) in posts.iter().take(n.min(15)).enumerate() {
         let t0 = Instant::now();
         p.delete().unwrap();
         delete.push(ms(seen_at(&owners, &format!("delete {}", p.id()), 30) - t0));
-        std::thread::sleep(Duration::from_millis(100));
+        pause(i);
     }
     rows.push(Row {
         name: "reaction: seen by the other",
@@ -345,6 +363,27 @@ fn what_members_feel() {
         ms: typing,
     });
 
+    // 4b. A post right after a typing signal, as a composer sends them: the post's answer
+    // and its arrival, after the host's 3 s typing throttle so the signal really goes.
+    let (mut accept, mut visible) = (Vec::new(), Vec::new());
+    for i in 0..n.min(10) {
+        std::thread::sleep(Duration::from_millis(3_200));
+        let text = format!("typed {i}");
+        let t0 = Instant::now();
+        mine.start_typing().unwrap();
+        mine.send(text.as_str()).unwrap();
+        accept.push(ms(t0.elapsed()));
+        visible.push(ms(seen_at(&owners, &format!("create {text}"), 30) - t0));
+    }
+    rows.push(Row {
+        name: "post after typing: sender's answer",
+        ms: accept,
+    });
+    rows.push(Row {
+        name: "post after typing: seen by the other",
+        ms: visible,
+    });
+
     // 5. History: the newest page and an older one, as a channel switch asks for them.
     let theirs = community.channel(general.id());
     let (mut newest, mut older) = (Vec::new(), Vec::new());
@@ -371,48 +410,81 @@ fn what_members_feel() {
         ms: older,
     });
 
-    // 6. Away and back: the member's app closes, the owner posts 20, the app starts again.
-    let mut ready = Vec::new();
-    let mut caught_up = Vec::new();
-    let mut started = Vec::new();
+    // 6. Away and back: the member's app closes, the owner posts 20 (then 100), the app
+    // starts again. The rounds after the first close a client that has just caught up.
     let mut member = member;
-    for round in 0..3 {
-        member.close();
-        drop(member);
-        for i in 0..20 {
-            community
-                .channel(general.id())
-                .send(format!("away {round} {i}").as_str())
-                .unwrap();
-        }
-        mark("restart");
-        let t0 = Instant::now();
-        member = client(dir.path(), "member", &smp);
-        started.push(ms(t0.elapsed()));
-        mark("started");
-        let members = observe(&member);
-        seen_at(&members, &format!("ready {}", community.id()), 60);
-        ready.push(ms(t0.elapsed()));
-        seen_at(&members, &format!("create away {round} 19"), 60);
-        caught_up.push(ms(t0.elapsed()));
+    for (misses, rounds) in [(20, 3), (100, 2)] {
+        let away = away_and_back(
+            &mut member,
+            &community,
+            general.id(),
+            misses,
+            rounds,
+            &smp,
+            dir.path(),
+        );
+        rows.extend(away);
     }
-    rows.push(Row {
-        name: "restart: store open, client started",
-        ms: started,
-    });
-    rows.push(Row {
-        name: "restart: app start to ready",
-        ms: ready,
-    });
-    rows.push(Row {
-        name: "restart: app start to 20 missed posts",
-        ms: caught_up,
-    });
 
     report(&rows);
     owner.close();
     member.close();
     host.stop();
+}
+
+/// Closes `member`'s app `rounds` times; each time the owner posts `misses` messages, and the
+/// app starts again. Rows: the store's open, app start to ready, and to the last missed post.
+fn away_and_back(
+    member: &mut Client,
+    community: &zaun_client::Community,
+    channel: zaun_client::protocol::ids::ChannelId,
+    misses: usize,
+    rounds: usize,
+    smp: &str,
+    dir: &Path,
+) -> Vec<Row> {
+    let (mut started, mut ready, mut caught_up) = (Vec::new(), Vec::new(), Vec::new());
+    for round in 0..rounds {
+        member.close();
+        for i in 0..misses {
+            community
+                .channel(channel)
+                .send(format!("away {misses} {round} {i}").as_str())
+                .unwrap();
+        }
+        mark("restart");
+        let t0 = Instant::now();
+        *member = client(dir, "member", smp);
+        started.push(ms(t0.elapsed()));
+        mark("started");
+        let members = observe(member);
+        seen_at(&members, &format!("ready {}", community.id()), 60);
+        ready.push(ms(t0.elapsed()));
+        let last = misses - 1;
+        seen_at(
+            &members,
+            &format!("create away {misses} {round} {last}"),
+            120,
+        );
+        caught_up.push(ms(t0.elapsed()));
+    }
+    let name = |what: &str| -> &'static str {
+        Box::leak(format!("restart, {misses} missed: {what}").into_boxed_str())
+    };
+    vec![
+        Row {
+            name: name("store open, client started"),
+            ms: started,
+        },
+        Row {
+            name: name("app start to ready"),
+            ms: ready,
+        },
+        Row {
+            name: name("app start to the last missed post"),
+            ms: caught_up,
+        },
+    ]
 }
 
 /// A busy channel: `ZAUN_BUSY_RATE` posts a second (default 20) for `ZAUN_BUSY_SECS` (default
@@ -445,6 +517,7 @@ fn a_busy_channel() {
         vec![smp.clone()],
     );
     config.creation = CreationPolicy::Open;
+    roomy_budgets(&mut config);
     let host = Host::start(config).unwrap();
     let owner = client(dir.path(), "owner", &smp);
     let community = owner
