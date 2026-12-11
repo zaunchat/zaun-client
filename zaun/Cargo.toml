@@ -16,13 +16,13 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
-zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "4d7434b86e55378716f603f92c9cad14d973dffb" }
+zaun-community-protocol = { git = "https://github.com/zaunchat/zaun-community", rev = "0016c48cf43ef62ca33871dcd72226d9b71ef243" }
 # Bot registries (AGPL-3.0-only): catalog, history and package checks for `verifyCatalog`,
 # `verifyHistory` and `inspectPackage`. `zaun-registry-wasm` holds the reports the registry's
 # own browser verifier gives, so the app and the marketplace say the same thing. No `net`:
 # the client brings its own bytes.
-zaun-registry = { git = "https://github.com/zaunchat/zaun-registry", rev = "f82f92d74894d4113c7094844ba838e26bdfbd95", default-features = false }
-zaun-registry-wasm = { git = "https://github.com/zaunchat/zaun-registry", rev = "f82f92d74894d4113c7094844ba838e26bdfbd95" }
+zaun-registry = { git = "https://github.com/zaunchat/zaun-registry", rev = "7c2752c33d91943c0e8a1e13ce138d2239032626", default-features = false }
+zaun-registry-wasm = { git = "https://github.com/zaunchat/zaun-registry", rev = "7c2752c33d91943c0e8a1e13ce138d2239032626" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -49,8 +49,8 @@ js-sys = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = "3"
-zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "4d7434b86e55378716f603f92c9cad14d973dffb" }
-zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "4d7434b86e55378716f603f92c9cad14d973dffb" }
+zaun-community-engine = { git = "https://github.com/zaunchat/zaun-community", rev = "0016c48cf43ef62ca33871dcd72226d9b71ef243" }
+zaun-host = { git = "https://github.com/zaunchat/zaun-community", rev = "0016c48cf43ef62ca33871dcd72226d9b71ef243" }
 
 [lints.rust]
 unsafe_code = "deny"

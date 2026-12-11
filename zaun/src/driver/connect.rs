@@ -18,7 +18,8 @@ pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig
 }
 
 /// Every session's configuration: this client's text budget and the capabilities it offers in
-/// `session.hello` (the protocol's, plus `embeds` and `members.lazy`), then `config`'s changes.
+/// `session.hello` (the protocol's, `frag` and `ack.prompt`, plus `embeds` and `members.lazy`),
+/// then `config`'s changes.
 pub(super) fn session_config(
     host: ExpectedHost,
     config: impl FnOnce(&mut SessionConfig),
@@ -439,6 +440,9 @@ mod tests {
     #[test]
     fn the_hello_offers_embeds_and_lazy_members_beside_the_protocols_own_capabilities() {
         let c = session_config(ExpectedHost::Id(HostId::from_bytes([7; 32])), |_| {});
-        assert_eq!(c.capabilities, ["frag", "embeds", "members.lazy"]);
+        assert_eq!(
+            c.capabilities,
+            ["frag", "ack.prompt", "embeds", "members.lazy"]
+        );
     }
 }

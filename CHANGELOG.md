@@ -147,7 +147,7 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.13.0)
 
-Built on zaun-community `main` at 08a8514 and zaun-registry bd3a449. The new calls need
+Built on zaun-community `main` at 0016c48 and zaun-registry 7c2752c. The new calls need
 zaun-host 0.11.0's `members.lazy`; with an older host everything works as before.
 
 #### Added
@@ -207,6 +207,13 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
 
 #### Changed
 
+- **Acks the host promptly where it asks (`ack.prompt`, offered in every hello).** With a host
+  that lists it (zaun-community after zaun-host 0.11.0), a session also acks every 4 messages
+  and 2 s after an event, counted from its last ack or command, and the host sends it at most
+  8 messages past that; so a client that was closed finds at most 8 stale messages ahead of its
+  next welcome instead of up to 48, each a relay round trip. Over a 50 ms relay round trip,
+  app start to ready went from 1.3 s to 0.69 s with 20 posts missed, and from 2.6 s to 0.69 s
+  with 100. A member that only reads sends more acks (one every 4 messages instead of 16).
 - **Commands made together leave together.** The native driver handles every request and
   SimpleX event already waiting before it sends (the WebAssembly one already did), so frames
   made at once go in one batch, in as few SimpleX messages as fit (specification §5.4). A host

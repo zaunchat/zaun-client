@@ -7,7 +7,8 @@
 //! cargo test --release -p zaun-client --test live_latency -- --ignored --nocapture
 //! ```
 //!
-//! The host's message and reaction budgets are raised: what is measured is the way there.
+//! The host's message and reaction budgets are raised and its duplicate checks are off: what
+//! is measured is the way there.
 //! `ZAUN_LATENCY_N` sets the samples per scenario (default 30). To add a relay's round trip,
 //! run it in a private network namespace with `tc qdisc add dev lo root netem delay 25ms`
 //! (`scripts/latency.sh` does both); every hop (client → relay → host → relay → member) then
@@ -106,6 +107,10 @@ fn roomy_budgets(config: &mut HostConfig) {
     for rule in ["member.messages", "member.reactions"] {
         config.limits.rules.push((rule.to_owned(), 10_000, 60_000));
     }
+    // The scenarios' posts differ in a number only: the same shape, which the host refuses
+    // past a few a minute.
+    config.limits.abuse.duplicates = 0;
+    config.limits.abuse.near_duplicates = 0;
 }
 
 /// What an observer saw, keyed by what it was about, with when it arrived.
