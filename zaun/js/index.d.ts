@@ -1138,6 +1138,13 @@ export class Channel {
    * viewed (`client.setViewing`), the host sends this one's only as counts and mentions;
    * viewing it reads them and brings this back to 0. */
   readonly unread: number;
+  /** Unread posts: new messages by other members the host counted while another channel was
+   * viewed (a host with `activity.counts`; 0 from an older one). A badge that counts
+   * messages, not events; viewing the channel brings it back to 0. */
+  readonly unreadPosts: number;
+  /** Of `unreadPosts`, those that mention this member (each also came at once as a
+   * `messageCreate`, so notify from that). */
+  readonly unreadMentions: number;
   /** A voice channel's capacity, `min(user_limit, mesh_max)` with the host's `mesh_max` from
    * its welcome; `null` for another kind, or while the welcome named no voice. */
   readonly voiceCapacity: number | null;

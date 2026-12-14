@@ -74,6 +74,13 @@ pub struct CommunityData {
     /// (`channel.activity` digests and early mentions, specification §10.5), per channel. A
     /// channel with none has no entry, and an entry leaves with its channel.
     pub unread: BTreeMap<ChannelId, u64>,
+    /// Unread posts: new messages by other members above this client's cursor, as the host
+    /// counted them in its digests (`activity.counts`, zaun-host after 0.11.0), per channel;
+    /// mentions of this member among them in [`CommunityData::unread_mentions`]. A channel
+    /// with none has no entry; an entry leaves with its channel, or once it is read.
+    pub unread_posts: BTreeMap<ChannelId, u64>,
+    /// Of [`CommunityData::unread_posts`], those that mention this member.
+    pub unread_mentions: BTreeMap<ChannelId, u64>,
     /// The host's `mesh_max` (most participants in any voice channel), from its last welcome
     /// (`session.welcome.voice`); `None` before one, or when the host runs no voice. See
     /// [`CommunityData::voice_capacity`].
@@ -134,6 +141,8 @@ impl CommunityData {
             member_count: None,
             online_count: None,
             unread: BTreeMap::new(),
+            unread_posts: BTreeMap::new(),
+            unread_mentions: BTreeMap::new(),
             voice_mesh_max: None,
             voice_policy: None,
             expression_limits: None,
@@ -147,6 +156,19 @@ impl CommunityData {
     #[must_use]
     pub fn unread_in(&self, channel: &ChannelId) -> u64 {
         self.unread.get(channel).copied().unwrap_or(0)
+    }
+
+    /// Unread posts of `channel` the host counted (0 when none, not known, or from a host
+    /// that does not count).
+    #[must_use]
+    pub fn unread_posts_in(&self, channel: &ChannelId) -> u64 {
+        self.unread_posts.get(channel).copied().unwrap_or(0)
+    }
+
+    /// Unread posts of `channel` that mention this member, as the host counted them.
+    #[must_use]
+    pub fn unread_mentions_in(&self, channel: &ChannelId) -> u64 {
+        self.unread_mentions.get(channel).copied().unwrap_or(0)
     }
 
     /// Takes the voice settings of the host's latest welcome (`None`: voice is off there).
@@ -302,6 +324,8 @@ impl CommunityData {
             Event::ChannelDeleted(d) => {
                 self.channels.remove(&d.channel_id);
                 self.unread.remove(&d.channel_id);
+                self.unread_posts.remove(&d.channel_id);
+                self.unread_mentions.remove(&d.channel_id);
                 self.typing.remove(&d.channel_id); // typing
                 self.typing_seq.remove(&d.channel_id);
             }

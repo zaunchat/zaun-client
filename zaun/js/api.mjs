@@ -954,6 +954,16 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get unread() {
       return this.community.data?.unread?.[this.id] ?? 0;
     }
+
+    /** Unread posts the host counted (`activity.counts`): messages, not events. */
+    get unreadPosts() {
+      return this.community.data?.unread_posts?.[this.id] ?? 0;
+    }
+
+    /** Of `unreadPosts`, those that mention this member. */
+    get unreadMentions() {
+      return this.community.data?.unread_mentions?.[this.id] ?? 0;
+    }
     /** A voice channel's capacity: its `user_limit` capped by the host's `mesh_max` (from
      * its welcome); `null` for another kind, or while the host's welcome named no voice. */
     get voiceCapacity() {

@@ -145,6 +145,31 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.14.1)
+
+Built on zaun-community `main` at 92ae382 and zaun-registry 80a01ba. The new capabilities
+need a host after zaun-host 0.11.0; with an older host everything works as before.
+
+#### Added
+
+- **Unread posts and mentions without fetching (`activity.counts`, offered in every hello).**
+  A host that lists it counts, in each `channel.activity` digest, the posts by other members
+  and the mentions of this member it did not push. `Channel::unread_posts` /
+  `Channel::unread_mentions` (JS `channel.unreadPosts` / `channel.unreadMentions`,
+  `CommunityData::unread_posts` / `unread_mentions`) add them up until the channel is read:
+  a badge can count messages instead of events (`Channel::unread` also counts edits,
+  reactions and deletions), and a client no longer needs to load a channel's newest page to
+  know how much is new. Mentions still come at once as messages, so notify from those.
+
+#### Changed
+
+- **A busy channel costs fewer messages (`push.hold`, offered in every hello).** A host that
+  lists it holds a busy connection's pushes for 200 ms up to 1 s and sends them together, one
+  SimpleX message (one padded block) for many events, instead of one message each; a quiet
+  connection is pushed at once, and answers, a member's own events, voice and interactions
+  never wait. A member reading a channel with 50 posts 100 ms apart got 10 messages instead
+  of 50. Nothing changes in how events arrive: the session already took batches in order.
+
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.13.0)
 
 Built on zaun-community `main` at 0016c48 and zaun-registry 7c2752c. The new calls need

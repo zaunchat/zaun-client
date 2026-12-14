@@ -56,8 +56,8 @@ impl Driver {
         link.early.seen(channel, seq, cursor)
     }
 
-    /// Copies the session's unread count (events the host reported above the cursor) of
-    /// `channels` into the community's cache.
+    /// Copies the session's unread counts (events the host reported above the cursor, and the
+    /// posts and mentions among them it counted) of `channels` into the community's cache.
     pub(crate) fn note_unread(
         &self,
         friend: i64,
@@ -75,12 +75,18 @@ impl Driver {
             return;
         };
         for id in channels {
-            let unread = cursors.unread(&id);
             let known = c.channels.contains_key(&id) || c.dms.contains_key(&id);
-            if unread == 0 || !known {
-                c.unread.remove(&id);
-            } else {
-                c.unread.insert(id, unread);
+            let counts = [
+                (&mut c.unread, cursors.unread(&id)),
+                (&mut c.unread_posts, cursors.unread_posts(&id)),
+                (&mut c.unread_mentions, cursors.unread_mentions(&id)),
+            ];
+            for (map, n) in counts {
+                if n == 0 || !known {
+                    map.remove(&id);
+                } else {
+                    map.insert(id, n);
+                }
             }
         }
     }

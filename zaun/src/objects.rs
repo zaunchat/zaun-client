@@ -510,6 +510,27 @@ impl Channel {
         self.community.read(|c| c.unread_in(&self.id)).unwrap_or(0)
     }
 
+    /// Unread posts: new messages by other members the host counted while another channel
+    /// was viewed (`activity.counts`, a host after zaun-host 0.11.0; 0 from an older one),
+    /// for a badge that counts messages rather than [`Channel::unread`]'s events. Viewing
+    /// the channel reads them and brings this back to 0. A hint: a lost digest loses its
+    /// count.
+    #[must_use]
+    pub fn unread_posts(&self) -> u64 {
+        self.community
+            .read(|c| c.unread_posts_in(&self.id))
+            .unwrap_or(0)
+    }
+
+    /// Of [`Channel::unread_posts`], those that mention this member. Each such message also
+    /// came at once ([`Event::Message`](crate::Event::Message)), so notify from that.
+    #[must_use]
+    pub fn unread_mentions(&self) -> u64 {
+        self.community
+            .read(|c| c.unread_mentions_in(&self.id))
+            .unwrap_or(0)
+    }
+
     /// A voice channel's capacity: its `user_limit` capped by the host's `mesh_max`
     /// (specification §8.12; see [`CommunityData::voice_capacity`]). `None` for another kind.
     #[must_use]

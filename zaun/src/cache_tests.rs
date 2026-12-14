@@ -104,6 +104,30 @@ fn channel_events_update_the_cache() {
 }
 
 #[test]
+fn counted_unread_posts_and_mentions_leave_with_their_channel() {
+    let mut c = community();
+    c.unread.insert(GENERAL, 7);
+    c.unread_posts.insert(GENERAL, 4);
+    c.unread_mentions.insert(GENERAL, 1);
+    assert_eq!(
+        (c.unread_posts_in(&GENERAL), c.unread_mentions_in(&GENERAL)),
+        (4, 1)
+    );
+    let json = serde_json::to_value(&c).unwrap();
+    assert_eq!(
+        json["unread_posts"][GENERAL.to_b64()],
+        4,
+        "the JS package reads it"
+    );
+    c.apply(&event(
+        "channel.deleted",
+        json!({ "channel_id": GENERAL.to_b64() }),
+    ));
+    assert!(c.unread.is_empty() && c.unread_posts.is_empty() && c.unread_mentions.is_empty());
+    assert_eq!(c.unread_posts_in(&GENERAL), 0);
+}
+
+#[test]
 fn permissions_follow_roles_and_channel_overrides() {
     let mut c = community();
     assert!(c.can(&ME, Some(&GENERAL), Permissions::SEND_MESSAGES, 0));
