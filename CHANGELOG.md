@@ -147,8 +147,8 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.14.1)
 
-Built on zaun-community `main` at 92ae382 and zaun-registry 80a01ba. The new capabilities
-need a host after zaun-host 0.11.0; with an older host everything works as before.
+Built on zaun-community `main` at 92ae382 (zaun-host 0.12.0) and zaun-registry 80a01ba. The
+new capabilities need zaun-host 0.12.0 or later; with an older host everything works as before.
 
 #### Added
 
