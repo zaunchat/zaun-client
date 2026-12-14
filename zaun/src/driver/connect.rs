@@ -18,7 +18,8 @@ pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig
 }
 
 /// Every session's configuration: this client's text budget and the capabilities it offers in
-/// `session.hello` (the protocol's, `frag` and `ack.prompt`, plus `embeds` and `members.lazy`),
+/// `session.hello` (the protocol's, `frag`, `ack.prompt`, `push.hold` and `activity.counts`,
+/// plus `embeds` and `members.lazy`),
 /// then `config`'s changes.
 pub(super) fn session_config(
     host: ExpectedHost,
@@ -442,7 +443,14 @@ mod tests {
         let c = session_config(ExpectedHost::Id(HostId::from_bytes([7; 32])), |_| {});
         assert_eq!(
             c.capabilities,
-            ["frag", "ack.prompt", "embeds", "members.lazy"]
+            [
+                "frag",
+                "ack.prompt",
+                "push.hold",
+                "activity.counts",
+                "embeds",
+                "members.lazy"
+            ]
         );
     }
 }
