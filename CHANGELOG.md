@@ -258,6 +258,18 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.14.2 (zaun-v0.14.2, 2026-12-14: the `zaun` crate and its JS package, since zaun-v0.14.1)
+
+This release adds unread post and mention counts that arrive without fetching, and lets a busy host batch pushes into fewer SimpleX messages. It works with zaun-host 0.8.0 or later; the new capabilities need zaun-host 0.12.0 or later, and with an older host everything works as before.
+
+#### Added
+
+- **Unread posts and mentions without fetching (`activity.counts`, offered in every hello).** A host that lists it counts, in each `channel.activity` digest, the posts by other members and the mentions of this member it did not push. `Channel::unread_posts` / `Channel::unread_mentions` (JS `channel.unreadPosts` / `channel.unreadMentions`, `CommunityData::unread_posts` / `unread_mentions`) add them up until the channel is read: a badge can count messages instead of events (`Channel::unread` also counts edits, reactions and deletions), and a client no longer needs to load a channel's newest page to know how much is new. The counts go back to 0 once the channel is read, leave with the channel, and are 0 from an older host. Mentions still come at once as messages, so notify from those.
+
+#### Changed
+
+- **A busy channel costs fewer messages (`push.hold`, offered in every hello).** A host that lists it holds a busy connection's pushes for 200 ms up to 1 s and sends them together, one SimpleX message (one padded block) for many events, instead of one message each; a quiet connection is pushed at once, and answers, a member's own events, voice and interactions never wait. A member reading a channel with 50 posts 100 ms apart got 10 messages instead of 50. Nothing changes in how events arrive: the session already took batches in order.
+
 ### zaun-client 0.14.1 (zaun-v0.14.1, 2026-12-14: the `zaun` crate and its JS package, since zaun-v0.14.0)
 
 zaun-client 0.14.1 keeps a voice channel's list of people when the channel is edited, and gets messages out sooner. Works with zaun-host 0.8.0 or later; built on zaun-community `main` at 0016c48 and zaun-registry 7c2752c.
