@@ -99,6 +99,8 @@ mod around_tests;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
+mod cache_voice_tests;
+#[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod events_tests;
 #[cfg(test)]

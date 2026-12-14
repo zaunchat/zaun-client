@@ -224,6 +224,22 @@ impl CommunityData {
         self.channels.get(id).map_or(0, |c| c.position)
     }
 
+    /// Takes a channel object from an event. The host fills `voice_participants` and
+    /// `head_seq` only in `sync.snapshot` (§8.2, §8.12), so an event's object without them
+    /// keeps the cached ones: replacing them would empty a voice channel's roster for everyone
+    /// but its next joiner.
+    fn channel_changed(&mut self, mut c: Channel) {
+        if let Some(old) = self.channels.get_mut(&c.channel_id) {
+            if c.voice_participants.is_none() {
+                c.voice_participants = old.voice_participants.take();
+            }
+            if c.head_seq.is_none() {
+                c.head_seq = old.head_seq;
+            }
+        }
+        self.channels.insert(c.channel_id, c);
+    }
+
     /// Puts a participant in a voice channel's roster, without its key material.
     fn voice_set(&mut self, channel: ChannelId, p: &VoiceParticipant) {
         let Some(c) = self.channels.get_mut(&channel) else {
@@ -270,8 +286,7 @@ impl CommunityData {
             Event::CommunityUpdated(p) => self.profile = Some(*p),
             Event::ChannelCreated(c) => {
                 if crate::dm::DmChannel::from_channel(&c.channel).is_none() {
-                    self.channels
-                        .insert(c.channel.channel_id, c.channel.clone());
+                    self.channel_changed(c.channel.clone());
                 }
             }
             // DM: opened (by either side) and closed for this member.
@@ -283,9 +298,7 @@ impl CommunityData {
             Event::DmClosed(d) => {
                 self.dms.remove(&d.channel_id);
             }
-            Event::ChannelUpdated(c) => {
-                self.channels.insert(c.channel_id, (**c).clone());
-            }
+            Event::ChannelUpdated(c) => self.channel_changed((**c).clone()),
             Event::ChannelDeleted(d) => {
                 self.channels.remove(&d.channel_id);
                 self.unread.remove(&d.channel_id);

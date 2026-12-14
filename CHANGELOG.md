@@ -233,6 +233,20 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.14.1 (zaun-v0.14.1, 2026-12-14: the `zaun` crate and its JS package, since zaun-v0.14.0)
+
+zaun-client 0.14.1 keeps a voice channel's list of people when the channel is edited, and gets messages out sooner. Works with zaun-host 0.8.0 or later; built on zaun-community `main` at 0016c48 and zaun-registry 7c2752c.
+
+#### Fixed
+
+- **Editing a voice channel no longer empties its list of people for other members.** The host sends who is in a voice channel (`voice_participants`) and its `head_seq` only in `sync.snapshot`, and a `channel.updated` (or a `channel.created` for a channel seen again) replaced the cached channel whole, so a rename or any other edit showed the channel empty until someone joined, and then held only the joiner. A channel object without them now keeps the cached ones; joins and leaves change the kept list, and a snapshot still replaces it.
+
+#### Changed
+
+- **Acks the host promptly where it asks (`ack.prompt`, offered in every hello).** With a host that lists it (zaun-community after zaun-host 0.11.0), a session also acks every 4 messages and 2 s after an event, so a client that was closed finds at most 8 stale messages ahead of its next welcome instead of up to 48: over a 50 ms relay round trip, app start to ready went from 2.6 s to 0.69 s with 100 posts missed.
+- **Commands made together leave together.** The native driver handles every request and SimpleX event already waiting before it sends, so frames made at once go in one batch: over a 50 ms relay round trip, 30 posts sent at once all reached another member within 325 ms (1.8 s before), and a post sent right after a typing signal in 109 ms (207 ms).
+- **Several messages of one connection in flight**: a message queued behind another goes before the relay answers that one (up to 8 per connection), so a post right after a typing signal no longer waits a relay round trip on the sender's side.
+
 ### zaun-client 0.14.0 (zaun-v0.14.0, 2026-12-11: the `zaun` crate and its JS package, since zaun-v0.13.0)
 
 zaun-client 0.14.0 makes a broken community connection report itself and repair itself, adds client-side rate-limit holds and pacing, loads a large community's members lazily, and sends batched application data in fewer messages. Works with zaun-host 0.8.0 or later; built on zaun-community `main` at 08a8514 and zaun-registry bd3a449.
