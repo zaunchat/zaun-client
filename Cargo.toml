@@ -145,3 +145,11 @@ required-features = ["native"]
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# Encrypted channels (zaun-community ADR-0023): OpenMLS's ciphersuite and signature enums are
+# closed, so zaun-community vendors openmls_traits with Zaun's suite, and an empty stand-in for
+# an optional OpenMLS backend whose rusqlite would link a second sqlite3. Patched from the same
+# zaun-community commit the zaun crate pins.
+[patch.crates-io]
+openmls_traits = { git = "https://github.com/zaunchat/zaun-community", rev = "3ee4da5d105ffae69f74ab4121a1ac538976e5cc" }
+openmls_sqlite_storage = { git = "https://github.com/zaunchat/zaun-community", rev = "3ee4da5d105ffae69f74ab4121a1ac538976e5cc" }
