@@ -290,6 +290,18 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.15.0 (zaun-v0.15.0, 2026-12-15: the `zaun` crate and its JS package, since zaun-v0.14.2)
+
+zaun-client 0.15.0 adds member bios and banners, a community's own icon and banner, and the options a slash command was invoked with. It works with zaun-host 0.8.0 or later; the new calls need zaun-host 0.13.0, and against an older host everything works as before with the new fields absent.
+
+#### Added
+
+- **Member bios and banners.** The member record (`Member` data, JS `member.data`) gains `bio` (plain text, 1–190 characters, at most 8 line breaks), `banner` (a picture object like `avatar`: `{hash, mime, animated, width, height, size}`, 3:1) and `banner_focus` (0–100, the part of the banner a wider strip shows; absent means 50). Set them with `Community::set_bio`, `set_banner(image, focus)` and `set_banner_focus` (JS `community.setBio`, `setBanner(file, {focus})`, `setBannerFocus`; raw `setBio`, `setBanner`, `setBannerFocus`), and read them with `Member::bio`, `banner`, `banner_focus` and `banner_bytes` (JS `member.bio`, `banner`, `bannerFocus`, `bannerBytes()`, `bannerUrl()`). Moderators can reset a profile with `Member::reset_profile(bio, banner, reason)` (JS `member.resetProfile({bio, banner, reason})`).
+- **Banner checking before upload.** `expressions::prepare_banner` (raw `prepareBannerImage`) strips and checks a banner the way the host will: still WebP/PNG/JPEG 300–1500 px wide and at most 512 KiB, animated WebP/GIF 300–960 px wide and at most 1 MiB, width 3 × height.
+- **A community's own icon and banner.** The community profile (`CommunityData::profile`, `Community::profile`) gains `icon`, `banner` and `banner_focus`. Members with Manage Community set them with `Community::set_community_icon` (an avatar's limits), `set_community_banner(image, focus)` and `set_community_banner_focus` (JS and raw `setCommunityIcon`, `setCommunityBanner`, `setCommunityBannerFocus`). Show the profile's icon where there is one, otherwise the descriptor's.
+- **Fetching pictures by hash.** `Community::picture_bytes` (JS `pictureBytes`, `pictureUrl`) fetches any of these pictures by hash, checked by size and SHA3-256, through the image cache; large ones come as files, as for avatars.
+- **Slash command options in interaction metadata.** A bot answer's `interaction` (`Message::interaction()`, `event::Message::interaction`, an `InteractionMetadata`; JS `message.interaction`) now carries `options`, the options the invoker gave, with subcommands nested and attachment options left out, so a reader can run the same command again.
+
 ### zaun-client 0.14.2 (zaun-v0.14.2, 2026-12-14: the `zaun` crate and its JS package, since zaun-v0.14.1)
 
 This release adds unread post and mention counts that arrive without fetching, and lets a busy host batch pushes into fewer SimpleX messages. It works with zaun-host 0.8.0 or later; the new capabilities need zaun-host 0.12.0 or later, and with an older host everything works as before.
