@@ -107,6 +107,7 @@ fn a_deaf_stay_never_asks_for_keys() {
         ice_servers: Vec::new(),
         ice_policy: IcePolicy::Relay,
         mesh_max: 8,
+        bitrate: 64_000,
     };
     let mut sb = Stay::new(b.id, &joined, kb, false, true, false);
     sb.begin(&joined, 0);

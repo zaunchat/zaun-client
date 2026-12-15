@@ -60,6 +60,8 @@ extern "C" {
     fn send_frame(this: &Peers, frame: &[u8], samples: u32) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, js_name = closeAll)]
     fn close_all(this: &Peers);
+    #[wasm_bindgen(method, js_name = setBitrate)]
+    fn set_bitrate(this: &Peers, bps: u32);
 }
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -68,11 +70,12 @@ const TYPES: &str = r#"
  * (`{member, reason}`), `connected` (`{member}`: media is up), `track` (`{member, stream}`:
  * play it; browsers), `video` (`{member, kind, stream}`: a camera or screen share started, or
  * ended with `stream: null`; browsers), `audio` (`{member, frame}`: one opened Opus frame;
- * Node.js and Bun), `rekeyed` (`{epoch}`), `keyChanged` (`{member}`: not the pinned key; no
+ * Node.js and Bun), `rekeyed` (`{epoch}`), `bitrate` (`{bitrate}`: the channel's Opus bitrate
+ * changed; a browser already encodes at it), `keyChanged` (`{member}`: not the pinned key; no
  * connection), `ended` (`{reason, moved_to}`) and `warning` (`{detail}`). */
 export type VoiceEventName =
   | "joined" | "updated" | "left" | "connected" | "track" | "video" | "audio" | "rekeyed"
-  | "keyChanged" | "ended" | "warning";
+  | "bitrate" | "keyChanged" | "ended" | "warning";
 "#;
 
 /// A stay's pins in the browser: read from the client's copy, saved through the driver, which
@@ -227,6 +230,11 @@ impl VoiceInner {
                         let _ = p.set_video_track(kind.name(), &JsValue::NULL);
                     }
                 }
+                Act::Bitrate(bps) => {
+                    if let Some(p) = self.peers.borrow().as_ref() {
+                        p.set_bitrate(bps);
+                    }
+                }
                 Act::Event(e) => self.emit_event(&e),
                 Act::End(e) => {
                     self.finish();
@@ -300,6 +308,7 @@ impl VoiceInner {
                 return;
             }
             VoiceEvent::Rekeyed(epoch) => ("rekeyed", to_js(&json!({ "epoch": epoch }))),
+            VoiceEvent::BitrateChanged(bps) => ("bitrate", to_js(&json!({ "bitrate": bps }))),
             VoiceEvent::KeyChanged { member } => {
                 ("keyChanged", to_js(&json!({ "member": member })))
             }
@@ -630,6 +639,14 @@ impl WebVoice {
         self.inner.channel.to_b64()
     }
 
+    /// The channel's Opus bitrate in bits per second: a browser encodes its track at it, and
+    /// Node.js and Bun encode what they give `sendAudio` at it. It follows each change (the
+    /// `bitrate` event).
+    #[wasm_bindgen(getter)]
+    pub fn bitrate(&self) -> u32 {
+        self.inner.stay.try_borrow().map_or(0, |s| s.bitrate())
+    }
+
     /// Whether frames go out now: not muted by this member or a moderator, and allowed to
     /// speak.
     #[wasm_bindgen(getter, js_name = canSend)]
@@ -938,6 +955,7 @@ pub(super) async fn join(
     });
     let (obj, keep) = hooks(&inner);
     let peers = Peers::new(&rtc_config(paths, &joined.ice_servers), &obj, &o.track);
+    peers.set_bitrate(joined.bitrate);
     *inner.peers.borrow_mut() = Some(peers);
     *inner.hooks.borrow_mut() = keep;
     shared

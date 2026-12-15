@@ -209,6 +209,16 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
 
 #### Added
 
+- **Voice channel bitrate.** A voice channel carries the Opus bitrate everyone in it encodes
+  at (8 000–128 000 bits per second, default 64 000): `Channel::bitrate()` reads it and
+  `Channel::set_bitrate(Some(bps) | None)` sets it (`MANAGE_CHANNELS`; JS `channel.bitrate`,
+  `channel.setBitrate(bps | null)`). A `VoiceSession` follows it from `voice.join` and each
+  `channel.updated`: `VoiceSession::bitrate()`, `VoiceEvent::BitrateChanged`, and
+  `VoiceSession::ffmpeg_options()` for an `AudioPlayer` that transcodes at it. In a browser
+  the stay encodes its track at it itself (the audio sender's `maxBitrate`, changed live,
+  and `maxaveragebitrate` asked of peers); JS `voice.bitrate` and the `bitrate` event. Needs
+  a zaun-community with voice channel bitrates (`voice.join`'s `bitrate`).
+
 - **Connection problems are told and repaired.** A saved community whose host's welcome has
   not come for a minute while relays are reachable (`WELCOME_WAIT_MS`), whose host's messages
   fail to decrypt, or whose post-quantum did not come back after a re-sync is reported once

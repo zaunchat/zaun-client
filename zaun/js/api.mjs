@@ -973,6 +973,11 @@ export function create(raw, ready, prepareVoice = async () => {}) {
       const limit = this.data?.user_limit;
       return limit == null ? mesh : Math.min(limit, mesh);
     }
+    /** A voice channel's Opus bitrate in bits per second (everyone in it encodes at it; the
+     * host's default unless a manager set one); `null` for another kind. */
+    get bitrate() {
+      return this.isVoice() ? (this.data?.bitrate ?? null) : null;
+    }
     get position() {
       return this.data?.position ?? 0;
     }
@@ -1047,6 +1052,13 @@ export function create(raw, ready, prepareVoice = async () => {}) {
      * `"off"`. */
     async setTypingMode(mode) {
       await call(this.client.raw.command(this.community.id, this.id, "channel.update", { typing: mode }));
+      this.client._fresh();
+    }
+    /** Sets a voice channel's Opus bitrate in bits per second, 8000 to 128000
+     * (`MANAGE_CHANNELS`); `null` goes back to the host's default. Everyone in the channel
+     * encodes at it from then on. */
+    async setBitrate(bitrate) {
+      await call(this.client.raw.command(this.community.id, this.id, "channel.update", { bitrate: bitrate ?? null }));
       this.client._fresh();
     }
     /** Who is in this voice channel now. */
@@ -1522,13 +1534,20 @@ export function create(raw, ready, prepareVoice = async () => {}) {
     get canSend() {
       return this.#raw.canSend;
     }
+    /** The channel's Opus bitrate in bits per second: a browser encodes its track at it; in
+     * Node.js and Bun, encode what goes to `sendAudio` or `play` at it. The `bitrate` event
+     * says when a channel manager changes it. */
+    get bitrate() {
+      return this.#raw.bitrate;
+    }
     stats() {
       return this.#raw.stats();
     }
     /** `joined`, `updated`, `left`, `connected`, `track` (browsers), `video` (`{member,
      * kind, stream}`: a camera or screen share started, or ended with `stream: null`;
      * browsers), `audio` (`{member, frame}`: an opened Opus frame; Node.js and Bun),
-     * `rekeyed`, `keyChanged`, `ended`, `warning`; `member` fields are Member objects. */
+     * `rekeyed`, `bitrate` (`{bitrate}`: the channel's changed), `keyChanged`, `ended`,
+     * `warning`; `member` fields are Member objects. */
     on(name, f) {
       const g = (e) => {
         const ev = e && typeof e === "object" ? { ...e } : e;

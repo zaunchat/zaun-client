@@ -228,6 +228,12 @@ export function nodeVoice(werift) {
       throw new Error("Node.js has no media tracks: send Opus frames with sendAudio or play");
     }
 
+    /** The channel's bitrate: nothing here encodes (the application's Opus packets go out as
+     * they are), so it is the application's to follow (`voice.bitrate`). */
+    setBitrate(bitrate) {
+      this.bitrate = bitrate;
+    }
+
     closeAll() {
       for (const session of [...this.links.keys()]) this.close(session);
     }

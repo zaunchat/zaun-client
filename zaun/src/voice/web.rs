@@ -27,9 +27,10 @@ const QUEUE: usize = 1024;
 /// and emptied after each of its runs.
 pub(crate) type Routes = Arc<Mutex<BTreeMap<CommunityId, VecDeque<HostInput>>>>;
 
-/// Queues a voice event for the community's session. Returns whether the event is the
-/// session's alone (`voice.signal`, `voice.keys`, `voice.keys.request`), so the application
-/// does not see it; with no session those are dropped all the same.
+/// Queues a voice event, or a voice channel's `channel.updated` (its bitrate), for the
+/// community's session. Returns whether the event is the session's alone (`voice.signal`,
+/// `voice.keys`, `voice.keys.request`), so the application does not see it; with no session
+/// those are dropped all the same.
 pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) -> bool {
     let input = match event {
         Catalogue::VoiceJoined(j) => HostInput::Joined(j.participant.clone()),
@@ -38,6 +39,10 @@ pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) 
         Catalogue::VoiceSignal(s) => HostInput::Signal(s.clone()),
         Catalogue::VoiceKeys(k) => HostInput::Keys(k.clone()),
         Catalogue::VoiceKeysRequest(r) => HostInput::KeysRequest(*r),
+        Catalogue::ChannelUpdated(c) => match c.bitrate {
+            Some(bps) => HostInput::Bitrate(c.channel_id, bps),
+            None => return false,
+        },
         _ => return false,
     };
     let private = matches!(

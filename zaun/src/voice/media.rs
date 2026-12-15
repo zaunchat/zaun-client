@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,7 @@ use str0m::{Candidate, Event, IceConnectionState, Input as RtcInput, Output, Rtc
 use zaun_community_protocol::command::object::{Opaque, VoiceParticipant};
 use zaun_community_protocol::command::voice::{Joined, KeysRequest, Signal as SignalBody};
 use zaun_community_protocol::event::{VoiceKeys, VoiceKeysRequest, VoiceLeft, VoiceSignal};
-use zaun_community_protocol::ids::{MemberId, VoiceSessionId};
+use zaun_community_protocol::ids::{ChannelId, MemberId, VoiceSessionId};
 
 use super::VoiceEvent;
 use super::keys::StayKeys;
@@ -66,6 +66,8 @@ pub(crate) enum Input {
     Signal(VoiceSignal),
     Keys(VoiceKeys),
     KeysRequest(VoiceKeysRequest),
+    /// A voice channel's bitrate, from its `channel.updated`.
+    Bitrate(ChannelId, u32),
     /// One Opus packet and the samples (48 kHz) it holds.
     Audio {
         frame: Vec<u8>,
@@ -101,6 +103,8 @@ enum Allocation {
 pub(crate) struct Start {
     /// Counts frames that arrived and did not open.
     pub(crate) refused: Arc<AtomicU64>,
+    /// The channel's Opus bitrate, kept for the session as the host changes it.
+    pub(crate) bitrate: Arc<AtomicU32>,
     pub(crate) me: MemberId,
     pub(crate) joined: Joined,
     pub(crate) keys: StayKeys,
@@ -176,6 +180,7 @@ struct Media {
     base: Instant,
     links: BTreeMap<VoiceSessionId, Link>,
     refused: Arc<AtomicU64>,
+    bitrate: Arc<AtomicU32>,
     rtp: u64,
     /// Camera and screen m-lines are offered and taken.
     video: bool,
@@ -244,6 +249,7 @@ pub(crate) fn spawn(
         base: now(),
         links: BTreeMap::new(),
         refused: start.refused,
+        bitrate: start.bitrate,
         rtp: 0,
         video: start.video,
         events,
@@ -494,6 +500,9 @@ impl Media {
                 }
                 // The stay seals no more of it; the application hears `Updated`.
                 Act::StopVideo(_) => {}
+                // The application encodes (this side only seals and sends what it is given):
+                // it reads the new bitrate from the session and hears `BitrateChanged`.
+                Act::Bitrate(bps) => self.bitrate.store(bps, Ordering::Relaxed),
                 Act::Event(e) => self.emit(e),
                 Act::End(e) => {
                     self.emit(e);
@@ -660,6 +669,7 @@ impl Media {
             Input::Signal(s) => HostInput::Signal(s),
             Input::Keys(k) => HostInput::Keys(k),
             Input::KeysRequest(r) => HostInput::KeysRequest(r),
+            Input::Bitrate(channel, bps) => HostInput::Bitrate(channel, bps),
         };
         let acts = self.stay.on_host(host, self.wall());
         self.act(acts)

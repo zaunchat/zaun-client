@@ -11,7 +11,11 @@
 //! ([`VoiceOptions::allow_direct`]); a host without a TURN server offers nothing else.
 //!
 //! The application brings the sound: it encodes Opus frames (20 ms, 48 kHz) and hands them
-//! to [`VoiceSession::send_audio`], and plays the frames [`VoiceEvent::Audio`] delivers.
+//! to [`VoiceSession::send_audio`], and plays the frames [`VoiceEvent::Audio`] delivers. It
+//! encodes at the channel's bitrate, which a channel manager sets
+//! ([`Channel::set_bitrate`](crate::Channel::set_bitrate)): [`VoiceSession::bitrate`] at
+//! first, and each [`VoiceEvent::BitrateChanged`] after. An [`AudioPlayer`] fed through
+//! ffmpeg takes it from [`VoiceSession::ffmpeg_options`].
 //!
 //! ```no_run
 //! # use zaun_client::{Community, VoiceEvent};
@@ -45,7 +49,7 @@ mod worker;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -74,9 +78,9 @@ const EVENT_QUEUE: usize = 512;
 /// host's voice events.
 pub(crate) type Routes = Arc<Mutex<BTreeMap<CommunityId, Sender<Input>>>>;
 
-/// Gives a voice event to the community's session. Returns whether the event is the session's
-/// alone (`voice.signal`, `voice.keys`, `voice.keys.request`), so the application does not see
-/// it.
+/// Gives a voice event, or a voice channel's `channel.updated` (its bitrate), to the
+/// community's session. Returns whether the event is the session's alone (`voice.signal`,
+/// `voice.keys`, `voice.keys.request`), so the application does not see it.
 pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) -> bool {
     let input = match event {
         Catalogue::VoiceJoined(j) => Input::Joined(j.participant.clone()),
@@ -85,6 +89,10 @@ pub(crate) fn route(routes: &Routes, community: CommunityId, event: &Catalogue) 
         Catalogue::VoiceSignal(s) => Input::Signal(s.clone()),
         Catalogue::VoiceKeys(k) => Input::Keys(k.clone()),
         Catalogue::VoiceKeysRequest(r) => Input::KeysRequest(*r),
+        Catalogue::ChannelUpdated(c) => match c.bitrate {
+            Some(bps) => Input::Bitrate(c.channel_id, bps),
+            None => return false,
+        },
         _ => return false,
     };
     let private = matches!(
@@ -162,6 +170,8 @@ pub struct VoiceSession {
     can_send: Arc<AtomicBool>,
     /// Frames that arrived from a participant and did not open.
     refused: Arc<AtomicU64>,
+    /// The channel's Opus bitrate, as the host last said.
+    bitrate: Arc<AtomicU32>,
     client: Client,
     threads: Vec<JoinHandle<()>>,
     left: bool,
@@ -184,6 +194,25 @@ impl VoiceSession {
     #[must_use]
     pub const fn voice_session(&self) -> VoiceSessionId {
         self.session
+    }
+
+    /// The channel's Opus bitrate in bits per second (specification §8.12): encode the frames
+    /// given to [`send_audio`](Self::send_audio) at it. It is what `voice.join` said, then
+    /// each change a channel manager makes ([`VoiceEvent::BitrateChanged`]).
+    #[must_use]
+    pub fn bitrate(&self) -> u32 {
+        self.bitrate.load(Ordering::Relaxed)
+    }
+
+    /// [`FfmpegOptions`] that transcode at the channel's [`bitrate`](Self::bitrate) now, for
+    /// what an [`AudioPlayer`] subscribed here plays. A resource keeps the bitrate it was made
+    /// with; one made after a [`VoiceEvent::BitrateChanged`] takes the new one.
+    #[must_use]
+    pub fn ffmpeg_options(&self) -> FfmpegOptions {
+        FfmpegOptions {
+            bitrate_kbps: self.bitrate().div_ceil(1_000),
+            ..FfmpegOptions::default()
+        }
     }
 
     /// Sends one Opus packet to every connected participant, sealed, now: the caller keeps
@@ -459,8 +488,10 @@ impl Client {
         let can_send = Arc::new(AtomicBool::new(false));
         let (ready, started) = bounded(1);
         let refused = Arc::new(AtomicU64::new(0));
+        let bitrate = Arc::new(AtomicU32::new(joined.bitrate));
         let start = media::Start {
             refused: Arc::clone(&refused),
+            bitrate: Arc::clone(&bitrate),
             me,
             joined: joined.clone(),
             keys,
@@ -512,6 +543,7 @@ impl Client {
             events,
             can_send,
             refused,
+            bitrate,
             client: self.clone(),
             threads,
             left: false,

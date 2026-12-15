@@ -1189,6 +1189,9 @@ export class Channel {
   /** A voice channel's capacity, `min(user_limit, mesh_max)` with the host's `mesh_max` from
    * its welcome; `null` for another kind, or while the welcome named no voice. */
   readonly voiceCapacity: number | null;
+  /** A voice channel's Opus bitrate in bits per second, which everyone in it encodes at (the
+   * host's default unless a manager set one); `null` for another kind. */
+  readonly bitrate: number | null;
   /** Who is in this voice channel now. */
   readonly members: Collection<string, Member>;
   readonly messages: {
@@ -1224,6 +1227,9 @@ export class Channel {
   view(): boolean;
   /** typing: sets who sees typing here (`MANAGE_CHANNELS`). */
   setTypingMode(mode: "named" | "anonymous" | "off"): Promise<void>;
+  /** Sets a voice channel's Opus bitrate, 8000 to 128000 bits per second
+   * (`MANAGE_CHANNELS`); `null` goes back to the host's default. */
+  setBitrate(bitrate: number | null): Promise<void>;
   isText(): boolean;
   isVoice(): boolean;
   isCategory(): boolean;
@@ -1455,6 +1461,8 @@ export interface VoiceEvents {
   /** Node.js and Bun: one opened Opus frame (48 kHz) from a participant. */
   audio: [event: { member: Member; frame: Uint8Array }];
   rekeyed: [event: { epoch: number }];
+  /** The channel's Opus bitrate changed (bits per second); a browser already encodes at it. */
+  bitrate: [event: { bitrate: number }];
   keyChanged: [event: { member: Member }];
   ended: [event: { reason: unknown; moved_to: string | null }];
   warning: [event: { detail: string }];
@@ -1464,6 +1472,9 @@ export class VoiceConnection {
   readonly channel: Channel;
   readonly community: Community;
   readonly canSend: boolean;
+  /** The channel's Opus bitrate in bits per second: a browser encodes its track at it; Node.js
+   * and Bun encode what they send at it. */
+  readonly bitrate: number;
   /** Audio frames sealed and sent, opened and refused since the join; `video*` count camera
    * and screen frames together. */
   stats(): {

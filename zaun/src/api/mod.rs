@@ -6,6 +6,8 @@ mod attachments;
 mod automod;
 #[cfg(not(target_arch = "wasm32"))]
 mod avatar;
+#[cfg(not(target_arch = "wasm32"))]
+mod bitrate;
 // DM: direct messages with bots.
 #[cfg(not(target_arch = "wasm32"))]
 mod dm;

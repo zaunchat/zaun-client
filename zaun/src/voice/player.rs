@@ -119,7 +119,8 @@ pub enum AudioPlayerEvent {
 /// How [`AudioResource::ffmpeg_file`] and its siblings transcode.
 #[derive(Debug, Clone)]
 pub struct FfmpegOptions {
-    /// Opus bitrate in kbit/s, 8 to 256 (default 128).
+    /// Opus bitrate in kbit/s, 8 to 256 (default 128). A voice channel has its own, which
+    /// [`VoiceSession::ffmpeg_options`](super::VoiceSession::ffmpeg_options) gives.
     pub bitrate_kbps: u32,
     /// Gain, 0.0 to 4.0 (`None` leaves the volume alone).
     pub volume: Option<f32>,

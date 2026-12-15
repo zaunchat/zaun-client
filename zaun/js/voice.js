@@ -208,11 +208,17 @@ export async function probeRelay(config, ms) {
 /**
  * `sdp` asking to receive Opus in stereo (`stereo=1` on each Opus format, RFC 7587 §7.1).
  * Without it a browser decodes everything as mono, so music a bot sends in stereo plays
- * folded down. A peer that honours it (another browser) encodes its mono microphone as stereo
- * at its stereo default bitrate; the sound is the same.
+ * folded down. A peer that honours it (another browser) encodes its mono microphone as stereo;
+ * the sound is the same. With `bitrate` (the channel's, bits per second) it also asks peers to
+ * send at most that (`maxaveragebitrate`), which a browser that ignores its own sender's
+ * limit still follows; every participant sets that limit to the same channel bitrate
+ * (`audioBitrate`).
  */
-export function stereoSdp(sdp) {
+export function stereoSdp(sdp, bitrate) {
   if (typeof sdp !== "string") return sdp;
+  const extra = ["stereo=1"];
+  if (Number.isInteger(bitrate) && bitrate > 0) extra.push(`maxaveragebitrate=${bitrate}`);
+  const ours = extra.length > 1 ? /^\s*(stereo|maxaveragebitrate)=/ : /^\s*stereo=/;
   const opus = new Set([...sdp.matchAll(/^a=rtpmap:(\d+) opus\/48000\/2\r?$/gim)].map((m) => m[1]));
   if (opus.size === 0) return sdp;
   const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
@@ -222,8 +228,8 @@ export function stereoSdp(sdp) {
   for (const line of lines) {
     const fmtp = /^a=fmtp:(\d+) (.*)$/.exec(line);
     if (fmtp && opus.has(fmtp[1])) {
-      const params = fmtp[2].split(";").filter((p) => !/^\s*stereo=/.test(p));
-      out.push(`a=fmtp:${fmtp[1]} ${[...params, "stereo=1"].join(";")}`);
+      const params = fmtp[2].split(";").filter((p) => !ours.test(p));
+      out.push(`a=fmtp:${fmtp[1]} ${[...params, ...extra].join(";")}`);
       done.add(fmtp[1]);
       continue;
     }
@@ -233,14 +239,25 @@ export function stereoSdp(sdp) {
   for (const pt of opus) {
     if (done.has(pt)) continue;
     const at = out.findIndex((l) => l.toLowerCase().startsWith(`a=rtpmap:${pt} opus/48000/2`));
-    out.splice(at + 1, 0, `a=fmtp:${pt} stereo=1`);
+    out.splice(at + 1, 0, `a=fmtp:${pt} ${extra.join(";")}`);
   }
   return out.join(eol);
 }
 
-/** Sets `description` (a fresh offer or answer) as `pc`'s own, asking for stereo. */
-function setLocalStereo(pc, description) {
-  return pc.setLocalDescription({ type: description.type, sdp: stereoSdp(description.sdp) });
+/** Sets `description` (a fresh offer or answer) as `pc`'s own, asking for stereo at most at
+ * `bitrate`. */
+function setLocalStereo(pc, description, bitrate) {
+  return pc.setLocalDescription({ type: description.type, sdp: stereoSdp(description.sdp, bitrate) });
+}
+
+/** An audio sender's `params` (from getParameters) encoding at `bitrate` bits per second (the
+ * channel's): the Opus encoder's target, changed live with no renegotiation. Null when there
+ * is nothing to set (no bitrate yet, no encoding, or already so). */
+export function audioBitrate(params, bitrate) {
+  if (!Number.isInteger(bitrate) || bitrate <= 0 || !params?.encodings?.length) return null;
+  if (params.encodings[0].maxBitrate === bitrate) return null;
+  const encodings = [{ ...params.encodings[0], maxBitrate: bitrate }, ...params.encodings.slice(1)];
+  return { ...params, encodings };
 }
 
 function opusOnly(transceiver) {
@@ -346,6 +363,8 @@ export class Peers {
     if (this.api === "streams") this.config.encodedInsertableStreams = true;
     this.hooks = hooks;
     this.track = track ?? null;
+    /** The channel's Opus bitrate, bits per second (setBitrate); null until the stay says. */
+    this.bitrate = null;
     /** This member's camera and screen tracks, sent to every link that takes video. */
     this.video = { camera: null, screen: null };
     /** One stream id for the three m-lines (see the top of this file). */
@@ -476,6 +495,22 @@ export class Peers {
     this.limit();
   }
 
+  /** Encodes this member's audio at `bitrate` bits per second (the channel's), on every link
+   * now and on each one made later. */
+  setBitrate(bitrate) {
+    this.bitrate = bitrate;
+    for (const link of this.links.values()) this.limitAudio(link);
+  }
+
+  /** The link's audio sender encodes at the channel's bitrate (audioBitrate). */
+  limitAudio(link) {
+    for (const t of link.pc.getTransceivers()) {
+      if (t.stopped || !link.guarded.has(t) || this.kindOf(link.pc, t) !== "audio") continue;
+      const params = audioBitrate(t.sender.getParameters(), this.bitrate);
+      if (params) t.sender.setParameters(params).catch(() => {});
+    }
+  }
+
   /** Each video sender's limits for the size of the call (videoLimits). */
   limit() {
     const peers = [...this.links.values()].filter((l) => l.video).length;
@@ -510,7 +545,7 @@ export class Peers {
           this.guard(session, link, pc.addTransceiver("video", { direction: "sendrecv", streams: [this.msid] }), kind);
         }
       }
-      await setLocalStereo(pc, await pc.createOffer());
+      await setLocalStereo(pc, await pc.createOffer(), this.bitrate);
       await gathered(pc, this.config);
       const sdp = quietVideoSdp(pc.localDescription.sdp);
       this.hooks.signal(session, JSON.stringify(video ? { t: "offer", sdp, video: true } : { t: "offer", sdp }));
@@ -538,7 +573,8 @@ export class Peers {
             video++;
           } else t.stop();
         }
-        await setLocalStereo(pc, await pc.createAnswer());
+        await setLocalStereo(pc, await pc.createAnswer(), this.bitrate);
+        this.limitAudio(link);
         await gathered(pc, this.config);
         link.video = video === VIDEO_KINDS.length;
         const sdp = quietVideoSdp(pc.localDescription.sdp);
@@ -546,6 +582,7 @@ export class Peers {
         if (link.video) this.sendVideo(link);
       } else if (s.t === "answer") {
         await pc.setRemoteDescription({ type: "answer", sdp: s.sdp });
+        this.limitAudio(link);
         // An older client takes the video m-lines without sending (no `video`), a bot rejects
         // them: either way this member's video is never sent to it.
         link.video = Boolean(s.video) && VIDEO_KINDS.every((k) => this.videoSenderOf(pc, link, k));

@@ -128,6 +128,10 @@ pub enum VoiceEvent {
     },
     /// This member's keys moved to a new epoch (someone joined or left).
     Rekeyed(u32),
+    /// A channel manager changed the channel's Opus bitrate (specification §8.12): encode this
+    /// member's audio at this many bits per second from now on
+    /// ([`VoiceSession::bitrate`](super::VoiceSession::bitrate) says it too).
+    BitrateChanged(u32),
     /// The host listed another key for `member` than the one this client saw first, so the
     /// participant was skipped: no media and no keys go to it. Either the member replaced its
     /// key, or the host is putting itself in the member's place; compare
@@ -160,6 +164,9 @@ pub(crate) enum HostInput {
     Keys(VoiceKeys),
     /// A peer has no key for this member's sealing epoch.
     KeysRequest(VoiceKeysRequest),
+    /// A channel's bitrate, from its `channel.updated` (any voice channel's: the stay keeps
+    /// its own).
+    Bitrate(ChannelId, u32),
     /// The host connection closed, or this member was removed.
     Gone,
 }
@@ -211,6 +218,9 @@ pub(crate) enum Act {
         )]
         VideoKind,
     ),
+    /// Encode this member's audio at this many bits per second from now on: the channel's
+    /// bitrate changed.
+    Bitrate(u32),
     /// Tell the application.
     Event(VoiceEvent),
     /// The stay is over; tell the application and stop.
@@ -263,6 +273,10 @@ const fn audible(p: &VoiceParticipant) -> bool {
 pub(crate) struct Stay {
     me: MemberId,
     my_session: VoiceSessionId,
+    /// The voice channel.
+    channel: ChannelId,
+    /// Its Opus bitrate (bits per second), as the host last said.
+    bitrate: u32,
     keys: StayKeys,
     peers: BTreeMap<VoiceSessionId, Peer>,
     /// Sealed signals of voice sessions not yet known.
@@ -334,6 +348,8 @@ impl Stay {
         Self {
             me,
             my_session: joined.voice_session,
+            channel: joined.channel_id,
+            bitrate: joined.bitrate,
             keys,
             peers: BTreeMap::new(),
             early: BTreeMap::new(),
@@ -355,6 +371,19 @@ impl Stay {
             asked: BTreeMap::new(),
             answered: BTreeMap::new(),
         }
+    }
+
+    /// The channel's Opus bitrate in bits per second: every participant encodes its audio at
+    /// it.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(
+            dead_code,
+            reason = "natively the session keeps it, from `Act::Bitrate`"
+        )
+    )]
+    pub(crate) const fn bitrate(&self) -> u32 {
+        self.bitrate
     }
 
     /// Whether frames go out: not muted by this member or a moderator, and allowed to speak.
@@ -392,6 +421,13 @@ impl Stay {
                 reason: None,
                 moved_to: None,
             })),
+            // Another channel's, or the same again (any other setting changed).
+            HostInput::Bitrate(channel, bps) if channel != self.channel || bps == self.bitrate => {}
+            HostInput::Bitrate(_, bps) => {
+                self.bitrate = bps;
+                acts.push(Act::Bitrate(bps));
+                acts.push(Act::Event(VoiceEvent::BitrateChanged(bps)));
+            }
             // Only this stay's own end: leaving another channel to join this one names the old one.
             HostInput::Left(l) if l.voice_session == self.my_session => {
                 acts.push(Act::End(VoiceEvent::Ended {
@@ -1033,6 +1069,7 @@ mod tests {
             ice_servers: Vec::new(),
             ice_policy: IcePolicy::Relay,
             mesh_max: 8,
+            bitrate: 64_000,
         };
         let mut stay = Stay::new(w.id, &joined, keys, false, false, false);
         let acts = stay.begin(&joined, wall);
@@ -1491,6 +1528,7 @@ mod tests {
             ice_servers: Vec::new(),
             ice_policy: IcePolicy::Relay,
             mesh_max: 8,
+            bitrate: 64_000,
         };
         let mut sb = Stay::new(b.id, &joined, kb, false, false, true);
         sb.begin(&joined, 0);
@@ -1540,6 +1578,28 @@ mod tests {
         ] {
             assert!(matches!(refusal(member, e), VoiceEvent::Warning(_)));
         }
+    }
+
+    #[test]
+    fn a_stay_encodes_at_its_channels_bitrate_and_hears_each_change_once() {
+        let (a, ka) = who(1);
+        let (mut sa, _) = join(&a, ka, &[], 0);
+        assert_eq!(sa.bitrate(), 64_000, "what voice.join said");
+        let acts = sa.on_host(HostInput::Bitrate(CH, 96_000), 10);
+        assert!(matches!(
+            acts[..],
+            [
+                Act::Bitrate(96_000),
+                Act::Event(VoiceEvent::BitrateChanged(96_000))
+            ]
+        ));
+        assert_eq!(sa.bitrate(), 96_000);
+        // Another setting of the channel changed: the same bitrate is nothing new.
+        assert!(sa.on_host(HostInput::Bitrate(CH, 96_000), 20).is_empty());
+        // Another voice channel's bitrate is not this stay's.
+        let other = ChannelId::from_bytes([3; 16]);
+        assert!(sa.on_host(HostInput::Bitrate(other, 8_000), 30).is_empty());
+        assert_eq!(sa.bitrate(), 96_000);
     }
 
     mod recover;

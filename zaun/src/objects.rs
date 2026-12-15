@@ -547,6 +547,14 @@ impl Channel {
             .flatten()
     }
 
+    /// A voice channel's Opus bitrate in bits per second (specification §8.12): every
+    /// participant encodes its audio at it. The host's default when no manager set one; `None`
+    /// for another kind, or when the cache does not have the channel.
+    #[must_use]
+    pub fn bitrate(&self) -> Option<u32> {
+        self.read(|c| c.bitrate).flatten()
+    }
+
     /// Posts a message: text (`channel.send("hi")`), or [`MessageOptions`] with embeds,
     /// files, stickers and the message it answers. An embed's pictures and the files are
     /// uploaded first, each once, over this member's post-quantum connection to the host.
