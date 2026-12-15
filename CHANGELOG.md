@@ -308,6 +308,20 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.16.0 (zaun-v0.16.0, 2026-12-15: the `zaun` crate and its JS package, since zaun-v0.15.0)
+
+This release adds end-to-end encrypted channels and a per-channel voice bitrate to zaun-client. Both need matching server-side support, so check the requirements below before upgrading.
+
+#### Breaking changes
+
+- zaun-client 0.16.0 requires **zaun-host 0.8.0 or later**.
+- Encrypted channels and voice channel bitrates need a **zaun-community** build that provides them (including `bitrate` in `voice.join`). Against an older host, neither feature is available.
+
+#### Added
+
+- **Encrypted channels.** A channel created with `encrypted: true` (zaun-community ADR-0023) is end-to-end encrypted with MLS between the members who may view it; the host stores only ciphertext. The client keeps each community's MLS state in its store, publishes key packages, commits the additions and removals the host asks for, joins from welcomes, and seals and opens messages on its own: `channel.send`, the outbox, edits and history work as in any channel. Use `Channel::is_encrypted()` to check a channel. An added member whose key differs from the one pinned for it raises a warning. Files are refused in encrypted channels for now.
+- **Voice channel bitrate.** A voice channel carries the Opus bitrate everyone in it encodes at (8 000–128 000 bits per second, default 64 000). Read it with `Channel::bitrate()` and set it with `Channel::set_bitrate(Some(bps) | None)` (requires `MANAGE_CHANNELS`); in JS, `channel.bitrate` and `channel.setBitrate(bps | null)`. A `VoiceSession` follows the bitrate from `voice.join` and each `channel.updated`: `VoiceSession::bitrate()`, `VoiceEvent::BitrateChanged`, and `VoiceSession::ffmpeg_options()` for an `AudioPlayer` that transcodes at it. In a browser the stay encodes its track at the channel's bitrate itself (the audio sender's `maxBitrate`, changed live, and `maxaveragebitrate` asked of peers); in JS, `voice.bitrate` and the `bitrate` event.
+
 ### zaun-client 0.15.0 (zaun-v0.15.0, 2026-12-15: the `zaun` crate and its JS package, since zaun-v0.14.2)
 
 zaun-client 0.15.0 adds member bios and banners, a community's own icon and banner, and the options a slash command was invoked with. It works with zaun-host 0.8.0 or later; the new calls need zaun-host 0.13.0, and against an older host everything works as before with the new fields absent.
