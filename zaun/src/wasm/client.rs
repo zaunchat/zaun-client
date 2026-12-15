@@ -1039,6 +1039,7 @@ impl ZaunClient {
             stats: crate::sync_stats::Shared::default(),
             outbox: crate::driver::OutboxView::default(),
             rate: crate::driver::RateView::default(),
+            e2ee: crate::e2ee::Shared::default(),
         };
         let port = Sx(sx.handle(), Rc::default());
         let store = Store::new(port.clone());

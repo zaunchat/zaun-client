@@ -14,7 +14,9 @@ use crate::event::{Event, Message};
 use crate::store::{Saved, SavedAccepted};
 
 impl Driver {
-    pub(crate) fn on_event(&mut self, friend: i64, received: ReceivedEvent) {
+    pub(crate) fn on_event(&mut self, friend: i64, mut received: ReceivedEvent) {
+        // Encrypted channels: groups move along, sealed messages open in place.
+        self.e2ee_inbound(friend, &mut received);
         let ReceivedEvent { envelope, event } = received;
         let community = envelope.community_id;
         if let Some(link) = self.links.get_mut(&friend) {
@@ -209,6 +211,7 @@ impl Driver {
                 c.loaded = true;
             }
             self.emit(Event::Ready(community));
+            self.e2ee_ready(friend);
             self.resynced(friend);
             self.request_apps(friend);
             self.request_presences(friend);

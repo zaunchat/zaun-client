@@ -58,6 +58,8 @@ struct Inner {
     outbox: driver::OutboxView,
     /// The rate limit holds as the driver last published them.
     rate: driver::RateView,
+    /// Encrypted channels: the MLS state the driver keeps, to seal edits and read history.
+    pub(crate) e2ee: crate::e2ee::Shared,
 }
 
 impl Drop for Inner {
@@ -93,6 +95,7 @@ impl Client {
         let stats = crate::sync_stats::Shared::default();
         let outbox = driver::OutboxView::default();
         let rate = driver::RateView::default();
+        let e2ee = crate::e2ee::Shared::default();
         let (restored, wait_restored) = bounded(1);
         let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let handle = driver::spawn(
@@ -105,6 +108,7 @@ impl Client {
                 stats: Arc::clone(&stats),
                 outbox: Arc::clone(&outbox),
                 rate: Arc::clone(&rate),
+                e2ee: e2ee.clone(),
             },
             out,
             (rx, restored),
@@ -132,6 +136,7 @@ impl Client {
                 stats,
                 outbox,
                 rate,
+                e2ee,
             }),
         })
     }
@@ -351,6 +356,11 @@ impl Client {
     /// Hands the driver `request` with no answer awaited.
     pub(crate) fn tell(&self, request: Request) -> Result<()> {
         self.inner.requests.send(request).map_err(|_| Error::Closed)
+    }
+
+    /// Encrypted channels: the MLS state the driver keeps.
+    pub(crate) fn e2ee_share(&self) -> &crate::e2ee::Shared {
+        &self.inner.e2ee
     }
 
     pub(crate) fn inner_dir(&self) -> PathBuf {

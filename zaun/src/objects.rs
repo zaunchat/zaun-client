@@ -476,6 +476,13 @@ impl Channel {
         self.read(|c| c.kind).unwrap_or(ChannelKind::Text)
     }
 
+    /// Whether it is end-to-end encrypted: only the members who may view it can read its
+    /// messages, not the community's host. Fixed when the channel is created.
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.read(|c| c.encrypted).unwrap_or(false)
+    }
+
     /// Its topic.
     #[must_use]
     pub fn topic(&self) -> Option<String> {

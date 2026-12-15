@@ -107,6 +107,7 @@ fn text_body(
         attachments: Vec::new(),
         embeds: Vec::new(),
         sticker_ids,
+        sealed: None,
     }
 }
 

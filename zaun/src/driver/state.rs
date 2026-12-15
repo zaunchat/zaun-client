@@ -317,6 +317,8 @@ pub(crate) enum Waiter {
     Recover(Box<super::recover::Recovering>),
     /// A post of the outbox, by its `pending` number.
     Outbox(u64),
+    /// Encrypted channels: the driver's own `e2ee.*` requests.
+    E2ee(super::e2ee::E2eeWait),
 }
 
 /// What a join or a creation needs to sign its registration again, once, over a newer

@@ -67,7 +67,10 @@ impl Client {
         channel: ChannelId,
         page: message::History,
     ) -> Result<message::HistoryPage> {
-        self.command(community, Some(channel), page)
+        let mut out = self.command(community, Some(channel), page)?;
+        // Encrypted channels: the text this member read, which the host never had.
+        self.open_history(community, &mut out);
+        Ok(out)
     }
 
     /// About `limit` messages of `channel` around sequence `target` (see [`Around`]).

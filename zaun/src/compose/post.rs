@@ -145,6 +145,17 @@ impl Client {
     ) -> Result<(message::Sent, Vec<Embed>)> {
         let plan = plan(o)?;
         self.with_cache(|cache| allowed(cache.get(&community), &plan, o))?;
+        if self.is_encrypted(community, channel) {
+            // Files of encrypted channels are not supported yet: they would need sealing
+            // before upload (ADR-0023).
+            if !plan.sources.is_empty() {
+                return Err(Error::Unsupported("files in encrypted channels"));
+            }
+            let embeds = resolve(&o.embeds, &[], &[])?;
+            let body = body_of(o, &embeds, &[])?;
+            let sent = self.send_sealed::<message::Send>(community, channel, body)?;
+            return Ok((sent, embeds));
+        }
         let mut ids = Vec::with_capacity(plan.sources.len());
         for source in &plan.sources {
             let options = o.upload_options(source);

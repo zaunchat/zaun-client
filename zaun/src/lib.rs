@@ -53,6 +53,8 @@ mod client;
 mod compose;
 mod dm;
 mod driver;
+// Encrypted channels: the member's MLS groups.
+pub mod e2ee;
 mod edit;
 mod embed;
 mod error;

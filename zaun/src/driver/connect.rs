@@ -428,7 +428,8 @@ pub(crate) fn fail_waiters(
             | Waiter::Apps(_)
             | Waiter::Presences(_)
             | Waiter::Reauth(_)
-            | Waiter::Outbox(_) => {}
+            | Waiter::Outbox(_)
+            | Waiter::E2ee(_) => {}
         }
     }
 }

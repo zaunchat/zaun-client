@@ -77,6 +77,10 @@ impl Client {
             self.with_cache(|cache| embed::allowed(cache.get(&community), e))?;
         }
         let body = body_of(msg, content, &edited)?;
+        if self.is_encrypted(community, channel) {
+            self.send_sealed::<message::Edit>(community, channel, body)?;
+            return Ok(edited);
+        }
         self.command_json::<message::Edit>(community, Some(channel), body)?;
         Ok(edited)
     }

@@ -38,6 +38,7 @@ fn message(sequence: u64) -> Message {
         kind: Default::default(),
         reference: None,
         pinned: false,
+        sealed: None,
     }
 }
 

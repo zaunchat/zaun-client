@@ -75,6 +75,11 @@ pub(crate) struct Driver {
     pub(crate) viewing_out: super::viewing::ViewingOut,
     /// No SimpleX relay is reachable: nothing is judged broken meanwhile.
     pub(crate) offline: bool,
+    /// Encrypted channels: each community's MLS state and opened messages.
+    pub(crate) e2ee: crate::e2ee::Shared,
+    /// Encrypted channels: rosters to fetch again at a time (a commit another member may make
+    /// first), by community and channel.
+    pub(crate) e2ee_due: HashMap<(CommunityId, zaun_community_protocol::ids::ChannelId), u64>,
     /// SimpleX's last refusal of a request, for the connection details.
     pub(crate) last_refusal: Option<String>,
 }
@@ -87,6 +92,7 @@ pub(crate) struct Shares {
     pub(crate) stats: crate::sync_stats::Shared,
     pub(crate) outbox: super::outbox::Shared,
     pub(crate) rate: super::rate::View,
+    pub(crate) e2ee: crate::e2ee::Shared,
 }
 
 impl Driver {
@@ -104,6 +110,7 @@ impl Driver {
             stats,
             outbox: outbox_view,
             rate,
+            e2ee,
         } = shares;
         Self {
             sx,
@@ -131,6 +138,8 @@ impl Driver {
             viewing_out: super::viewing::ViewingOut::default(),
             offline: false,
             last_refusal: None,
+            e2ee,
+            e2ee_due: HashMap::new(),
         }
     }
 
@@ -343,6 +352,7 @@ impl Driver {
         });
         self.stats.sessions(total);
         self.rate_tick(now);
+        self.e2ee_tick(now);
         self.expire(now);
         self.expire_relays(now);
         self.pq_timeouts(now);

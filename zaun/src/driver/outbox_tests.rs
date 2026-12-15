@@ -26,6 +26,7 @@ fn post(d: &mut Driver, pending: u64) -> Prepared {
         attachments: vec![],
         embeds: Vec::new(),
         sticker_ids: Vec::new(),
+        sealed: None,
     };
     let prepared = Prepared::new(&body, Some(COMMUNITY), Some(CHANNEL)).unwrap();
     d.on_request(Request::Post {
@@ -215,6 +216,7 @@ fn rich_post(d: &mut Driver, pending: u64) -> (Prepared, message::Send) {
         attachments: vec![],
         embeds: Vec::new(),
         sticker_ids: vec![ExpressionId::from_bytes([6; 16])],
+        sealed: None,
     };
     let p = Prepared::new(&body, Some(COMMUNITY), Some(CHANNEL)).unwrap();
     d.on_request(Request::Post {

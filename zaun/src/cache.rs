@@ -415,6 +415,10 @@ impl CommunityData {
             // `automod.rules.list`).
             | Event::CommandPermissionsUpdated(_)
             | Event::SafetyAlert(_)
+            | Event::E2eeCommitted(_)
+            | Event::E2eeWelcome(_)
+            | Event::E2eeKeyPackagesLow(_)
+            | Event::E2eeRosterDue(_)
             | Event::AutomodRulesUpdated(_)
             | Event::AutomodAlert(_) => {}
             Event::BotUpdated(card) => {

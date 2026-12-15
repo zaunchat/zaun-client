@@ -349,6 +349,7 @@ impl Driver {
                 reply,
             } => self.handed_off(community, host, *made, &reply, &r),
             Waiter::Recover(r0) => self.recovered(friend, *r0, &r),
+            Waiter::E2ee(w) => self.e2ee_answer(friend, w, &r),
         }
     }
 

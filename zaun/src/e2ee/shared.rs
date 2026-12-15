@@ -1,0 +1,61 @@
+//! The MLS state the driver and the client handle share: each community's [`Groups`] and the
+//! plaintext of the sealed messages this member opened.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use zaun_community_protocol::crypto::mls::SealedBody;
+use zaun_community_protocol::ids::{CommunityId, MessageId};
+
+use super::Groups;
+
+/// How many opened messages a community keeps. MLS keys open a message once, so what is not
+/// kept here shows as unreadable when the history is read again.
+pub const PLAIN_KEPT: usize = 5_000;
+
+/// The plaintext of opened messages, oldest first out.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Plain {
+    map: HashMap<MessageId, SealedBody>,
+    order: VecDeque<MessageId>,
+}
+
+impl Plain {
+    /// Keeps `body` for message `id`.
+    pub fn keep(&mut self, id: MessageId, body: SealedBody) {
+        if self.map.insert(id, body).is_none() {
+            self.order.push_back(id);
+        }
+        while self.order.len() > PLAIN_KEPT {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
+
+    /// What message `id` said, if this member opened it.
+    #[must_use]
+    pub fn get(&self, id: &MessageId) -> Option<&SealedBody> {
+        self.map.get(id)
+    }
+}
+
+/// Every community's MLS state, behind one lock.
+#[derive(Debug, Default)]
+pub struct State {
+    /// Each community's groups, loaded when it is first needed.
+    pub groups: HashMap<CommunityId, Groups>,
+    /// Each community's opened messages.
+    pub plain: HashMap<CommunityId, Plain>,
+}
+
+/// [`State`], shared.
+#[derive(Debug, Clone, Default)]
+pub struct Shared(Arc<Mutex<State>>);
+
+impl Shared {
+    /// Runs `f` with the state locked.
+    pub fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
+        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}

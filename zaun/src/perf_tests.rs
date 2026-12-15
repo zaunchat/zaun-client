@@ -258,6 +258,7 @@ fn perf_driver_event_burst() {
         stats: std::sync::Arc::default(),
         outbox: std::sync::Arc::default(),
         rate: std::sync::Arc::default(),
+        e2ee: crate::e2ee::Shared::default(),
     };
     shares.cache.lock().unwrap().insert(COMMUNITY, large());
     let cache = std::sync::Arc::clone(&shares.cache);

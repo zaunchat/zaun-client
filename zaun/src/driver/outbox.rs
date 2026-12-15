@@ -26,6 +26,10 @@ pub(crate) struct Item {
     pub(crate) embeds: Vec<Embed>,
     /// The prepared envelope, sent as is until the host answers.
     pub(crate) text: String,
+    /// Encrypted channels: the epoch `text` was sealed in; sealed again (a new envelope) when
+    /// the group has moved on or the host refused it for its epoch.
+    #[serde(default)]
+    pub(crate) sealed_epoch: Option<u64>,
 }
 
 impl Item {

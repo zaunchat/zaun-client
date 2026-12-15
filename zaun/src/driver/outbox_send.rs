@@ -41,6 +41,7 @@ impl Driver {
             author: post.author,
             embeds: post.embeds,
             text: prepared.text.to_string(),
+            sealed_epoch: None,
         });
         self.outbox_save(community);
         // The host ends this member's typing with the post; the next start goes at once.
@@ -54,6 +55,10 @@ impl Driver {
     pub(crate) fn outbox_flush(&mut self) {
         let now = self.now();
         for i in 0..self.outbox.items.len() {
+            // Encrypted channels: sealed for the group's epoch now, or held until there is one.
+            if !self.outbox_seal(i) {
+                continue;
+            }
             let item = &self.outbox.items[i];
             if !matches!(item.entry.state, OutboxState::Sending { .. }) {
                 continue;
@@ -100,6 +105,17 @@ impl Driver {
     /// The host answered post `pending`: accepted (it leaves the outbox and the application
     /// hears [`Event::Sent`]) or refused for good (it stays, failed).
     pub(crate) fn outbox_answered(&mut self, pending: u64, r: &Response) {
+        // Encrypted channels: sealed in an epoch the group has left, or a removal comes first.
+        // It is sealed again for the next epoch and sent again.
+        if let Err(e) = &r.result
+            && Self::reseal(e.code)
+            && let Some(item) = self.outbox_item(pending)
+        {
+            item.sealed_epoch = None;
+            let community = item.entry.community;
+            self.outbox_save(community);
+            return;
+        }
         let decoded = r.decode::<message::Send>();
         let Some(i) = self
             .outbox

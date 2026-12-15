@@ -109,6 +109,7 @@ fn a_refused_post_shows_its_hold_until_it_passes_and_keeps_its_request() {
         attachments: vec![],
         embeds: Vec::new(),
         sticker_ids: Vec::new(),
+        sealed: None,
     };
     let prepared = Prepared::new(&body, Some(COMMUNITY), Some(GENERAL)).unwrap();
     d.on_request(Request::Post {

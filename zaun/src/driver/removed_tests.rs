@@ -43,6 +43,7 @@ pub(super) fn driver(client: &crate::Client, store: &Path) -> (Driver, Receiver<
         stats: std::sync::Arc::default(),
         outbox: std::sync::Arc::default(),
         rate: std::sync::Arc::default(),
+        e2ee: crate::e2ee::Shared::default(),
     };
     let (out, events) = unbounded();
     let d = Driver::new(
