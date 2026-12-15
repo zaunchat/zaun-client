@@ -209,6 +209,14 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
 
 #### Added
 
+- **Encrypted channels.** A channel created with `encrypted: true` (zaun-community ADR-0023)
+  is end-to-end encrypted with MLS between the members who may view it; its host stores only
+  ciphertext. The client keeps each community's MLS state in its store, publishes key
+  packages, commits the additions and removals the host asks for, joins from welcomes, and
+  seals and opens messages on its own: `channel.send`, the outbox, edits and history work as
+  in any channel. `Channel::is_encrypted()`. An added member whose key differs from the one
+  pinned for it raises a warning. Files are refused in encrypted channels for now. Needs a
+  zaun-host with encrypted channels.
 - **Voice channel bitrate.** A voice channel carries the Opus bitrate everyone in it encodes
   at (8 000–128 000 bits per second, default 64 000): `Channel::bitrate()` reads it and
   `Channel::set_bitrate(Some(bps) | None)` sets it (`MANAGE_CHANNELS`; JS `channel.bitrate`,
