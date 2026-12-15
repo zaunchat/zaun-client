@@ -9,7 +9,11 @@ use zaun_community_protocol::ids::{ChannelId, MemberId};
 use super::{E2eeError, Groups};
 
 fn member(n: u8) -> Groups {
-    Groups::load(MemberId::from_bytes([n; 16]), SecretKey::generate().unwrap(), None)
+    Groups::load(
+        MemberId::from_bytes([n; 16]),
+        SecretKey::generate().unwrap(),
+        None,
+    )
 }
 
 fn id(n: u8) -> MemberId {
@@ -50,8 +54,14 @@ fn members_create_add_seal_open_and_remove() {
     assert!(bob_lr.is_some());
     let (carol_kps, _) = carol.key_packages(1, false).unwrap();
     let add = vec![
-        Due { member_id: id(2), key_package: bob_kps[0].clone() },
-        Due { member_id: id(3), key_package: carol_kps[0].clone() },
+        Due {
+            member_id: id(2),
+            key_package: bob_kps[0].clone(),
+        },
+        Due {
+            member_id: id(3),
+            key_package: carol_kps[0].clone(),
+        },
     ];
     let commit = alice.commit(&roster(&host, add, vec![])).unwrap().unwrap();
     let epoch = host_commit(&mut host, &commit);
@@ -76,7 +86,10 @@ fn members_create_add_seal_open_and_remove() {
     assert_eq!(bob.epoch(CH), Some(1));
 
     // Bob removes Carol; Alice applies the commit; Carol, applying it, leaves.
-    let removal = bob.commit(&roster(&host, vec![], vec![id(3)])).unwrap().unwrap();
+    let removal = bob
+        .commit(&roster(&host, vec![], vec![id(3)]))
+        .unwrap()
+        .unwrap();
     let epoch = host_commit(&mut host, &removal);
     bob.committed(CH, epoch);
     let applied = alice.apply(CH, epoch, id(2), &removal.commit.0).unwrap();
@@ -85,7 +98,12 @@ fn members_create_add_seal_open_and_remove() {
     assert!(gone.left);
     assert!(!carol.has(CH));
     // Bob's own commit, seen again on the channel stream, changes nothing.
-    assert_eq!(bob.apply(CH, epoch, id(2), &removal.commit.0).unwrap().removed, vec![]);
+    assert_eq!(
+        bob.apply(CH, epoch, id(2), &removal.commit.0)
+            .unwrap()
+            .removed,
+        vec![]
+    );
 
     let after = alice.seal(CH, &SealedBody::text("after")).unwrap();
     assert_eq!(bob.open(CH, &after.0).unwrap().1.content, "after");
@@ -99,7 +117,14 @@ fn a_roster_from_another_epoch_or_naming_the_wrong_member_is_not_committed() {
     let create = alice.create(CH).unwrap();
     let host = HostGroup::create(CH, &create.group_info.0, &create.tree.0).unwrap();
     let (kps, _) = bob.key_packages(1, false).unwrap();
-    let mut r = roster(&host, vec![Due { member_id: id(2), key_package: kps[0].clone() }], vec![]);
+    let mut r = roster(
+        &host,
+        vec![Due {
+            member_id: id(2),
+            key_package: kps[0].clone(),
+        }],
+        vec![],
+    );
     r.epoch = 5;
     assert!(alice.commit(&r).unwrap().is_none());
     r.epoch = 0;

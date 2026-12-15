@@ -68,7 +68,9 @@ pub struct Groups {
 
 impl fmt::Debug for Groups {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Groups").field("me", &self.me).finish_non_exhaustive()
+        f.debug_struct("Groups")
+            .field("me", &self.me)
+            .finish_non_exhaustive()
     }
 }
 
@@ -140,7 +142,12 @@ impl Groups {
                 b = b.mark_as_last_resort();
             }
             let bundle = b
-                .build(CIPHERSUITE, &self.provider, &self.signer(), self.credential())
+                .build(
+                    CIPHERSUITE,
+                    &self.provider,
+                    &self.signer(),
+                    self.credential(),
+                )
                 .map_err(mls)?;
             bundle
                 .key_package()
@@ -149,7 +156,11 @@ impl Groups {
                 .map_err(mls)
         };
         let one_time = (0..n).map(|_| build(false)).collect::<Result<_, _>>()?;
-        let lr = if last_resort { Some(build(true)?) } else { None };
+        let lr = if last_resort {
+            Some(build(true)?)
+        } else {
+            None
+        };
         Ok((one_time, lr))
     }
 
@@ -192,7 +203,10 @@ impl Groups {
             self.credential(),
         )
         .map_err(mls)?;
-        let tree = g.export_ratchet_tree().tls_serialize_detached().map_err(mls)?;
+        let tree = g
+            .export_ratchet_tree()
+            .tls_serialize_detached()
+            .map_err(mls)?;
         Ok(GroupCreate {
             channel_id: Some(ch),
             group_info: self.group_info(&g)?,
@@ -240,7 +254,8 @@ impl Groups {
             // Additions alone need no update path (RFC 9420 §12.4): the commit stays small.
             builder.propose_adds(kps)
         } else {
-            let leaves: Vec<LeafNodeIndex> = g_members(&roster.remove, &self.group(roster.channel_id)?);
+            let leaves: Vec<LeafNodeIndex> =
+                g_members(&roster.remove, &self.group(roster.channel_id)?);
             if leaves.is_empty() {
                 return Ok(None);
             }
@@ -307,7 +322,10 @@ impl Groups {
             return Ok(Applied::default());
         }
         if committer == self.me && g.pending_commit().is_some() && epoch == have + 1 {
-            let summary = g.pending_commit().map(|s| summarise(s, &g)).unwrap_or_default();
+            let summary = g
+                .pending_commit()
+                .map(|s| summarise(s, &g))
+                .unwrap_or_default();
             g.merge_pending_commit(&self.provider).map_err(mls)?;
             return Ok(summary);
         }
@@ -321,7 +339,8 @@ impl Groups {
         };
         let removed_me = staged.self_removed();
         let summary = summarise(&staged, &g);
-        g.merge_staged_commit(&self.provider, *staged).map_err(mls)?;
+        g.merge_staged_commit(&self.provider, *staged)
+            .map_err(mls)?;
         if removed_me {
             let _ = g.delete(self.provider.storage_ref());
         }
@@ -339,8 +358,8 @@ impl Groups {
         let MlsMessageBodyIn::Welcome(welcome) = parse(welcome, "welcome")?.extract() else {
             return Err(E2eeError::Invalid("welcome"));
         };
-        let tree = RatchetTreeIn::tls_deserialize_exact(tree)
-            .map_err(|_| E2eeError::Invalid("tree"))?;
+        let tree =
+            RatchetTreeIn::tls_deserialize_exact(tree).map_err(|_| E2eeError::Invalid("tree"))?;
         StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, Some(tree))
             .map_err(mls)?
             .into_group(&self.provider)
@@ -377,9 +396,7 @@ impl Groups {
         let processed = g
             .process_message(&self.provider, msg)
             .map_err(|_| E2eeError::NotForUs)?;
-        let sender = processed
-            .credential()
-            .clone();
+        let sender = processed.credential().clone();
         let ProcessedMessageContent::ApplicationMessage(app) = processed.into_content() else {
             return Err(E2eeError::Invalid("sealed"));
         };

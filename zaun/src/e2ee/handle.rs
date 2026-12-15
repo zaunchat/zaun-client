@@ -63,11 +63,9 @@ impl Client {
         }
         let mut tries = 0;
         loop {
-            let sealed = self.e2ee_share().with(|s| {
-                s.groups
-                    .get(&community)
-                    .map(|g| g.seal(channel, &plain))
-            });
+            let sealed = self
+                .e2ee_share()
+                .with(|s| s.groups.get(&community).map(|g| g.seal(channel, &plain)));
             let sealed = match sealed {
                 Some(Ok(s)) => s,
                 _ => {

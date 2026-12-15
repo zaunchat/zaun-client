@@ -9,10 +9,10 @@ mod connect;
 #[cfg(test)]
 mod connect_tests;
 mod delegated;
-mod e2ee;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod delegated_tests;
+mod e2ee;
 mod expressions;
 mod files;
 mod image_files;

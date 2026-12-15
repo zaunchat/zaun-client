@@ -332,11 +332,9 @@ impl Driver {
                     };
                     return self.e2ee_send(friend, Some(channel), &body, wait);
                 }
-                let joined = self.e2ee.with(|s| {
-                    s.groups
-                        .get(&community)
-                        .map(|g| g.join(&welcome, &tree))
-                });
+                let joined = self
+                    .e2ee
+                    .with(|s| s.groups.get(&community).map(|g| g.join(&welcome, &tree)));
                 if let Some(Err(e)) = joined {
                     self.emit(Event::Warning(format!(
                         "encrypted channel {channel}: could not join: {e}"
@@ -450,7 +448,9 @@ impl Driver {
                     s.plain.entry(community).or_default().keep(message, body);
                     Some(Ok(out))
                 }
-                Ok(_) => Some(Err("the sealed author is not the message's author".to_owned())),
+                Ok(_) => Some(Err(
+                    "the sealed author is not the message's author".to_owned()
+                )),
                 // Its key was used already: what this member read before.
                 Err(_) => s
                     .plain
