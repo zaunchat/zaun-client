@@ -58,4 +58,50 @@ export function withCommunityTools({ Community, Channel, Message, Member, call, 
     const a = this.avatar;
     return a ? this.community.expressionUrl({ sha3_256: a.hash, mime: a.mime }) : Promise.resolve(null);
   };
+  // Profiles (`profiles.extended`, zaun-host 0.13.0): bio, banner and its focus; the
+  // community's icon, banner and focus. Pictures are fetched by hash as avatars are.
+  const picture = async (raw, id, file, extra) => {
+    if (file == null) return call(raw(id, null, null, ...extra));
+    const f = fileOf(file);
+    return call(raw(id, await bytesOf(f.data), typeOf(f), ...extra));
+  };
+  Community.prototype.setBio = function (bio) {
+    return call(this.client.raw.setBio(this.id, bio ?? null));
+  };
+  Community.prototype.setBanner = function (file, { focus } = {}) {
+    return picture((...a) => this.client.raw.setBanner(...a), this.id, file, [focus ?? undefined]);
+  };
+  Community.prototype.setBannerFocus = function (focus) {
+    return call(this.client.raw.setBannerFocus(this.id, focus ?? null));
+  };
+  Community.prototype.prepareBannerImage = function (bytes, mime) {
+    return now(() => this.client.raw.prepareBannerImage(bytes, mime));
+  };
+  Community.prototype.setCommunityIcon = function (file) {
+    return picture((...a) => this.client.raw.setCommunityIcon(...a), this.id, file, []);
+  };
+  Community.prototype.setCommunityBanner = function (file, { focus } = {}) {
+    return picture((...a) => this.client.raw.setCommunityBanner(...a), this.id, file, [focus ?? undefined]);
+  };
+  Community.prototype.setCommunityBannerFocus = function (focus) {
+    return call(this.client.raw.setCommunityBannerFocus(this.id, focus ?? null));
+  };
+  Community.prototype.pictureBytes = function (picture) {
+    return this.avatarBytes(picture);
+  };
+  Community.prototype.pictureUrl = function (picture) {
+    return picture ? this.expressionUrl({ sha3_256: picture.hash, mime: picture.mime }) : Promise.resolve(null);
+  };
+  Object.defineProperty(Member.prototype, "bio", { get() { return this.data?.bio ?? null; } });
+  Object.defineProperty(Member.prototype, "banner", { get() { return this.data?.banner ?? null; } });
+  Object.defineProperty(Member.prototype, "bannerFocus", { get() { return this.data?.banner_focus ?? 50; } });
+  Member.prototype.bannerBytes = function () {
+    return this.banner ? this.community.avatarBytes(this.banner) : Promise.resolve(null);
+  };
+  Member.prototype.bannerUrl = function () {
+    return this.community.pictureUrl(this.banner);
+  };
+  Member.prototype.resetProfile = function ({ bio = false, banner = false, reason } = {}) {
+    return command(this.community, null, "member.profile.reset", { member_id: this.id, bio, banner, reason });
+  };
 }

@@ -10,6 +10,7 @@
 
 mod assemble;
 mod avatar;
+mod banner;
 mod catalogue;
 mod images;
 mod prepare;
@@ -20,6 +21,7 @@ mod tests;
 
 pub use assemble::Pieces;
 pub use avatar::{AvatarImage, PreparedAvatar, prepare_avatar};
+pub use banner::prepare_banner;
 pub use images::{IMAGE_CACHE_BYTES, ImageCache};
 pub use prepare::{Prepared, prepare};
 pub use quota::{ExpressionQuota, STICKERS_PER_MESSAGE};

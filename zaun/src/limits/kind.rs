@@ -50,12 +50,15 @@ pub(crate) fn category(kind: &str) -> Option<RateCategory> {
         "message.search" => K::Search,
         "sync.events" | "sync.snapshot" | "sync.resume" | "expression.fetch" => K::Sync,
         "interaction.create" => K::Interactions,
-        "member.status.set" | "member.update" | "member.avatar.set" => K::Profile,
+        "member.status.set" | "member.update" | "member.avatar.set" | "member.profile.set" => {
+            K::Profile
+        }
         "member.kick"
         | "member.ban"
         | "member.unban"
         | "member.timeout"
         | "member.roles.update"
+        | "member.profile.reset"
         | "message.bulk_delete"
         | "report.resolve" => K::Moderation,
         "voice.join" | "voice.leave" | "voice.update" | "voice.signal" | "voice.keys"

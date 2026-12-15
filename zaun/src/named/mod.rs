@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use zaun_community_protocol::client::ClientError;
-use zaun_community_protocol::command::member::{AvatarReset, AvatarSet};
+use zaun_community_protocol::command::community::{ProfileResponse, Update};
+use zaun_community_protocol::command::member::{AvatarReset, AvatarSet, ProfileReset, ProfileSet};
 use zaun_community_protocol::command::object::Member;
 use zaun_community_protocol::command::{Body, Command};
 use zaun_community_protocol::ids::{ChannelId, CommunityId};
@@ -34,8 +35,9 @@ pub(crate) fn named(
 }
 
 /// What the answer of command `kind`, sent by name, changes in `community`'s cache (the typed
-/// calls do it themselves): an avatar's set or reset answers with the member as the host now
-/// has it, and the actor gets no `member.updated` (§8.3). Without it the cache keeps the old
+/// calls do it themselves): an avatar's or a profile's set or reset answers with the member as
+/// the host now has it, and the actor gets no `member.updated` (§8.3); `community.update`
+/// answers with the profile. Without it the cache keeps the old
 /// avatar, and with it the size that says whether its image comes as a file.
 pub(crate) fn settle(
     cache: &mut BTreeMap<CommunityId, CommunityData>,
@@ -43,7 +45,24 @@ pub(crate) fn settle(
     kind: &str,
     answer: &Value,
 ) {
-    if kind != AvatarSet::NAME && kind != AvatarReset::NAME {
+    if kind == Update::NAME {
+        // `community.update`'s profile, with its pictures (§8.1).
+        if let (Ok(answer), Some(d)) = (
+            serde_json::from_value::<ProfileResponse>(answer.clone()),
+            cache.get_mut(&community),
+        ) {
+            d.profile = Some(answer.profile);
+        }
+        return;
+    }
+    if ![
+        AvatarSet::NAME,
+        AvatarReset::NAME,
+        ProfileSet::NAME,
+        ProfileReset::NAME,
+    ]
+    .contains(&kind)
+    {
         return;
     }
     let (Ok(member), Some(d)) = (
@@ -111,6 +130,39 @@ mod tests {
         let other = CommunityId::from_bytes([3; 32]);
         super::settle(&mut cache, other, "member.avatar.set", &member(json!(null)));
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn profile_and_picture_answers_update_the_cache() {
+        use std::collections::BTreeMap;
+        use zaun_community_protocol::b64;
+        use zaun_community_protocol::ids::MemberId;
+
+        let c = CommunityId::from_bytes([1; 32]);
+        let me = MemberId::from_bytes([2; 16]);
+        let mut cache = BTreeMap::new();
+        cache.insert(c, crate::cache::CommunityData::new(c, me, false));
+        let picture = |n: u8, size: u64| {
+            json!({ "hash": b64::encode(&[n; 32]), "mime": "image/png", "animated": false,
+                "width": 1500, "height": 500, "size": size })
+        };
+        let member = json!({ "member_id": me.to_b64(), "display_name": "m", "role_ids": [],
+            "joined_at": 0, "bio": "hi", "banner": picture(7, 300_000), "banner_focus": 30 });
+        super::settle(&mut cache, c, "member.profile.set", &member);
+        let d = &cache[&c];
+        assert_eq!(d.members[&me].bio.as_deref(), Some("hi"));
+        assert_eq!(d.members[&me].banner_focus, Some(30));
+        assert_eq!(d.image_size(&[7; 32]), Some(300_000));
+        let profile = json!({ "profile": { "system_channel_id": null, "icon": picture(8, 9_000),
+            "banner": picture(9, 200_000), "banner_focus": 10 } });
+        super::settle(&mut cache, c, "community.update", &profile);
+        let d = &cache[&c];
+        assert_eq!(d.image_size(&[9; 32]), Some(200_000));
+        assert_eq!(d.profile.as_ref().unwrap().banner_focus, Some(10));
+        let reset = json!({ "member_id": me.to_b64(), "display_name": "m", "role_ids": [],
+            "joined_at": 0 });
+        super::settle(&mut cache, c, "member.profile.reset", &reset);
+        assert_eq!(cache[&c].image_size(&[7; 32]), None);
     }
 
     #[test]

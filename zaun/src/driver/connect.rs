@@ -18,7 +18,8 @@ pub(crate) fn session(host: ExpectedHost, config: impl FnOnce(&mut SessionConfig
 }
 
 /// Every session's configuration: this client's text budget and the capabilities it offers in
-/// `session.hello` (the protocol's, `frag`, `ack.prompt`, `push.hold` and `activity.counts`,
+/// `session.hello` (the protocol's, `frag`, `ack.prompt`, `push.hold`, `activity.counts`,
+/// `profiles.extended` and `interaction.options`,
 /// plus `embeds` and `members.lazy`),
 /// then `config`'s changes.
 pub(super) fn session_config(
@@ -448,6 +449,8 @@ mod tests {
                 "ack.prompt",
                 "push.hold",
                 "activity.counts",
+                "profiles.extended",
+                "interaction.options",
                 "embeds",
                 "members.lazy"
             ]

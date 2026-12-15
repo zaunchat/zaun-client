@@ -29,6 +29,10 @@ mod moves;
 #[cfg(not(target_arch = "wasm32"))]
 mod owner;
 #[cfg(not(target_arch = "wasm32"))]
+mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+pub use profile::BANNER_FOCUS_DEFAULT;
+#[cfg(not(target_arch = "wasm32"))]
 mod pins;
 #[cfg(not(target_arch = "wasm32"))]
 mod presence;

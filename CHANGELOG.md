@@ -145,6 +145,38 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
 
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.14.2)
+
+Needs zaun-host 0.13.0 for the new calls (`profiles.extended`, `interaction.options`, both
+offered in every hello); with an older host everything works as before and the new fields are
+absent.
+
+#### Added
+
+- **Bios and banners.** The member record (`Member` data, JS `member.data`) gains `bio` (plain
+  text, 1–190 characters, at most 8 line breaks), `banner` (a picture object like `avatar`:
+  `{hash, mime, animated, width, height, size}`, 3:1) and `banner_focus` (0–100, the part of
+  the banner a wider strip shows; absent = 50). `Community::set_bio`, `set_banner(image,
+  focus)`, `set_banner_focus` (JS `community.setBio`, `setBanner(file, {focus})`,
+  `setBannerFocus`; raw `setBio`, `setBanner`, `setBannerFocus`), `Member::bio`, `banner`,
+  `banner_focus`, `banner_bytes` (JS `member.bio`, `banner`, `bannerFocus`, `bannerBytes()`,
+  `bannerUrl()`), and the moderator's `Member::reset_profile(bio, banner, reason)` (JS
+  `member.resetProfile({bio, banner, reason})`). `expressions::prepare_banner` (raw
+  `prepareBannerImage`) strips and checks a banner as the host will: still WebP/PNG/JPEG
+  300–1500 px wide ≤ 512 KiB, animated WebP/GIF 300–960 px wide ≤ 1 MiB, width = 3 × height.
+- **A community's own icon and banner.** The community profile (`CommunityData::profile`,
+  `Community::profile`) gains `icon`, `banner` and `banner_focus`, set by members with
+  Manage Community: `Community::set_community_icon` (an avatar's limits),
+  `set_community_banner(image, focus)`, `set_community_banner_focus` (JS and raw
+  `setCommunityIcon`, `setCommunityBanner`, `setCommunityBannerFocus`). Show the profile's
+  icon where there is one, else the descriptor's. `Community::picture_bytes` (JS
+  `pictureBytes`, `pictureUrl`) fetches any of these pictures by hash, checked by size and
+  SHA3-256, through the image cache, big ones as files as for avatars.
+- **The options of a used slash command** (`interaction.options`): a bot's answer's
+  `interaction` (`Message::interaction()` and `event::Message::interaction`, an `InteractionMetadata`; JS `message.interaction`) carries `options`, the
+  options the invoker gave (subcommands nested, attachment options left out), so a reader can
+  run the same command again.
+
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.14.1)
 
 Built on zaun-community `main` at 92ae382 (zaun-host 0.12.0) and zaun-registry 80a01ba. The

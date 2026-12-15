@@ -105,14 +105,17 @@ pub struct CommunityData {
 }
 
 impl CommunityData {
-    /// The byte size of image `sha3` (an expression's, or a member's avatar, §8.3), so a
-    /// fetch knows whether it comes inline or as a file.
+    /// The byte size of image `sha3` (an expression's, a member's avatar or banner, or the
+    /// community's icon or banner, §8.3, §8.1), so a fetch knows whether it comes inline or as
+    /// a file.
     pub(crate) fn image_size(&self, sha3: &[u8; 32]) -> Option<u64> {
         let expression = self.expressions.values().find(|e| e.sha3_256 == sha3);
         expression.map(|e| e.size).or_else(|| {
-            self.members
-                .values()
-                .filter_map(|m| m.avatar.as_ref())
+            let pictures = self.members.values().flat_map(|m| [&m.avatar, &m.banner]);
+            let community = self.profile.iter().flat_map(|p| [&p.icon, &p.banner]);
+            pictures
+                .chain(community)
+                .flatten()
                 .find(|a| a.hash == sha3)
                 .map(|a| a.size)
         })
@@ -305,7 +308,7 @@ impl CommunityData {
     /// Applies one event; message, reaction, signal and report events change nothing here.
     pub(crate) fn apply(&mut self, event: &Event) {
         match event {
-            Event::CommunityUpdated(p) => self.profile = Some(*p),
+            Event::CommunityUpdated(p) => self.profile = Some(p.clone()),
             Event::ChannelCreated(c) => {
                 if crate::dm::DmChannel::from_channel(&c.channel).is_none() {
                     self.channel_changed(c.channel.clone());

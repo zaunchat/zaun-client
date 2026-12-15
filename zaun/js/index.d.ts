@@ -248,7 +248,9 @@ export function findEmoji(
   text: string,
 ): Array<{ index: number; length: number; animated: boolean; name: string; id: string }>;
 
-/** A member's avatar; fetch its image by `hash` through the shared image cache. */
+/** A member's avatar (and the shape of every picture: a member's banner, a community's icon
+ * and banner); fetch its image by `hash` through the shared image cache, which checks its
+ * size and SHA3-256. A banner is three times as wide as high. */
 export interface Avatar {
   hash: string;
   mime: string;
@@ -256,6 +258,26 @@ export interface Avatar {
   height: number;
   animated: boolean;
   size: number;
+}
+/** One option of a used slash command (`interaction.options`, zaun-host 0.13.0). */
+export interface InteractionOption {
+  name: string;
+  /** The option type: 1 subcommand, 2 group, 3 string, 4 integer, 5 boolean, 6 user, 7 channel,
+   * 8 role, 9 mentionable, 10 number. */
+  type: number;
+  value?: string | number | boolean;
+  options?: InteractionOption[];
+}
+/** The host-managed community profile (`community.get`, `community.updated`, snapshots). */
+export interface CommunityProfile {
+  system_channel_id: string | null;
+  default_slowmode_s?: number;
+  review_failure?: "open" | "closed";
+  /** The icon members see; absent: show the descriptor's icon. */
+  icon?: Avatar;
+  banner?: Avatar;
+  /** 0–100; absent: 50. */
+  banner_focus?: number;
 }
 /** A preview the sender prepared; readers load only its attachment. */
 export interface LinkPreview {
@@ -350,6 +372,25 @@ export class Community {
   setAvatar(file: FileToSend | Blob | null): Promise<unknown>;
   prepareAvatarImage(bytes: Uint8Array, mime: string): PreparedImage;
   avatarBytes(avatar: Avatar | string): Promise<Uint8Array>;
+  /** This member's bio here: 1–190 characters of plain text, at most 8 line breaks (trimmed;
+   * `null` or empty removes it). Resolves with the member object. `profiles.extended`. */
+  setBio(bio: string | null): Promise<unknown>;
+  /** This member's banner (3:1; still WebP/PNG/JPEG 300–1500 px wide ≤ 512 KiB, animated
+   * WebP/GIF 300–960 px wide ≤ 1 MiB), checked and metadata-stripped before uploading, with
+   * its focus (0 top – 100 bottom; default 50); `null` removes it. */
+  setBanner(file: FileToSend | Blob | null, options?: { focus?: number }): Promise<unknown>;
+  /** Moves this member's banner's focus without a new upload (`null`: the middle). */
+  setBannerFocus(focus: number | null): Promise<unknown>;
+  prepareBannerImage(bytes: Uint8Array, mime: string): PreparedImage;
+  /** The community's icon members see (square, an avatar's limits); `null` removes it.
+   * Needs MANAGE_COMMUNITY. Resolves with `{ profile }`. */
+  setCommunityIcon(file: FileToSend | Blob | null): Promise<{ profile: CommunityProfile }>;
+  /** The community's banner (a member banner's limits) with its focus; `null` removes it. */
+  setCommunityBanner(file: FileToSend | Blob | null, options?: { focus?: number }): Promise<{ profile: CommunityProfile }>;
+  setCommunityBannerFocus(focus: number | null): Promise<{ profile: CommunityProfile }>;
+  /** A banner's or community picture's bytes, as `avatarBytes`. */
+  pictureBytes(picture: Avatar | string): Promise<Uint8Array>;
+  pictureUrl(picture: Avatar | null): Promise<string | null>;
   readonly automod: {
     list(): Promise<AutomodRule[]>;
     create(rule: AutomodRuleInput): Promise<AutomodRule>;
@@ -1297,7 +1338,15 @@ export class Message {
   /** MessageFlags bits. */
   readonly flags: number;
   /** The interaction a bot's reply answers. */
-  readonly interaction: { interaction_id: string; type: number; name?: string; member_id: string } | null;
+  readonly interaction: {
+    interaction_id: string;
+    type: number;
+    name?: string;
+    member_id: string;
+    /** The slash command's options as given (subcommands nested; attachment options left
+     * out; absent over 2 KiB or from an older host), to run the same command again. */
+    options?: InteractionOption[];
+  } | null;
   /** A deferred bot reply still "thinking…". */
   readonly loading: boolean;
   /** Who it mentions; `null` on a partial message whose event did not say (an edit that
@@ -1327,6 +1376,15 @@ export class Message {
 
 export class Member {
   readonly avatar: Avatar | null;
+  /** Plain text (clients may render the messages' markdown); null when none. */
+  readonly bio: string | null;
+  readonly banner: Avatar | null;
+  /** 0 (top) – 100 (bottom): the part of the banner shown in a wider strip; 50 by default. */
+  readonly bannerFocus: number;
+  bannerBytes(): Promise<Uint8Array | null>;
+  bannerUrl(): Promise<string | null>;
+  /** MANAGE_NICKNAMES, above the member; audited. */
+  resetProfile(options: { bio?: boolean; banner?: boolean; reason?: string }): Promise<unknown>;
   resetAvatar(reason?: string): Promise<unknown>;
   avatarBytes(): Promise<Uint8Array | null>;
   /** Uses the expression URL cache; releaseExpressionUrls frees these URLs too. */

@@ -85,3 +85,18 @@ fn avatars_strip_metadata_and_enforce_square_and_size_limits() {
     assert!(prepare_avatar(&png(64, 65, 1), "image/png").is_err());
     assert!(prepare_avatar(&raw, "image/jpeg").is_err());
 }
+
+#[test]
+fn banners_strip_metadata_and_enforce_three_to_one_and_size_limits() {
+    use crate::expressions::prepare_banner;
+    let raw = png(900, 300, 1);
+    let prepared = prepare_banner(&raw, "image/png").unwrap();
+    assert_eq!(prepared.sha3_256, content_hash(&prepared.bytes));
+    assert_eq!((prepared.image.width, prepared.image.height), (900, 300));
+    assert!(prepare_banner(&png(1500, 500, 1), "image/png").is_ok());
+    assert!(prepare_banner(&png(297, 99, 1), "image/png").is_err());
+    assert!(prepare_banner(&png(1503, 501, 1), "image/png").is_err());
+    assert!(prepare_banner(&png(900, 301, 1), "image/png").is_err());
+    assert!(prepare_banner(&png(512, 512, 1), "image/png").is_err());
+    assert!(prepare_banner(&raw, "image/jpeg").is_err());
+}

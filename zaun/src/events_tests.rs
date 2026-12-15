@@ -112,3 +112,40 @@ fn an_attachment_update_from_either_stream_is_its_own_event_and_progress_too() {
     ));
     client.close();
 }
+
+#[test]
+fn a_bot_answer_carries_the_options_its_command_was_used_with() {
+    let body = json!({ "message_id": MESSAGE.to_b64(), "channel_id": CHANNEL.to_b64(),
+        "author_id": AUTHOR.to_b64(), "content": "Playing", "attachments": [],
+        "mentions": { "everyone": false, "members": [], "roles": [] },
+        "interaction_metadata": { "interaction_id": "6g0IK4usHDCKC2UiWRN5Fg", "type": 2,
+            "name": "music", "member_id": ADA.to_b64(), "options": [
+                { "name": "play", "type": 1, "options": [
+                    { "name": "song", "type": 3, "value": "lofi" },
+                    { "name": "times", "type": 4, "value": 2.0 } ] } ] } });
+    let Ok(Parsed::Known(Catalogue::MessageCreated(m))) =
+        Catalogue::parse("message.created", &body.to_string())
+    else {
+        panic!("message.created did not parse");
+    };
+    let meta = m.interaction_metadata.expect("metadata");
+    assert_eq!(meta.member_id, ADA);
+    let play = &meta.options[0];
+    assert_eq!((play.name.as_str(), play.options.len()), ("play", 2));
+    assert_eq!(
+        serde_json::to_value(&play.options[0]).unwrap(),
+        json!({ "name": "song", "type": 3, "value": "lofi" })
+    );
+    // An older host's metadata has no options.
+    let mut old = body;
+    old["interaction_metadata"]
+        .as_object_mut()
+        .unwrap()
+        .remove("options");
+    let Ok(Parsed::Known(Catalogue::MessageCreated(m))) =
+        Catalogue::parse("message.created", &old.to_string())
+    else {
+        panic!("message.created did not parse");
+    };
+    assert!(m.interaction_metadata.unwrap().options.is_empty());
+}
