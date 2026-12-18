@@ -151,5 +151,5 @@ codegen-units = 1
 # an optional OpenMLS backend whose rusqlite would link a second sqlite3. Patched from the same
 # zaun-community commit the zaun crate pins.
 [patch.crates-io]
-openmls_traits = { git = "https://github.com/zaunchat/zaun-community", rev = "3ee4da5d105ffae69f74ab4121a1ac538976e5cc" }
-openmls_sqlite_storage = { git = "https://github.com/zaunchat/zaun-community", rev = "3ee4da5d105ffae69f74ab4121a1ac538976e5cc" }
+openmls_traits = { git = "https://github.com/zaunchat/zaun-community", rev = "e4e59b9d652baa3919dd51008cee785bb299e42d" }
+openmls_sqlite_storage = { git = "https://github.com/zaunchat/zaun-community", rev = "e4e59b9d652baa3919dd51008cee785bb299e42d" }
