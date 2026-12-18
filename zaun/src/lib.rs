@@ -163,6 +163,9 @@ pub use voice::{
 
 /// The Zaun community protocol: ids, commands, events, permission bits and the client session.
 pub use zaun_community_protocol as protocol;
+/// The SimpleX client underneath ([`Client::simplex`]), for its types: a contact's chat
+/// (`ChatRef::Direct`), `Persona`, messages.
+pub use simplex_client;
 /// A message's rich embed as the protocol has it ([`Message::embeds`]); build one to send with
 /// [`EmbedBuilder`].
 pub use zaun_community_protocol::command::object::{
