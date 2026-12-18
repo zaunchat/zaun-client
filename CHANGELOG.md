@@ -360,6 +360,32 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.17.0 (zaun-v0.17.0, 2026-12-18: the `zaun` crate and its JS package, since zaun-v0.16.0)
+
+zaun-client 0.17.0 adds direct messages between people as ordinary SimpleX contacts, personas that show one friend only a name and picture, and relay timing controls for slow or unreliable links. It works with zaun-host 0.8.0 or later.
+
+#### Breaking changes
+
+- **Direct-message requests need zaun-host 0.15.0** (`dms.members`, offered in every hello). With an older host the request calls are refused and nothing else changes.
+
+#### Added
+
+- **Direct messages between people** (zaun-community ADR-0025). `Client::send_dm_request`, `accept_dm_request`, `decline_dm_request`, `cancel_dm_request`, `dm_requests`, `dm_blocks`, `unblock_dm`, `set_dm_requests` (JS `sendDmRequest`, `acceptDmRequest`; the rest through `command`). A request carries a one-time X-Wing key signed by the member key; accepting it makes a one-time SimpleX invitation by a persona for that person only, sealed to that key and signed, and the requester's client joins it by its own persona. Both keys are checked against the ones this client saw first. The result is an ordinary SimpleX contact, end-to-end encrypted and outside the community, compatible with any SimpleX chat client.
+- **Contacts without a community**: `Client::contact_link(persona)` (a one-time link and QR for anyone, the official SimpleX app included), `open_contact_link(link, persona)`, `accept_contact_request(id, persona)`, `contacts()`; JS `contactLink`, `openContactLink`, `acceptContactRequest`. Contacts carry a `zaun:` label (`ContactOrigin`).
+- Events: `DmRequestAdd`, `DmRequestClose`, `DmRequestAccept`, `DmRequestFail`, `ContactChange`, `ContactRemove`, `ContactMessage`, `ContactRequest` (JS `dmRequestAdded`, `dmRequestClosed`, `dmRequestAccepted`, `dmRequestFailed`, `contactChanged`, `contactRemoved`, `contactMessage`, `contactMessageUpdated`, `contactRequest`). A contact's chat is read and written with `Client::simplex()` (`ChatRef::Direct`).
+- **Personas** (`Persona { name, picture, label }`): `Request::CreateInviteAs`, `ConnectNewAs { link, persona }` and `AcceptAs { request, persona }` (`Client::create_invite_as`, `connect_new_as`, `accept_as`; JS `createInviteAs`, `connectNewAs`, `acceptAs`). The friend made that way knows the user only by that name and picture, as an incognito friend knows a random name: the user's own profile, line, address and preferences never reach them. The official CLI 7.1.4 shows exactly the persona (`live_persona`). `label` is the application's own tag for that friend, kept on it (`Friend::label`) and never sent.
+- **`RelayTimings`, for a slow or unreliable link (2G)**: a relay command's timeout (15 s), the connect timeout (20 s), the keepalive interval (30 s), the silent timeouts in a row before a connection is given up (2) and the longest reconnect back-off (180 s), each optional over its default. `ClientBuilder::relay_timings`; `NativeAgent::new_timed` and `with_client_timed`. In WebAssembly through the start options `relayCommandTimeout`, `relayConnectTimeout`, `relayPingInterval`, `relayReconnectMax` (milliseconds) and `relayMaxTimeouts`; before, a browser's connections always took the defaults.
+- `simplex_client` and `RelayTimings` are re-exported, so a program that depends on zaun-client alone can name the timings it passes and reach a contact's chat and personas.
+- WebAssembly layers hear `Heard::Request`, `Heard::Invite` and `Heard::Address`.
+
+#### Changed
+
+- **Tunnel worker**: `HELLO_TIMEOUT_SECONDS` is 30 by default (was 10), so a ClientHello over a slow, lossy link isn't cut off.
+
+#### Fixed
+
+- A contact connecting while a join was under way is no longer taken for the host's connection, nor removed for lacking post-quantum: Zaun's contacts are told apart by label.
+
 ### zaun-client 0.16.0 (zaun-v0.16.0, 2026-12-15: the `zaun` crate and its JS package, since zaun-v0.15.0)
 
 This release adds end-to-end encrypted channels and a per-channel voice bitrate to zaun-client. Both need matching server-side support, so check the requirements below before upgrading.
