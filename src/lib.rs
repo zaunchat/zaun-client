@@ -30,5 +30,6 @@ pub use client::{
     Author, Chat, Client, ClientBuilder, Error, Event, Friend, FriendRequest, Group, GroupInvite,
     Member, Message, Result,
 };
+pub use smp::RelayTimings;
 pub use types::model::*;
 pub use types::{ErrorCode, ProxyMode, Request, RequestKind};

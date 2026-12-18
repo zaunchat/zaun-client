@@ -69,6 +69,15 @@ impl ClientBuilder {
         self
     }
 
+    /// The relay connections' timings, for a slow or unreliable link: longer timeouts, more
+    /// patience before a connection is given up, fewer keepalives (see
+    /// [`simplex_client::RelayTimings`]; each left out keeps its default).
+    #[must_use]
+    pub fn relay_timings(mut self, timings: simplex_client::RelayTimings) -> Self {
+        self.simplex = self.simplex.relay_timings(timings);
+        self
+    }
+
     /// How long a command waits for the host's answer (60 s by default).
     #[must_use]
     pub const fn timeout(mut self, timeout: Duration) -> Self {

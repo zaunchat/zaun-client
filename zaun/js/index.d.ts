@@ -73,6 +73,15 @@ export interface StartOptions {
   commandTimeout?: number;
   joinTimeout?: number;
   transferTimeout?: number;
+  /** The relay connections, for a slow or unreliable link (2G). Milliseconds: a relay
+   * command's answer (15 000), connecting to a relay (20 000), between keepalives (30 000; 0
+   * turns them off), the longest wait before dialling a relay again (180 000); and the silent
+   * timeouts in a row before a connection is given up (2). */
+  relayCommandTimeout?: number;
+  relayConnectTimeout?: number;
+  relayPingInterval?: number;
+  relayReconnectMax?: number;
+  relayMaxTimeouts?: number;
   /** Every channel's events in full, live, for a program that reads them all (a bot on a
    * member account). By default the client tells each host after every connection which
    * channel it views, none until `setViewing` names one, and the host then sends the other

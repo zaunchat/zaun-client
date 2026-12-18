@@ -1,11 +1,13 @@
 //! `Client.start`'s options object: who, which key, which tunnel, and what to start from.
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use wasm_bindgen::{JsCast, JsValue};
 use zeroize::Zeroizing;
 
 use super::convert::error;
 use crate::limits::is_valid_name;
+use crate::smp::RelayTimings;
 use crate::types::{ErrorCode, ProxyFallback, ProxyMode};
 
 /// How long a call that waits for an answer waits, as the native client does.
@@ -70,6 +72,53 @@ pub(super) struct Options {
     pub(super) data_tags: BTreeSet<String>,
     /// Hear what changed in the chat list (`friendUpdate`, `groupUpdate`) instead of whole lists.
     pub(super) roster_deltas: bool,
+    /// The relay connections' timings (`relayCommandTimeout`, … : [`relay_timings`]).
+    pub(super) relay: RelayTimings,
+}
+
+/// A positive number of milliseconds under `key`, or nothing.
+fn millis(o: &JsValue, key: &str) -> Result<Option<Duration>, JsValue> {
+    get(o, key)
+        .map(|v| {
+            v.as_f64()
+                .filter(|ms| ms.is_finite() && *ms > 0.0)
+                .map(|ms| Duration::from_secs_f64(ms / 1000.0))
+                .ok_or_else(|| error("bad_option", format!("{key} is a number of milliseconds")))
+        })
+        .transpose()
+}
+
+/// `relayCommandTimeout`, `relayConnectTimeout`, `relayPingInterval`, `relayReconnectMax`
+/// (milliseconds) and `relayMaxTimeouts` (a count): for a slow or unreliable link.
+fn relay_timings(o: &JsValue) -> Result<RelayTimings, JsValue> {
+    let max_timeouts = get(o, "relayMaxTimeouts")
+        .map(|v| {
+            v.as_f64()
+                .filter(|n| n.fract() == 0.0 && *n >= 1.0 && *n <= f64::from(u32::MAX))
+                .map(|n| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a whole number in u32's range, checked above"
+                    )]
+                    let n = n as u32;
+                    n
+                })
+                .ok_or_else(|| {
+                    error(
+                        "bad_option",
+                        "relayMaxTimeouts is a whole number, at least 1",
+                    )
+                })
+        })
+        .transpose()?;
+    Ok(RelayTimings {
+        command_timeout: millis(o, "relayCommandTimeout")?,
+        connect_timeout: millis(o, "relayConnectTimeout")?,
+        ping_interval: millis(o, "relayPingInterval")?,
+        max_timeouts,
+        reconnect_max: millis(o, "relayReconnectMax")?,
+    })
 }
 
 fn get(o: &JsValue, key: &str) -> Option<JsValue> {
@@ -179,6 +228,7 @@ impl Options {
             proxy_fallback,
             data_tags: strings(o, "dataTags")?.into_iter().collect(),
             roster_deltas: flag(o, "rosterDeltas")?,
+            relay: relay_timings(o)?,
         })
     }
 }

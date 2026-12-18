@@ -44,7 +44,7 @@ pub use auth_secrets::AuthSecrets;
 pub use block::{RcvBlocks, SndBlocks, block_ciphers, max_payload};
 pub use clock::{Clock, SystemClock, system_wall_clock};
 pub use commands::{Command, NewQueue};
-pub use config::ConnConfig;
+pub use config::{ConnConfig, RelayTimings};
 #[cfg(feature = "native")]
 pub use connection::SmpConnection;
 pub use error::{HandshakeError, SmpError};

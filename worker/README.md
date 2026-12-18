@@ -128,7 +128,7 @@ One tunnel is one TCP socket.
 | New tunnels per IP, exact | `MAX_NEW_TUNNELS_PER_MINUTE` | 30 |
 | New tunnels per IP, fast first gate | `[[ratelimits]]` `TUNNEL_RL` in `wrangler.toml`: `simple = { limit, period }`, where period is 10 or 60 s | 30 per 60 s |
 | Open tunnels per IP | `MAX_TUNNELS_PER_IP` | 8 |
-| Time to send the first frame, and the ClientHello after `{"ok":true}` | `HELLO_TIMEOUT_SECONDS` | 10 |
+| Time to send the first frame, and the ClientHello after `{"ok":true}` | `HELLO_TIMEOUT_SECONDS` | 30 (a slow link: 2G) |
 | Idle time with no bytes either way | `IDLE_TIMEOUT_SECONDS` | 900 (15 min). SMP pings every ~30 s keep a live tunnel open |
 | Tunnel lifetime | `MAX_LIFETIME_SECONDS` | 86400 (24 h) |
 | Bytes per tunnel, both directions | `MAX_BYTES_PER_TUNNEL` | 1073741824 (1 GiB) |

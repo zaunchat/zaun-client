@@ -12,6 +12,16 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
 
 #### Added
 
+- **`RelayTimings`, for a slow or unreliable link (2G)**: a relay command's timeout (15 s),
+  the connect timeout (20 s), the keepalive interval (30 s), the silent timeouts in a row
+  before a connection is given up (2) and the longest reconnect back-off (180 s), each
+  optional over its default. `ClientBuilder::relay_timings`; `NativeAgent::new_timed` and
+  `with_client_timed`. In WebAssembly through the start options `relayCommandTimeout`,
+  `relayConnectTimeout`, `relayPingInterval`, `relayReconnectMax` (milliseconds) and
+  `relayMaxTimeouts`; before, a browser's connections always took the defaults.
+- **Tunnel worker**: `HELLO_TIMEOUT_SECONDS` is 30 by default (was 10), so a ClientHello over
+  a slow, lossy link isn't cut off.
+
 - **`Client::reconnect()` (`Request::Reconnect`)**: the network changed, so every relay
   connection is dropped and dialled again now, and a back-off (which grows to 180 s) ends at
   once; queues are subscribed again as after any reconnect (upstream `reconnectAllServers`).
@@ -152,6 +162,10 @@ offered in every hello); with an older host everything works as before and the n
 absent.
 
 #### Added
+
+- **`ClientBuilder::relay_timings`** passes [`RelayTimings`] to the SimpleX client, and the JS
+  start options take `relayCommandTimeout`, `relayConnectTimeout`, `relayPingInterval`,
+  `relayReconnectMax` and `relayMaxTimeouts` (`index.d.ts`), for a slow link.
 
 - **Bios and banners.** The member record (`Member` data, JS `member.data`) gains `bio` (plain
   text, 1–190 characters, at most 8 line breaks), `banner` (a picture object like `avatar`:

@@ -25,7 +25,8 @@ export interface LimitVars {
 export const DEFAULT_LIMITS: Limits = {
   maxTunnelsPerIp: 8,
   maxNewTunnelsPerMinute: 30,
-  helloTimeoutMs: 10_000,
+  // Long enough for a ClientHello over a slow, lossy link (2G), where a frame can take seconds.
+  helloTimeoutMs: 30_000,
   idleTimeoutMs: 15 * 60_000,
   maxLifetimeMs: 24 * 3_600_000,
   maxBytes: 1024 ** 3,

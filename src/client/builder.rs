@@ -15,6 +15,7 @@ use crate::engine::agent_port::AgentPort;
 use crate::engine::clock::{Clock, SystemClock};
 use crate::engine::log::Log;
 use crate::limits::is_valid_name;
+use crate::smp::RelayTimings;
 use crate::store::StoreError;
 use crate::types::{Config, ErrorCode, ProxyFallback, ProxyMode, RequestKind};
 
@@ -28,6 +29,7 @@ pub struct ClientBuilder {
     pub(super) log: Option<Log>,
     pub(super) timeout: Duration,
     pub(super) events_cap: usize,
+    pub(super) relay_timings: RelayTimings,
 }
 
 impl ClientBuilder {
@@ -48,6 +50,7 @@ impl ClientBuilder {
             log: None,
             timeout: Duration::from_secs(60),
             events_cap: EVENTS_CAP,
+            relay_timings: RelayTimings::default(),
         }
     }
 
@@ -147,10 +150,18 @@ impl ClientBuilder {
         self
     }
 
+    /// The relay connections' timings, for a slow or unreliable link (each left out keeps
+    /// its default: see [`RelayTimings`]).
+    pub fn relay_timings(mut self, timings: RelayTimings) -> Self {
+        self.relay_timings = timings;
+        self
+    }
+
     /// Opens the store, starts the engine and waits until it is ready.
     pub fn start(self) -> Result<Client> {
-        self.start_with(Box::new(SystemClock), |config, log| {
-            NativeAgent::new(&config.relays, log.clone())
+        let timings = self.relay_timings;
+        self.start_with(Box::new(SystemClock), move |config, log| {
+            NativeAgent::new_timed(&config.relays, log.clone(), timings)
         })
     }
 

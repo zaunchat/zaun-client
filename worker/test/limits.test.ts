@@ -8,7 +8,7 @@ describe("readLimits", () => {
     expect(readLimits({})).toEqual({
       maxTunnelsPerIp: 8,
       maxNewTunnelsPerMinute: 30,
-      helloTimeoutMs: 10_000,
+      helloTimeoutMs: 30_000,
       idleTimeoutMs: 900_000,
       maxLifetimeMs: 86_400_000,
       maxBytes: 1_073_741_824,

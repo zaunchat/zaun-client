@@ -69,10 +69,12 @@ impl Core {
             }),
             Transport::Tcp => Box::new(TcpDialer { shared }),
         };
-        let pool = TunnelPool::new(ConnConfig::default(), o.token.clone(), dialer, tx);
+        let mut conn = ConnConfig::default();
+        o.relay.apply(&mut conn);
+        let pool = TunnelPool::new(conn, o.token.clone(), dialer, tx);
         let pool: SharedPool = Rc::new(RefCell::new(pool));
         let smp_clock: Arc<dyn smp::Clock> = Arc::new(SystemClock::new());
-        let agent = NativeAgent::with_client(&o.relays, log.clone(), |cfg| {
+        let agent = NativeAgent::with_client_timed(&o.relays, log.clone(), o.relay, |cfg| {
             let clock = Arc::clone(&smp_clock);
             AgentClient::with_pool(cfg, Rc::clone(&pool), clock, Arc::new(JsClock))
         });

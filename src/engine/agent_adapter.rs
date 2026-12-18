@@ -12,7 +12,7 @@ use crate::agent::AgentError;
 use crate::agent::client::{AgentClient, AgentConfig};
 use crate::agent::links::ConnectionLink;
 use crate::ratchet::PqEncryption;
-use crate::smp::{SmpEvent, SmpServer};
+use crate::smp::{RelayTimings, SmpEvent, SmpServer};
 use crate::store::Store;
 use crate::types::{ProxyFallback, ProxyMode};
 
@@ -30,9 +30,20 @@ impl NativeAgent {
     #[cfg(feature = "native")]
     #[must_use]
     pub fn new(relays: &[String], log: Log) -> (Self, Receiver<SmpEvent>) {
+        Self::new_timed(relays, log, RelayTimings::default())
+    }
+
+    /// `new`, with the relay connections' `timings` over the defaults.
+    #[cfg(feature = "native")]
+    #[must_use]
+    pub fn new_timed(
+        relays: &[String],
+        log: Log,
+        timings: RelayTimings,
+    ) -> (Self, Receiver<SmpEvent>) {
         let (tx, rx) = unbounded();
         (
-            Self::with_client(relays, log, |cfg| AgentClient::new(cfg, tx)),
+            Self::with_client_timed(relays, log, timings, |cfg| AgentClient::new(cfg, tx)),
             rx,
         )
     }
@@ -43,6 +54,18 @@ impl NativeAgent {
     pub fn with_client(
         relays: &[String],
         log: Log,
+        make: impl FnOnce(AgentConfig) -> AgentClient,
+    ) -> Self {
+        Self::with_client_timed(relays, log, RelayTimings::default(), make)
+    }
+
+    /// `with_client`, with the relay connections' `timings` over the defaults (in the config
+    /// `make` gets: a pool it builds itself takes them from `cfg.smp`).
+    #[must_use]
+    pub fn with_client_timed(
+        relays: &[String],
+        log: Log,
+        timings: RelayTimings,
         make: impl FnOnce(AgentConfig) -> AgentClient,
     ) -> Self {
         let named = relays.iter().filter(|r| r.starts_with("smp://"));
@@ -56,6 +79,7 @@ impl NativeAgent {
         let configured = servers.clone();
         let mut cfg = AgentConfig::new(servers);
         cfg.presets = presets::all();
+        timings.apply(&mut cfg.smp);
         Self {
             client: make(cfg),
             log,
