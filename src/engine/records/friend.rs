@@ -62,6 +62,13 @@ pub struct FriendRecord {
     /// the user's own profile.
     #[serde(default)]
     pub incognito: Option<String>,
+    /// The picture the user goes by with them, when connected under a persona (an incognito
+    /// name of the user's choosing).
+    #[serde(default)]
+    pub incognito_picture: Option<crate::types::model::Picture>,
+    /// The application's label for this friend (`Persona::label`), never sent.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 const fn pq_on() -> bool {
@@ -95,6 +102,8 @@ impl FriendRecord {
             local: ChatLocal::default(),
             address: None,
             incognito: None,
+            incognito_picture: None,
+            label: None,
         }
     }
 

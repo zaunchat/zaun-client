@@ -22,6 +22,12 @@ pub enum ConnKind {
         /// Made incognito: the random name the user goes by with whoever answers.
         #[serde(default)]
         incognito: Option<String>,
+        /// Made under a persona: its picture.
+        #[serde(default)]
+        incognito_picture: Option<crate::types::model::Picture>,
+        /// Made under a persona: the application's label for whoever answers.
+        #[serde(default)]
+        label: Option<String>,
     },
     Friend {
         id: i64,

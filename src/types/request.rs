@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::types::kind::FileKind;
 use crate::types::model::bytes;
 use crate::types::model::{
-    CallRequest, ChatPrefs, ChatProfile, ChatRef, GroupPrefs, LinkInfo, MemberRole, Picture,
-    SenderDescription, StreamRequest,
+    CallRequest, ChatPrefs, ChatProfile, ChatRef, GroupPrefs, LinkInfo, MemberRole, Persona,
+    Picture, SenderDescription, StreamRequest,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +38,19 @@ pub enum Request {
     /// rather than fall back to the user's profile. For apps that keep one unlinkable
     /// connection per purpose, such as one per Zaun community.
     ConnectNewIncognito(String),
+    /// An invitation whoever joins knows the user by `persona` only: a name and picture for
+    /// that one friend, as an incognito invitation's random name.
+    CreateInviteAs(Persona),
+    /// [`ConnectNew`](Self::ConnectNew) by `persona` only.
+    ConnectNewAs {
+        link: String,
+        persona: Persona,
+    },
+    /// Accepts a request by `persona` only.
+    AcceptAs {
+        request: i64,
+        persona: Persona,
+    },
     Accept(i64),
     Reject(i64),
     CreateAddress,

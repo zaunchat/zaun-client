@@ -19,6 +19,12 @@ impl FriendRequest {
         self.info.id
     }
 
+    /// The request as data.
+    #[must_use]
+    pub const fn info(&self) -> &wire::FriendRequest {
+        &self.info
+    }
+
     /// The name they gave.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -33,6 +39,11 @@ impl FriendRequest {
     /// Accepts by a random name only: they never see the user's profile.
     pub fn accept_incognito(&self) -> Result<()> {
         self.client.accept_incognito(self.id())
+    }
+
+    /// Accepts by `persona` only: a name and picture for this one friend.
+    pub fn accept_as(&self, persona: crate::types::model::Persona) -> Result<()> {
+        self.client.accept_as(self.id(), persona)
     }
 
     pub fn reject(&self) -> Result<()> {

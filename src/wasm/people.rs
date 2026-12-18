@@ -25,6 +25,45 @@ impl Client {
         self.shared.ask(Want::Invite, request)
     }
 
+    /// A one-time invitation whoever joins knows the user by `persona` only:
+    /// `{ name, picture?: { bytes, mime }, label? }`, a name and picture for that one friend.
+    #[wasm_bindgen(js_name = createInviteAs, unchecked_return_type = "Promise<string>")]
+    pub fn create_invite_as(&self, persona: JsValue) -> js_sys::Promise {
+        match persona_of(&persona) {
+            Ok(p) => self.shared.ask(Want::Invite, Request::CreateInviteAs(p)),
+            Err(e) => settled(Err(e)),
+        }
+    }
+
+    /// Connects through an invitation or an address with a new connection, by `persona` only.
+    #[wasm_bindgen(js_name = connectNewAs, unchecked_return_type = "Promise<void>")]
+    pub fn connect_new_as(&self, link: &str, persona: JsValue) -> js_sys::Promise {
+        match persona_of(&persona) {
+            Ok(persona) => self.shared.queue(Request::ConnectNewAs {
+                link: link.trim().to_owned(),
+                persona,
+            }),
+            Err(e) => settled(Err(e)),
+        }
+    }
+
+    /// Accepts request `request` by `persona` only.
+    #[wasm_bindgen(js_name = acceptAs, unchecked_return_type = "Promise<void>")]
+    pub fn accept_as(&self, request: f64, persona: JsValue) -> js_sys::Promise {
+        if !(request.is_finite() && request.fract() == 0.0) {
+            return settled(Err(error("bad_argument", "request is not an id")));
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a whole number, checked above"
+        )]
+        let request = request as i64;
+        match persona_of(&persona) {
+            Ok(persona) => self.shared.queue(Request::AcceptAs { request, persona }),
+            Err(e) => settled(Err(e)),
+        }
+    }
+
     /// The user's long-lived address, made on first use.
     #[wasm_bindgen(js_name = createAddress, unchecked_return_type = "Promise<string>")]
     pub fn create_address(&self) -> js_sys::Promise {
@@ -206,4 +245,10 @@ impl Client {
 fn incognito(options: &JsValue) -> bool {
     let json = super::convert::from_js(options);
     json.get("incognito").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// A persona from JS: `{ name, picture?: { bytes, mime }, label? }` (the request's serde form).
+fn persona_of(v: &JsValue) -> Result<crate::types::model::Persona, JsValue> {
+    serde_json::from_value(super::convert::from_js(v))
+        .map_err(|e| error("bad_argument", format!("not a persona: {e}")))
 }

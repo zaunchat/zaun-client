@@ -8,12 +8,18 @@ pub fn kind_of(r: &Request) -> RequestKind {
     match r {
         Request::Tagged { request, .. } => kind_of(request),
         Request::SetProfile(_) | Request::SetPicture(_) => K::SetProfile,
-        Request::CreateInvite | Request::CreateIncognitoInvite => K::CreateInvite,
+        Request::CreateInvite | Request::CreateIncognitoInvite | Request::CreateInviteAs(_) => {
+            K::CreateInvite
+        }
         Request::Connect(_)
         | Request::ConnectNew(_)
         | Request::ConnectIncognito(_)
-        | Request::ConnectNewIncognito(_) => K::Connect,
-        Request::Accept(_) | Request::AcceptIncognito(_) | Request::Reject(_) => K::Answer,
+        | Request::ConnectNewIncognito(_)
+        | Request::ConnectNewAs { .. } => K::Connect,
+        Request::Accept(_)
+        | Request::AcceptIncognito(_)
+        | Request::AcceptAs { .. }
+        | Request::Reject(_) => K::Answer,
         Request::CreateAddress | Request::DeleteAddress => K::Address,
         Request::Send { .. } => K::Send,
         Request::SendFile { .. } | Request::SendUploaded { .. } => K::SendFile,

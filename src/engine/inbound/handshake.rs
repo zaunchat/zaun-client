@@ -32,7 +32,11 @@ impl<A: AgentPort> Engine<A> {
         }
         let mut rec = self.state.conns.get(conn).cloned().ok_or_else(unknown)?;
         let ConnKind::Invitation {
-            created, incognito, ..
+            created,
+            incognito,
+            incognito_picture,
+            label,
+            ..
         } = rec.kind.clone()
         else {
             return Err(unknown());
@@ -43,6 +47,8 @@ impl<A: AgentPort> Engine<A> {
             short,
             created,
             incognito,
+            incognito_picture,
+            label,
         };
         self.save_conn(rec)?;
         if self.state.inviting.as_ref() == Some(conn) {
@@ -73,18 +79,24 @@ impl<A: AgentPort> Engine<A> {
             full,
             short,
             incognito,
+            incognito_picture,
+            label,
             ..
         } = &rec.kind
         else {
             return Err(unknown());
         };
         let incognito = incognito.clone();
+        let incognito_picture = incognito_picture.clone();
+        let label = label.clone();
         let links: Vec<String> = [full, short].into_iter().flatten().cloned().collect();
         let profile = received_profile(info)
             .ok_or_else(|| fail(Code::RequestFailed, "conn-info without a profile"))?;
         let id = self.store.next_id(keys::FRIEND_SEQ)?;
         let mut f = FriendRecord::new(id, *conn, self.clock.wall_ms());
         f.incognito.clone_from(&incognito);
+        f.incognito_picture = incognito_picture;
+        f.label = label;
         apply_profile(self.state.user.prefs.as_ref(), &mut f, &profile);
         f.invited_with = links;
         let ours = conn_info(&user_for(&self.state.user, &f))?;

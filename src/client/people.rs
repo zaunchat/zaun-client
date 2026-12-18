@@ -5,7 +5,7 @@ use std::sync::PoisonError;
 use super::error::{Result, unexpected};
 use super::handle::Client;
 use super::waiters::{Answer, Want};
-use crate::types::model::ChatProfile;
+use crate::types::model::{ChatProfile, Persona};
 use crate::types::{Event, Request, RequestKind};
 
 impl Client {
@@ -65,6 +65,30 @@ impl Client {
             return Err(unexpected(RequestKind::CreateInvite));
         };
         Ok(link)
+    }
+
+    /// An invitation whoever joins knows the user by `persona` only: a name and picture for
+    /// that one friend. The user's own profile, line, address and preferences stay out.
+    pub fn create_invite_as(&self, persona: Persona) -> Result<String> {
+        let Answer::Event(Event::Invite(link)) =
+            self.ask(Want::Invite, Request::CreateInviteAs(persona))?
+        else {
+            return Err(unexpected(RequestKind::CreateInvite));
+        };
+        Ok(link)
+    }
+
+    /// [`connect_new`](Self::connect_new) by `persona` only.
+    pub fn connect_new_as(&self, link: &str, persona: Persona) -> Result<()> {
+        self.request(Request::ConnectNewAs {
+            link: link.to_owned(),
+            persona,
+        })
+    }
+
+    /// Accepts a request by `persona` only.
+    pub fn accept_as(&self, request: i64, persona: Persona) -> Result<()> {
+        self.request(Request::AcceptAs { request, persona })
     }
 
     /// Connects through `link` by a random name only.

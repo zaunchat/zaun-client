@@ -1,10 +1,9 @@
 //! Accept and Reject: accepting joins the requester's invitation with our profile and makes them a friend that turns ready on `CON`; rejecting forgets the request and tells no one (Commands.hs `APIAcceptContact`, `APIRejectContact`).
 
-use crate::chat::random_profile::random_name;
 use crate::engine::agent_port::AgentPort;
 use crate::engine::error::{Code, Result, fail};
 use crate::engine::machine::Engine;
-use crate::engine::profile::{conn_info, incognito_user};
+use crate::engine::profile::{As, Worn, conn_info, split};
 use crate::engine::records::{ConnKind, ConnRecord, FriendRecord, RequestRecord, keys};
 
 /// Every connection this engine makes is post-quantum.
@@ -18,12 +17,12 @@ impl<A: AgentPort> Engine<A> {
             .ok_or_else(|| fail(Code::RequestFailed, "no such request"))
     }
 
-    pub(crate) fn accept_request(&mut self, request: i64, incognito: bool) -> Result<()> {
+    pub(crate) fn accept_request(&mut self, request: i64, as_: As) -> Result<()> {
         let req = self.request_of(request)?;
         if let Some(inv) = req.member.clone() {
             return self.accept_member_invite(req, inv);
         }
-        let incognito = incognito.then(random_name).flatten();
+        let incognito = as_.resolve()?;
         self.accept_address_request(request, req, incognito)
             .map(|_| ())
     }
@@ -34,11 +33,12 @@ impl<A: AgentPort> Engine<A> {
         &mut self,
         request: i64,
         req: RequestRecord,
-        incognito: Option<String>,
+        worn: Option<Worn>,
     ) -> Result<i64> {
-        let me = incognito
-            .as_deref()
-            .map_or_else(|| self.state.user.clone(), incognito_user);
+        let me = worn
+            .as_ref()
+            .map_or_else(|| self.state.user.clone(), |w| w.user());
+        let (incognito, incognito_picture, label) = split(worn);
         let ours = conn_info(&me)?;
         let conn = self
             .agent
@@ -49,6 +49,8 @@ impl<A: AgentPort> Engine<A> {
         f.about = req.about;
         f.image = req.image;
         f.incognito = incognito;
+        f.incognito_picture = incognito_picture;
+        f.label = label;
         self.save_friend(f)?;
         self.save_conn(ConnRecord {
             conn,

@@ -9,6 +9,7 @@ use crate::engine::error::{Code, EngineError, Result, fail};
 use crate::engine::files::FileMeta;
 use crate::engine::link::Outgoing;
 use crate::engine::machine::Engine;
+use crate::engine::profile::As;
 use crate::limits::check;
 
 impl<A: AgentPort> Engine<A> {
@@ -42,8 +43,11 @@ impl<A: AgentPort> Engine<A> {
             Request::Tagged { .. } => Err(fail(Code::RequestFailed, "a tagged request in another")),
             Request::SetProfile(p) => self.set_profile(&p),
             Request::SetPicture(p) => self.set_picture(p),
-            Request::Accept(id) => self.accept_request(id, false),
-            Request::AcceptIncognito(id) => self.accept_request(id, true),
+            Request::Accept(id) => self.accept_request(id, As::Own),
+            Request::AcceptIncognito(id) => self.accept_request(id, As::Random),
+            Request::AcceptAs { request, persona } => {
+                self.accept_request(request, As::Persona(persona))
+            }
             Request::Reject(id) => self.reject_request(id),
             Request::CreateAddress => self.create_address(),
             Request::DeleteAddress => self.delete_address(),
@@ -107,12 +111,16 @@ impl<A: AgentPort> Engine<A> {
             Request::LocateFile { chat, item, tag } => self.locate_file(chat, item, tag),
             Request::ShowCode(friend) => self.show_code(friend),
             Request::Verify { friend, code } => self.verify(friend, &code),
-            Request::CreateInvite => self.create_invite(false),
-            Request::CreateIncognitoInvite => self.create_invite(true),
-            Request::Connect(link) => self.connect(&link, false, false),
-            Request::ConnectNew(link) => self.connect(&link, false, true),
-            Request::ConnectIncognito(link) => self.connect(&link, true, false),
-            Request::ConnectNewIncognito(link) => self.connect(&link, true, true),
+            Request::CreateInvite => self.create_invite(As::Own),
+            Request::CreateIncognitoInvite => self.create_invite(As::Random),
+            Request::CreateInviteAs(persona) => self.create_invite(As::Persona(persona)),
+            Request::Connect(link) => self.connect(&link, As::Own, false),
+            Request::ConnectNew(link) => self.connect(&link, As::Own, true),
+            Request::ConnectIncognito(link) => self.connect(&link, As::Random, false),
+            Request::ConnectNewIncognito(link) => self.connect(&link, As::Random, true),
+            Request::ConnectNewAs { link, persona } => {
+                self.connect(&link, As::Persona(persona), true)
+            }
             Request::RemoveFriend(id) => self.remove_friend(id),
             Request::Send {
                 chat,

@@ -10,7 +10,7 @@ use super::convert::{closed, error};
 use super::shared::Shared;
 use crate::roster::Note;
 use crate::store::StoreError;
-use crate::types::model::{ChatMessage, ChatRef, Friend, UploadState};
+use crate::types::model::{ChatMessage, ChatRef, Friend, FriendRequest, UploadState};
 use crate::types::{Event, Request};
 
 /// What a layer hears, in the order it happened, after the JS handlers of the same run.
@@ -20,6 +20,13 @@ pub enum Heard {
     Ready,
     FriendAdd(Friend),
     FriendRemove(Friend),
+    /// Someone asked to connect through the user's address; answer with `Accept`,
+    /// `AcceptAs` or `Reject`.
+    Request(FriendRequest),
+    /// The link of the invitation just made (`CreateInvite`, `CreateInviteAs`, …).
+    Invite(String),
+    /// The user's address, made or deleted.
+    Address(Option<String>),
     /// Only for a client started with `rosterDeltas: true`.
     FriendUpdate(Friend),
     Message(ChatMessage),
@@ -60,6 +67,7 @@ impl Heard {
             Note::FriendAdd(f) => Self::FriendAdd(f.clone()),
             Note::FriendRemove(f) => Self::FriendRemove(f.clone()),
             Note::FriendUpdate(f) => Self::FriendUpdate(f.clone()),
+            Note::Request(r) => Self::Request(r.clone()),
             Note::Message(m) => Self::Message(m.clone()),
             Note::MessageUpdate(m) => Self::MessageUpdate(m.clone()),
             Note::Data {
@@ -81,6 +89,8 @@ impl Heard {
     pub(super) fn of_event(e: &Event) -> Option<Self> {
         match e {
             Event::Exited { .. } => Some(Self::Exited),
+            Event::Invite(link) => Some(Self::Invite(link.clone())),
+            Event::Address(a) => Some(Self::Address(a.clone())),
             Event::Failed {
                 request, detail, ..
             } => Some(Self::Failed {

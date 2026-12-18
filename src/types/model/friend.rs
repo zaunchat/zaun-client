@@ -46,6 +46,9 @@ pub struct Friend {
     /// The random name the user goes by with them, when connected incognito.
     #[serde(default)]
     pub incognito: Option<String>,
+    /// The application's label for them, from the persona they were met by; never sent.
+    #[serde(default)]
+    pub label: Option<String>,
     /// The connection's ratchet uses the post-quantum KEM both ways, as negotiated with them:
     /// false until a message each way shows it, and while either side is without.
     #[serde(default)]

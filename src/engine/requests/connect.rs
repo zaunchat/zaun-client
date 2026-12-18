@@ -3,14 +3,13 @@
 //! again (codec `on_plan`; Commands.hs `connectViaContact`).
 
 use crate::agent::links::{ConnShortLink, ConnectionLink, ConnectionRequestUri, ContactConnType};
-use crate::chat::random_profile::random_name;
 use crate::crypto::random_vec;
 use crate::engine::address::contact_conn_info;
 use crate::engine::agent_port::{AgentFailure, AgentPort};
 use crate::engine::error::{Code, EngineError, Result, fail};
 use crate::engine::groups::group_contact_info;
 use crate::engine::machine::Engine;
-use crate::engine::profile::{conn_info, incognito_user};
+use crate::engine::profile::{As, conn_info, split};
 use crate::engine::records::{ConnKind, ConnRecord, FriendRecord, keys};
 
 use super::invite::PQ;
@@ -80,7 +79,7 @@ fn connect_error(e: AgentFailure) -> EngineError {
 impl<A: AgentPort> Engine<A> {
     /// Connects through `text`; a link already joined is only read back unless `new`, which
     /// makes another connection through an invitation or address (not a group or channel).
-    pub(crate) fn connect(&mut self, text: &str, incognito: bool, new: bool) -> Result<()> {
+    pub(crate) fn connect(&mut self, text: &str, as_: As, new: bool) -> Result<()> {
         let text = text.trim();
         if text.is_empty() || text.chars().any(char::is_whitespace) {
             return Err(fail(Code::BadLink, "empty or contains spaces"));
@@ -104,7 +103,7 @@ impl<A: AgentPort> Engine<A> {
         }
         // Incognito, whoever answers knows the user only by a random name (`APIConnect`). Groups
         // would get the user's own profile from their members, so none is joined incognito here.
-        if incognito && matches!(kind, Kind::Group | Kind::Channel) {
+        if as_ != As::Own && matches!(kind, Kind::Group | Kind::Channel) {
             return Err(fail(
                 Code::NotAllowed,
                 "a group is not joined incognito here",
@@ -114,14 +113,11 @@ impl<A: AgentPort> Engine<A> {
             return self.join_channel(&uri);
         }
         // Asked for incognito, the user's own profile is never the fallback.
-        let incognito = match incognito.then(random_name) {
-            Some(None) => return Err(fail(Code::RequestFailed, "no random name")),
-            Some(name) => name,
-            None => None,
-        };
-        let me = incognito
-            .as_deref()
-            .map_or_else(|| self.state.user.clone(), incognito_user);
+        let worn = as_.resolve()?;
+        let me = worn
+            .as_ref()
+            .map_or_else(|| self.state.user.clone(), |w| w.user());
+        let (incognito, incognito_picture, label) = split(worn);
         let info = match kind {
             Kind::Invitation => conn_info(&me)?,
             Kind::Address => contact_conn_info(&me, request_id()?)?,
@@ -138,6 +134,8 @@ impl<A: AgentPort> Engine<A> {
         let mut friend = FriendRecord::new(id, conn, self.clock.wall_ms());
         friend.link = Some(uri);
         friend.incognito = incognito;
+        friend.incognito_picture = incognito_picture;
+        friend.label = label;
         self.save_friend(friend)?;
         self.save_conn(ConnRecord {
             conn,

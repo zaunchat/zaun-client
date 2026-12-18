@@ -1,11 +1,10 @@
 //! CreateInvite: a one-time invitation, one at a time, its link reported when the relay made it.
 
 use crate::agent::short_link::{ContactShortLinkData, encode_short_link_data};
-use crate::chat::random_profile::random_name;
 use crate::engine::agent_port::{AgentPort, ConnId};
 use crate::engine::error::{Code, Result, fail};
 use crate::engine::machine::Engine;
-use crate::engine::profile::{incognito_user, sent_profile};
+use crate::engine::profile::{As, sent_profile, split};
 use crate::engine::records::{ConnKind, ConnRecord, UserRecord, keys};
 use crate::limits::MAX_LINK_DATA;
 
@@ -27,16 +26,17 @@ fn link_data(user: &UserRecord) -> Result<Vec<u8>> {
 }
 
 impl<A: AgentPort> Engine<A> {
-    pub(crate) fn create_invite(&mut self, incognito: bool) -> Result<()> {
+    pub(crate) fn create_invite(&mut self, as_: As) -> Result<()> {
         if self.state.inviting.is_some() {
             return Ok(());
         }
         self.evict_invitations()?;
-        self.state.inviting_incognito = incognito;
-        let incognito = incognito.then(random_name).flatten();
-        let me = incognito
-            .as_deref()
-            .map_or_else(|| self.state.user.clone(), incognito_user);
+        self.state.inviting_as = as_.clone();
+        let worn = as_.resolve()?;
+        let me = worn
+            .as_ref()
+            .map_or_else(|| self.state.user.clone(), |w| w.user());
+        let (incognito, incognito_picture, label) = split(worn);
         let data = link_data(&me)?;
         let conn = self
             .agent
@@ -49,6 +49,8 @@ impl<A: AgentPort> Engine<A> {
                 short: None,
                 created,
                 incognito,
+                incognito_picture,
+                label,
             },
         })?;
         self.state.inviting = Some(conn);

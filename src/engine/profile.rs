@@ -23,19 +23,95 @@ pub fn sent_profile(user: &UserRecord) -> Profile {
     p
 }
 
-/// Who the user is to a friend met incognito: the random name, the default preferences, no
-/// picture and no line about them (`generateRandomProfile`).
+/// Who the user is to whoever a new connection reaches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum As {
+    /// The user's own profile.
+    #[default]
+    Own,
+    /// A random name (incognito).
+    Random,
+    /// A name and picture the caller chose for this connection only.
+    Persona(crate::types::model::Persona),
+}
+
+/// Who the user goes by on one connection, when not as themselves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worn {
+    pub name: String,
+    pub picture: Option<Picture>,
+    pub label: Option<String>,
+}
+
+impl Worn {
+    /// The user as whoever answers knows them.
+    #[must_use]
+    pub fn user(&self) -> UserRecord {
+        incognito_user(&self.name, self.picture.as_ref())
+    }
+}
+
+/// The incognito name, picture and label of `worn`, split for the records.
 #[must_use]
-pub fn incognito_user(name: &str) -> UserRecord {
-    UserRecord::named(name)
+pub fn split(worn: Option<Worn>) -> (Option<String>, Option<Picture>, Option<String>) {
+    worn.map_or((None, None, None), |w| (Some(w.name), w.picture, w.label))
+}
+
+impl As {
+    /// The incognito name and picture to record, or `None` for the user's own profile.
+    ///
+    /// # Errors
+    /// No random name could be made (never expected), or a persona without a name.
+    pub fn resolve(self) -> crate::engine::error::Result<Option<Worn>> {
+        use crate::engine::error::{Code, fail};
+        match self {
+            Self::Own => Ok(None),
+            Self::Random => crate::chat::random_profile::random_name()
+                .map(|n| {
+                    Some(Worn {
+                        name: n,
+                        picture: None,
+                        label: None,
+                    })
+                })
+                .ok_or_else(|| fail(Code::RequestFailed, "no random name")),
+            Self::Persona(p) => {
+                let name = p.name.trim();
+                if name.is_empty() || name.chars().count() > 100 {
+                    return Err(fail(
+                        Code::RequestFailed,
+                        "a persona needs a name of 1-100 characters",
+                    ));
+                }
+                if let Some(pic) = &p.picture {
+                    checked_picture(pic).map_err(|e| fail(Code::RequestFailed, e))?;
+                }
+                Ok(Some(Worn {
+                    name: name.to_owned(),
+                    picture: p.picture,
+                    label: p.label,
+                }))
+            }
+        }
+    }
+}
+
+/// Who the user is to a friend met incognito: the random name (or a persona's name and
+/// picture), the default preferences and no line about them (`generateRandomProfile`).
+#[must_use]
+pub fn incognito_user(name: &str, picture: Option<&Picture>) -> UserRecord {
+    let mut u = UserRecord::named(name);
+    u.picture = picture.cloned();
+    u
 }
 
 /// The user as a friend knows them: themselves, or their incognito profile.
 #[must_use]
 pub fn user_for(user: &UserRecord, f: &FriendRecord) -> UserRecord {
-    f.incognito
-        .as_deref()
-        .map_or_else(|| user.clone(), incognito_user)
+    f.incognito.as_deref().map_or_else(
+        || user.clone(),
+        |n| incognito_user(n, f.incognito_picture.as_ref()),
+    )
 }
 
 /// The profile as one friend is sent it: the user's timer for them in its preferences
