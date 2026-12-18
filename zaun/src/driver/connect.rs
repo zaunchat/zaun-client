@@ -191,6 +191,30 @@ impl Driver {
                 let _ = reply.send(self.details(community));
             }
             Request::Emit(e) => self.emit(e),
+            Request::DmAsk {
+                community,
+                member,
+                note,
+                persona,
+                reply,
+            } => self.send_dm_request(community, member, note, persona, reply),
+            Request::DmAccept {
+                community,
+                request,
+                persona,
+                reply,
+            } => self.accept_dm_request(community, request, persona, reply),
+            Request::ContactLink { persona, reply } => self.contact_link(persona, reply),
+            Request::OpenContactLink {
+                link,
+                persona,
+                reply,
+            } => self.open_contact_link(&link, persona, reply),
+            Request::ContactAccept {
+                request,
+                persona,
+                reply,
+            } => self.accept_contact_request(request, persona, reply),
             Request::Stop => {}
         }
     }
@@ -452,6 +476,7 @@ mod tests {
                 "activity.counts",
                 "profiles.extended",
                 "interaction.options",
+                "dms.members",
                 "embeds",
                 "members.lazy"
             ]

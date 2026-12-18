@@ -20,6 +20,11 @@ mod imp {
         sx.friend(id).map(|f| f.info().pq)
     }
 
+    /// The application's label of friend `id` (`Persona::label`).
+    pub(crate) fn friend_label(sx: &Sx, id: i64) -> Option<String> {
+        sx.friend(id).and_then(|f| f.info().label.clone())
+    }
+
     /// Sends frames to `friend` in order as application data, which keeps no chat item on
     /// either side, packed into as few SimpleX messages as they fit.
     pub(crate) fn send_frames(sx: &Sx, friend: i64, texts: &[String]) -> Result<(), SxError> {
@@ -91,6 +96,10 @@ pub(crate) mod imp {
 
     pub(crate) fn friend_pq(sx: &Sx, id: i64) -> Option<bool> {
         sx.0.known_friend(id).map(|f| f.pq)
+    }
+
+    pub(crate) fn friend_label(sx: &Sx, id: i64) -> Option<String> {
+        sx.0.known_friend(id).and_then(|f| f.label)
     }
 
     pub(crate) fn send_frames(sx: &Sx, friend: i64, texts: &[String]) -> Result<(), SxError> {

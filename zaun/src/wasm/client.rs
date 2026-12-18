@@ -305,6 +305,139 @@ impl ZaunClient {
         }
     }
 
+    /// Asks `member` of `community` for a direct message (ADR-0025); once they accept, this
+    /// client joins the contact by `persona` (`{ name, picture?: { bytes, mime } }`, for that
+    /// contact only). Resolves with the request object.
+    #[wasm_bindgen(js_name = sendDmRequest, unchecked_return_type = "Promise<any>")]
+    pub fn send_dm_request(
+        &self,
+        community: &str,
+        member: &str,
+        note: Option<String>,
+        persona: JsValue,
+    ) -> js_sys::Promise {
+        let args = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<MemberId>(member, "member")?, persona_of(&persona)?)));
+        let (community, member, persona) = match args {
+            Ok(a) => a,
+            Err(e) => return rejected(&e),
+        };
+        self.shared.ask(
+            |reply| Request::DmAsk {
+                community,
+                member,
+                note,
+                persona,
+                reply,
+            },
+            |r: zaun_community_protocol::client::Response| {
+                let v = r
+                    .decode::<command::dm_request::Send>()
+                    .map_err(|e| crate::error::refused("dm.request.send", e))?;
+                Ok(plain(&v))
+            },
+            self.shared.timeout_ms,
+            "dm.request.send",
+        )
+    }
+
+    /// Accepts `request` (the request object, made to this member) by `persona`: checks it,
+    /// makes a one-time invitation for that person only and answers with it sealed.
+    #[wasm_bindgen(js_name = acceptDmRequest, unchecked_return_type = "Promise<void>")]
+    pub fn accept_dm_request(
+        &self,
+        community: &str,
+        request: JsValue,
+        persona: JsValue,
+    ) -> js_sys::Promise {
+        let args = id::<CommunityId>(community, "community").and_then(|c| {
+            let request: command::dm_request::DmRequest = serde_json::from_value(from_js(&request))
+                .map_err(|e| failure("bad_argument", format!("not a request: {e}")))?;
+            Ok((c, Box::new(request), persona_of(&persona)?))
+        });
+        let (community, request, persona) = match args {
+            Ok(a) => a,
+            Err(e) => return rejected(&e),
+        };
+        self.shared.ask(
+            |reply| Request::DmAccept {
+                community,
+                request,
+                persona,
+                reply,
+            },
+            |r: zaun_community_protocol::client::Response| {
+                r.decode::<command::dm_request::Accept>()
+                    .map_err(|e| crate::error::refused("dm.request.accept", e))?;
+                Ok(JsValue::UNDEFINED)
+            },
+            self.shared.timeout_ms * 3,
+            "dm.request.accept",
+        )
+    }
+
+    /// A one-time SimpleX link by `persona`, for anyone (the official SimpleX app too).
+    #[wasm_bindgen(js_name = contactLink, unchecked_return_type = "Promise<string>")]
+    pub fn contact_link(&self, persona: JsValue) -> js_sys::Promise {
+        let persona = match persona_of(&persona) {
+            Ok(p) => p,
+            Err(e) => return rejected(&e),
+        };
+        self.shared.ask(
+            |reply| Request::ContactLink { persona, reply },
+            |link: String| Ok(JsValue::from_str(&link)),
+            self.shared.timeout_ms * 3,
+            "the contact link",
+        )
+    }
+
+    /// Connects through a SimpleX link (a one-time link or an address) by `persona`.
+    #[wasm_bindgen(js_name = openContactLink, unchecked_return_type = "Promise<void>")]
+    pub fn open_contact_link(&self, link: &str, persona: JsValue) -> js_sys::Promise {
+        let persona = match persona_of(&persona) {
+            Ok(p) => p,
+            Err(e) => return rejected(&e),
+        };
+        let link = link.to_owned();
+        self.shared.ask(
+            |reply| Request::OpenContactLink {
+                link,
+                persona,
+                reply,
+            },
+            |()| Ok(JsValue::UNDEFINED),
+            self.shared.timeout_ms,
+            "the contact link",
+        )
+    }
+
+    /// Accepts request `request` through the user's SimpleX address by `persona`.
+    #[wasm_bindgen(js_name = acceptContactRequest, unchecked_return_type = "Promise<void>")]
+    pub fn accept_contact_request(&self, request: f64, persona: JsValue) -> js_sys::Promise {
+        let persona = match persona_of(&persona) {
+            Ok(p) => p,
+            Err(e) => return rejected(&e),
+        };
+        if !(request.is_finite() && request.fract() == 0.0) {
+            return rejected(&failure("bad_argument", "request is not an id"));
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a whole number, checked above"
+        )]
+        let request = request as i64;
+        self.shared.ask(
+            |reply| Request::ContactAccept {
+                request,
+                persona,
+                reply,
+            },
+            |()| Ok(JsValue::UNDEFINED),
+            self.shared.timeout_ms,
+            "the contact request",
+        )
+    }
+
     /// Posts `content` in `channel`.
     #[wasm_bindgen(js_name = sendMessage, unchecked_return_type = "Promise<any>")]
     pub fn send_message(&self, community: &str, channel: &str, content: &str) -> js_sys::Promise {
@@ -1166,4 +1299,10 @@ impl ZaunClient {
             d.save_all(true);
         }
     }
+}
+
+/// A persona from JS: `{ name, picture?: { bytes, mime }, label? }`; the label is set here.
+fn persona_of(v: &JsValue) -> Result<simplex_client::types::model::Persona, JsValue> {
+    serde_json::from_value(from_js(v))
+        .map_err(|e| failure("bad_argument", format!("not a persona: {e}")))
 }

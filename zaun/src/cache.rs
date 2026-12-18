@@ -323,6 +323,8 @@ impl CommunityData {
             Event::DmClosed(d) => {
                 self.dms.remove(&d.channel_id);
             }
+            // Requests between people are not cached; the driver tells them.
+            Event::DmRequestCreated(_) | Event::DmRequestAccepted(_) | Event::DmRequestClosed(_) => {}
             Event::ChannelUpdated(c) => self.channel_changed((**c).clone()),
             Event::ChannelDeleted(d) => {
                 self.channels.remove(&d.channel_id);

@@ -34,6 +34,38 @@ pub(crate) type Shared = Arc<Mutex<BTreeMap<CommunityId, CommunityData>>>;
     allow(dead_code, reason = "the WebAssembly build closes without Stop")
 )]
 pub(crate) enum Request {
+    /// Ask `member` for a direct message (ADR-0025), connecting by `persona` once accepted.
+    DmAsk {
+        community: CommunityId,
+        member: MemberId,
+        note: Option<String>,
+        persona: simplex_client::types::model::Persona,
+        reply: Sender<Result<Response>>,
+    },
+    /// Accept a request made to this member, by `persona`.
+    DmAccept {
+        community: CommunityId,
+        request: Box<zaun_community_protocol::command::dm_request::DmRequest>,
+        persona: simplex_client::types::model::Persona,
+        reply: Sender<Result<Response>>,
+    },
+    /// A one-time SimpleX link by `persona`, to share.
+    ContactLink {
+        persona: simplex_client::types::model::Persona,
+        reply: Sender<Result<String>>,
+    },
+    /// Join a SimpleX link (one-time or an address) by `persona`.
+    OpenContactLink {
+        link: String,
+        persona: simplex_client::types::model::Persona,
+        reply: Sender<Result<()>>,
+    },
+    /// Accept a request through the user's SimpleX address by `persona`.
+    ContactAccept {
+        request: i64,
+        persona: simplex_client::types::model::Persona,
+        reply: Sender<Result<()>>,
+    },
     /// Repair a community's connection now (`repair.rs`).
     Repair {
         community: CommunityId,

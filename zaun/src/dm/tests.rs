@@ -107,6 +107,7 @@ fn the_dm_commands_go_by_their_wire_names() {
     );
     let off = serde_json::to_value(dm::SettingsUpdate {
         dms_from_bots: Some(false),
+        dm_requests: None,
     })
     .unwrap();
     assert_eq!(off, json!({ "dms_from_bots": false }));

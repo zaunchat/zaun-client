@@ -51,6 +51,7 @@ mod cache;
 mod client;
 #[cfg(not(target_arch = "wasm32"))]
 mod compose;
+pub mod contacts;
 mod dm;
 mod driver;
 // Encrypted channels: the member's MLS groups.
@@ -130,6 +131,7 @@ pub use cache::CommunityData;
 pub use client::Client;
 #[cfg(not(target_arch = "wasm32"))]
 pub use compose::{EditMessage, EmbedBuilder, MessageOptions, Picture};
+pub use contacts::{ADDRESS_LABEL, ContactOrigin, LABEL_PREFIX, LINK_LABEL, is_contact};
 pub use dm::{DmChannel, DmSettings};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]

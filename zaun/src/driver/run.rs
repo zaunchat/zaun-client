@@ -82,6 +82,8 @@ pub(crate) struct Driver {
     pub(crate) e2ee_due: HashMap<(CommunityId, zaun_community_protocol::ids::ChannelId), u64>,
     /// SimpleX's last refusal of a request, for the connection details.
     pub(crate) last_refusal: Option<String>,
+    /// Direct messages between people: invitations being made, requests made.
+    pub(crate) dm: super::contacts::DmState,
 }
 
 /// What the driver shares with the [`Client`](crate::Client) handle.
@@ -140,6 +142,7 @@ impl Driver {
             last_refusal: None,
             e2ee,
             e2ee_due: HashMap::new(),
+            dm: super::contacts::DmState::default(),
         }
     }
 
@@ -309,8 +312,17 @@ impl Driver {
                 self.emit(Event::Warning(format!(
                     "SimpleX refused a request: {detail}"
                 )));
+                self.invite_refused(&detail);
                 self.last_refusal = Some(detail);
             }
+            Wire::Contact { friend, removed } => self.contact_told(*friend, removed),
+            Wire::Direct {
+                message,
+                update,
+                rest,
+            } => self.direct_told(message, update, *rest),
+            Wire::AddressRequest(r) => self.address_request(r),
+            Wire::Invite(link) => self.invite_made(link),
             Wire::Exited | Wire::Ignored => {}
         }
     }
@@ -336,6 +348,7 @@ impl Driver {
     }
 
     pub(crate) fn tick(&mut self) {
+        self.dm_tick();
         let now = self.now();
         let friends: Vec<i64> = self.links.keys().copied().collect();
         for friend in friends {

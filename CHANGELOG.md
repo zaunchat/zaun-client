@@ -21,6 +21,14 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   `relayMaxTimeouts`; before, a browser's connections always took the defaults.
 - **Tunnel worker**: `HELLO_TIMEOUT_SECONDS` is 30 by default (was 10), so a ClientHello over
   a slow, lossy link isn't cut off.
+- **Personas** (`Persona { name, picture, label }`): `Request::CreateInviteAs`,
+  `ConnectNewAs { link, persona }` and `AcceptAs { request, persona }` (`Client::create_invite_as`,
+  `connect_new_as`, `accept_as`; JS `createInviteAs`, `connectNewAs`, `acceptAs`). The friend
+  made that way knows the user only by that name and picture, as an incognito friend knows a
+  random name: the user's own profile, line, address and preferences never reach them. The
+  official CLI 7.1.4 shows exactly the persona (`live_persona`). `label` is the application's
+  own tag for that friend, kept on it (`Friend::label`) and never sent.
+- WebAssembly layers hear `Heard::Request`, `Heard::Invite` and `Heard::Address`.
 
 - **`Client::reconnect()` (`Request::Reconnect`)**: the network changed, so every relay
   connection is dropped and dialled again now, and a back-off (which grows to 180 s) ends at
@@ -154,6 +162,36 @@ The root crate is simplex-client 0.7.0 plus the changes below: see [0.7.0] for t
   in the same step that fetched it, before any reader could look: the stream was never found. Files of more chunks lost the same race when every chunk arrived before the reader's
   first look. A stream now waits until a reader took it (`FileStream::take`), however late;
   from then on it ends once its checks are done and every handle is dropped.
+
+### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.16.0)
+
+Needs zaun-host 0.15.0 for direct-message requests (`dms.members`, offered in every hello);
+with an older host the request calls are refused and nothing else changes.
+
+#### Added
+
+- **Direct messages between people** (zaun-community ADR-0025). `Client::send_dm_request`,
+  `accept_dm_request`, `decline_dm_request`, `cancel_dm_request`, `dm_requests`, `dm_blocks`,
+  `unblock_dm`, `set_dm_requests` (JS `sendDmRequest`, `acceptDmRequest`; the rest through
+  `command`). A request carries a one-time X-Wing key signed by the member key; accepting it
+  makes a one-time SimpleX invitation by a persona for that person only, sealed to that key and
+  signed, and the requester's client joins it by its own persona. Both keys are checked against
+  the ones this client saw first. The result is an ordinary SimpleX contact, end-to-end
+  encrypted and outside the community, compatible with any SimpleX chat client.
+- **Contacts without a community**: `Client::contact_link(persona)` (a one-time link and QR
+  for anyone, the official SimpleX app included), `open_contact_link(link, persona)`,
+  `accept_contact_request(id, persona)`, `contacts()`; JS `contactLink`, `openContactLink`,
+  `acceptContactRequest`. Contacts carry a `zaun:` label (`ContactOrigin`).
+- Events: `DmRequestAdd`, `DmRequestClose`, `DmRequestAccept`, `DmRequestFail`,
+  `ContactChange`, `ContactRemove`, `ContactMessage`, `ContactRequest` (JS `dmRequestAdded`,
+  `dmRequestClosed`, `dmRequestAccepted`, `dmRequestFailed`, `contactChanged`,
+  `contactRemoved`, `contactMessage`, `contactMessageUpdated`, `contactRequest`). A contact's
+  chat is read and written with `Client::simplex()` (`ChatRef::Direct`).
+
+#### Fixed
+
+- A contact connecting while a join was under way is no longer taken for the host's
+  connection, nor removed for lacking post-quantum: Zaun's contacts are told apart by label.
 
 ### zaun-client (unreleased: the `zaun` crate and its JS package, since zaun-v0.14.2)
 

@@ -353,6 +353,11 @@ impl Client {
         })?
     }
 
+    /// The command timeout this client was built with.
+    pub(crate) fn inner_timeout(&self) -> Duration {
+        self.inner.timeout
+    }
+
     /// Hands the driver `request` with no answer awaited.
     pub(crate) fn tell(&self, request: Request) -> Result<()> {
         self.inner.requests.send(request).map_err(|_| Error::Closed)

@@ -13,6 +13,9 @@ mod bitrate;
 mod dm;
 #[cfg(not(target_arch = "wasm32"))]
 mod dm_objects;
+// Direct messages between people (ADR-0025).
+#[cfg(not(target_arch = "wasm32"))]
+mod dm_requests;
 #[cfg(not(target_arch = "wasm32"))]
 mod expression_fetch;
 #[cfg(not(target_arch = "wasm32"))]

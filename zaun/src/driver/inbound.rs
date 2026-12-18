@@ -31,6 +31,12 @@ impl Driver {
         if let Catalogue::AttachmentUpdated(a) = &event {
             self.upload_settled(a);
         }
+        match &event {
+            Catalogue::DmRequestCreated(r) => self.dm_request_created(community, r),
+            Catalogue::DmRequestAccepted(a) => self.dm_request_accepted(community, a),
+            Catalogue::DmRequestClosed(c) => self.dm_request_closed(community, c),
+            _ => {}
+        }
         let now = self.now();
         // DM: `dm.created` for a DM the cache did not know, and `dm.closed`, become events.
         let mut dm_event = None;

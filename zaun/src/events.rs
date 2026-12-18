@@ -308,6 +308,55 @@ pub enum Event {
     },
     /// DM: this member closed a direct message.
     DmDelete(Channel),
+    /// A direct-message request made to this member, or by it (ADR-0025).
+    DmRequestAdd {
+        /// The community.
+        community: Community,
+        /// The request.
+        request: Box<zaun_community_protocol::command::dm_request::DmRequest>,
+    },
+    /// A direct-message request is gone.
+    DmRequestClose {
+        /// The community.
+        community: Community,
+        /// The request.
+        request: zaun_community_protocol::ids::DmRequestId,
+        /// Why.
+        reason: zaun_community_protocol::event::DmRequestEnd,
+    },
+    /// A direct-message request was accepted; for one this member made, the contact is
+    /// joining now and follows as [`Event::ContactChange`].
+    DmRequestAccept {
+        /// The community.
+        community: Community,
+        /// The request.
+        request: zaun_community_protocol::ids::DmRequestId,
+        /// The other person.
+        member: Member,
+    },
+    /// A request this member made was accepted, but the answer did not check out; nothing
+    /// was joined.
+    DmRequestFail {
+        /// The community.
+        community: Community,
+        /// The request.
+        request: zaun_community_protocol::ids::DmRequestId,
+        /// Why, in words.
+        detail: String,
+    },
+    /// A contact is new, connected or changed.
+    ContactChange(Box<simplex_client::types::model::Friend>),
+    /// A contact was removed, by either side.
+    ContactRemove(i64),
+    /// A message in a contact's chat arrived (`update: false`) or changed.
+    ContactMessage {
+        /// The message.
+        message: Box<simplex_client::ChatMessage>,
+        /// Whether it changed rather than arrived.
+        update: bool,
+    },
+    /// Someone asked to connect through the user's SimpleX address.
+    ContactRequest(simplex_client::types::model::FriendRequest),
     /// The channel's events were older than the host keeps (`RESYNC_REQUIRED`): new ones
     /// arrive again, but what came in between is only in its history. Page
     /// [`Channel::messages`] again and drop what was shown of it.
@@ -550,6 +599,47 @@ impl Client {
                 community: c,
                 channel,
             } => Event::DmDelete(community(c).channel(channel)),
+            Inner::DmRequestAdded {
+                community: c,
+                request,
+            } => Event::DmRequestAdd {
+                community: community(c),
+                request,
+            },
+            Inner::DmRequestClosed {
+                community: c,
+                request,
+                reason,
+            } => Event::DmRequestClose {
+                community: community(c),
+                request,
+                reason,
+            },
+            Inner::DmRequestAccepted {
+                community: c,
+                request,
+                member,
+            } => {
+                let community = community(c);
+                Event::DmRequestAccept {
+                    member: community.member(member),
+                    community,
+                    request,
+                }
+            }
+            Inner::DmRequestFailed {
+                community: c,
+                request,
+                detail,
+            } => Event::DmRequestFail {
+                community: community(c),
+                request,
+                detail,
+            },
+            Inner::ContactChanged(f) => Event::ContactChange(f),
+            Inner::ContactRemoved(id) => Event::ContactRemove(id),
+            Inner::ContactMessage { message, update } => Event::ContactMessage { message, update },
+            Inner::ContactRequest(r) => Event::ContactRequest(r),
             Inner::ChannelResync {
                 community: c,
                 channel,

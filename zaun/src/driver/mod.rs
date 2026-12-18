@@ -8,6 +8,7 @@ mod away_tests;
 mod connect;
 #[cfg(test)]
 mod connect_tests;
+mod contacts;
 mod delegated;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

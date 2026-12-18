@@ -89,6 +89,7 @@ impl Client {
             None,
             SettingsUpdate {
                 dms_from_bots: Some(allow),
+                dm_requests: None,
             },
         )
     }

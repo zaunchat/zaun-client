@@ -63,6 +63,22 @@ pub(crate) enum Wire {
     Undecryptable(i64),
     /// SimpleX refused or failed a request, in its words.
     Refused(String),
+    /// A contact Zaun made ([`crate::contacts`]) is new or changed (`removed: false`), or gone.
+    Contact {
+        friend: Box<simplex_client::types::model::Friend>,
+        removed: bool,
+    },
+    /// A message in a direct chat: a contact's (the driver tells by the friend), else what
+    /// `rest` says it is to a host connection.
+    Direct {
+        message: Box<ChatMessage>,
+        update: bool,
+        rest: Box<Wire>,
+    },
+    /// Someone asked to connect through the user's address.
+    AddressRequest(simplex_client::types::model::FriendRequest),
+    /// The link of the invitation just made.
+    Invite(String),
     /// The SimpleX client stopped.
     Exited,
     /// Anything else.
@@ -74,17 +90,33 @@ pub(crate) enum Wire {
 pub(crate) fn classify(event: simplex_client::Event) -> Wire {
     use simplex_client::Event as SxEvent;
     match event {
+        SxEvent::FriendAdd(f) | SxEvent::FriendUpdate(f)
+            if crate::contacts::is_contact(f.info().label.as_deref()) =>
+        {
+            Wire::Contact {
+                friend: Box::new(f.info().clone()),
+                removed: false,
+            }
+        }
+        SxEvent::FriendRemove(f) if crate::contacts::is_contact(f.info().label.as_deref()) => {
+            Wire::Contact {
+                friend: Box::new(f.info().clone()),
+                removed: true,
+            }
+        }
         SxEvent::FriendAdd(f) => Wire::Opened(f.id(), f.info().pq),
         SxEvent::FriendUpdate(f) => Wire::Changed(f.id(), f.info().pq),
         SxEvent::FriendRemove(f) => Wire::Closed(f.id()),
+        SxEvent::Request(r) => Wire::AddressRequest(r.info().clone()),
+        SxEvent::Raw(simplex_client::types::Event::Invite(link)) => Wire::Invite(link),
         SxEvent::Data {
             chat: ChatRef::Direct(id),
             member: None,
             tag,
             json,
         } => frame(&tag, &json).map_or(Wire::Ignored, |text| Wire::Frame(id, text.to_owned())),
-        SxEvent::Message(m) => notice(m.info()).unwrap_or_else(|| offered(m.info())),
-        SxEvent::MessageUpdate(m) => notice(m.info()).unwrap_or_else(|| file_update(m.info())),
+        SxEvent::Message(m) => direct(m.info(), false),
+        SxEvent::MessageUpdate(m) => direct(m.info(), true),
         SxEvent::Raw(simplex_client::types::Event::Failed {
             request, detail, ..
         }) => Wire::Refused(format!("{request:?}: {detail}")),
@@ -103,17 +135,34 @@ pub(crate) fn classify(event: simplex_client::Event) -> Wire {
 pub(crate) fn heard(h: simplex_client::wasm::Heard) -> Wire {
     use simplex_client::wasm::Heard;
     match h {
+        Heard::FriendAdd(f) | Heard::FriendUpdate(f)
+            if crate::contacts::is_contact(f.label.as_deref()) =>
+        {
+            Wire::Contact {
+                friend: Box::new(f),
+                removed: false,
+            }
+        }
+        Heard::FriendRemove(f) if crate::contacts::is_contact(f.label.as_deref()) => {
+            Wire::Contact {
+                friend: Box::new(f),
+                removed: true,
+            }
+        }
         Heard::FriendAdd(f) => Wire::Opened(f.id, f.pq),
         Heard::FriendUpdate(f) => Wire::Changed(f.id, f.pq),
         Heard::FriendRemove(f) => Wire::Closed(f.id),
+        Heard::Request(r) => Wire::AddressRequest(r),
+        Heard::Invite(link) => Wire::Invite(link),
+        Heard::Address(_) => Wire::Ignored,
         Heard::Data {
             chat: ChatRef::Direct(id),
             member: None,
             tag,
             json,
         } => frame(&tag, &json).map_or(Wire::Ignored, |text| Wire::Frame(id, text.to_owned())),
-        Heard::Message(m) => notice(&m).unwrap_or_else(|| offered(&m)),
-        Heard::MessageUpdate(m) => notice(&m).unwrap_or_else(|| file_update(&m)),
+        Heard::Message(m) => direct(&m, false),
+        Heard::MessageUpdate(m) => direct(&m, true),
         Heard::Failed { request, detail } => Wire::Refused(format!("{request:?}: {detail}")),
         Heard::Offline(offline) => Wire::Offline(offline),
         Heard::Exited => Wire::Exited,
@@ -138,6 +187,25 @@ fn upload_progress(name: String, sent: u64, total: u64) -> Wire {
         Wire::UploadProgress { name, sent, total }
     } else {
         Wire::Ignored
+    }
+}
+
+/// A message: in a direct chat, kept whole for the driver to tell a contact's from a host
+/// connection's; anything else as before.
+fn direct(info: &ChatMessage, update: bool) -> Wire {
+    let rest = if update {
+        notice(info).unwrap_or_else(|| file_update(info))
+    } else {
+        notice(info).unwrap_or_else(|| offered(info))
+    };
+    if matches!(info.chat, ChatRef::Direct(_)) {
+        Wire::Direct {
+            message: Box::new(info.clone()),
+            update,
+            rest: Box::new(rest),
+        }
+    } else {
+        rest
     }
 }
 

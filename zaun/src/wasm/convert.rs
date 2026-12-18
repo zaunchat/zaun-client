@@ -165,6 +165,46 @@ pub(super) fn event(e: &Event) -> (&'static str, Value) {
             "dmClosed",
             json!({ "community": community, "channel": channel }),
         ),
+        // Direct messages between people (ADR-0025).
+        Event::DmRequestAdded { community, request } => (
+            "dmRequestAdded",
+            json!({ "community": community, "request": request }),
+        ),
+        Event::DmRequestClosed {
+            community,
+            request,
+            reason,
+        } => (
+            "dmRequestClosed",
+            json!({ "community": community, "request": request, "reason": reason }),
+        ),
+        Event::DmRequestAccepted {
+            community,
+            request,
+            member,
+        } => (
+            "dmRequestAccepted",
+            json!({ "community": community, "request": request, "member": member }),
+        ),
+        Event::DmRequestFailed {
+            community,
+            request,
+            detail,
+        } => (
+            "dmRequestFailed",
+            json!({ "community": community, "request": request, "detail": detail }),
+        ),
+        Event::ContactChanged(f) => ("contactChanged", json!({ "friend": f })),
+        Event::ContactRemoved(id) => ("contactRemoved", json!({ "friend": id })),
+        Event::ContactMessage { message, update } => (
+            if *update {
+                "contactMessageUpdated"
+            } else {
+                "contactMessage"
+            },
+            json!({ "message": message }),
+        ),
+        Event::ContactRequest(r) => ("contactRequest", json!({ "request": r })),
         Event::ChannelResync { community, channel } => (
             "resync",
             json!({ "community": community, "channel": channel }),

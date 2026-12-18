@@ -160,6 +160,57 @@ pub enum Event {
         /// The DM's channel.
         channel: ChannelId,
     },
+    /// A direct-message request made to this member, or by it (ADR-0025).
+    DmRequestAdded {
+        /// The community.
+        community: CommunityId,
+        /// The request.
+        request: Box<zaun_community_protocol::command::dm_request::DmRequest>,
+    },
+    /// A request is gone: cancelled, declined here, expired, or one of the two left.
+    DmRequestClosed {
+        /// The community.
+        community: CommunityId,
+        /// The request.
+        request: zaun_community_protocol::ids::DmRequestId,
+        /// Why.
+        reason: zaun_community_protocol::event::DmRequestEnd,
+    },
+    /// A request was accepted: by this member (from another session too), or by `member`
+    /// for one this member made, whose link this client is joining now; the contact follows.
+    DmRequestAccepted {
+        /// The community.
+        community: CommunityId,
+        /// The request.
+        request: zaun_community_protocol::ids::DmRequestId,
+        /// The other person.
+        member: MemberId,
+    },
+    /// A request this member made was accepted, but its answer did not check out (another
+    /// key than the one first seen, a bad signature) or could not be joined; nothing was
+    /// joined.
+    DmRequestFailed {
+        /// The community.
+        community: CommunityId,
+        /// The request.
+        request: zaun_community_protocol::ids::DmRequestId,
+        /// Why, in words.
+        detail: String,
+    },
+    /// A contact (a SimpleX friend Zaun made: [`crate::contacts`]) is new, connected or
+    /// changed.
+    ContactChanged(Box<simplex_client::types::model::Friend>),
+    /// A contact was removed, by either side.
+    ContactRemoved(i64),
+    /// A message in a contact's chat, new or changed.
+    ContactMessage {
+        /// The message.
+        message: Box<simplex_client::ChatMessage>,
+        /// Whether it changed (an edit, a reaction, a file's progress) rather than arrived.
+        update: bool,
+    },
+    /// Someone asked to connect through the user's SimpleX address.
+    ContactRequest(simplex_client::types::model::FriendRequest),
     /// The channel's events were older than the host keeps (`RESYNC_REQUIRED`): the stream
     /// restarted at its head, and what came in between is only in `message.history`.
     ChannelResync {
