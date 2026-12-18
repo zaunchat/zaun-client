@@ -71,7 +71,7 @@ impl ClientBuilder {
 
     /// The relay connections' timings, for a slow or unreliable link: longer timeouts, more
     /// patience before a connection is given up, fewer keepalives (see
-    /// [`simplex_client::RelayTimings`]; each left out keeps its default).
+    /// [`RelayTimings`](crate::RelayTimings); each left out keeps its default).
     #[must_use]
     pub fn relay_timings(mut self, timings: simplex_client::RelayTimings) -> Self {
         self.simplex = self.simplex.relay_timings(timings);

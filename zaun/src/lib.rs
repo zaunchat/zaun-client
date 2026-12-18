@@ -145,6 +145,9 @@ pub use outbox::{OutboxEntry, OutboxState};
 pub use owner::RecoveryStatus;
 pub use presence::Presence;
 pub use rate::{RateHold, RateReason};
+/// The relay connections' timings for [`ClientBuilder::relay_timings`] (a slow link).
+#[cfg(not(target_arch = "wasm32"))]
+pub use simplex_client::RelayTimings;
 #[cfg(target_arch = "wasm32")]
 pub use sx::imp::SimplexClosed;
 pub use sync_stats::SyncStats;
