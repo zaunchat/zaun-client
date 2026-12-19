@@ -66,7 +66,9 @@ impl ZaunClient {
         wasm_bindgen_futures::future_to_promise(async move {
             let mut walk = Around::new(target, limit);
             while let Some(page) = walk.next() {
-                walk.take(shared.command(c, Some(ch), page).await?);
+                let mut got = shared.command(c, Some(ch), page).await?;
+                shared.e2ee.open_history(c, &mut got);
+                walk.take(got);
             }
             Ok(plain(&walk.finish()))
         })

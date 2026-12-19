@@ -607,17 +607,24 @@ impl ZaunClient {
         limit: u32,
         after: Option<f64>,
     ) -> js_sys::Promise {
-        let body = json!({
-            "before": before.map(whole),
-            "after": after.map(whole),
-            "limit": limit,
-        });
-        self.in_channel(
-            community,
-            channel,
-            <command::message::History as Body>::NAME,
-            body,
-        )
+        let target = id::<CommunityId>(community, "community")
+            .and_then(|c| Ok((c, id::<ChannelId>(channel, "channel")?)));
+        let (c, ch) = match target {
+            Ok(t) => t,
+            Err(e) => return rejected(&e),
+        };
+        let page = command::message::History {
+            before: before.map(whole),
+            after: after.map(whole),
+            limit,
+        };
+        let shared = Rc::clone(&self.shared);
+        wasm_bindgen_futures::future_to_promise(async move {
+            let mut out = shared.command(c, Some(ch), page).await?;
+            // Encrypted channels: the text this member read, which the host never had.
+            shared.e2ee.open_history(c, &mut out);
+            Ok(plain(&out))
+        })
     }
 
     /// Loads every member into the cache, a page at a time; resolves with how many.
@@ -1165,6 +1172,7 @@ impl ZaunClient {
         let cache = crate::driver::Shared::default();
         let pins = crate::pins::Book::default();
         let routes = crate::voice::Routes::default();
+        let e2ee = crate::e2ee::Shared::default();
         let shares = Shares {
             cache: std::sync::Arc::clone(&cache),
             pins: std::sync::Arc::clone(&pins),
@@ -1172,7 +1180,7 @@ impl ZaunClient {
             stats: crate::sync_stats::Shared::default(),
             outbox: crate::driver::OutboxView::default(),
             rate: crate::driver::RateView::default(),
-            e2ee: crate::e2ee::Shared::default(),
+            e2ee: e2ee.clone(),
         };
         let port = Sx(sx.handle(), Rc::default());
         let store = Store::new(port.clone());
@@ -1200,7 +1208,7 @@ impl ZaunClient {
             events,
             timeouts,
             servers,
-            (pins, routes),
+            (pins, routes, e2ee),
         ));
         let weak = Rc::downgrade(&shared);
         sx.listen(Box::new(move |heard| {

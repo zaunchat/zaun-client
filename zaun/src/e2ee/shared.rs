@@ -4,6 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use zaun_community_protocol::command::message::HistoryPage;
 use zaun_community_protocol::crypto::mls::SealedBody;
 use zaun_community_protocol::ids::{CommunityId, MessageId};
 
@@ -60,5 +61,24 @@ impl Shared {
     /// Runs `f` with the state locked.
     pub fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
         f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Fills in the sealed messages of a history page with what this member read when they
+    /// arrived (the host only has their ciphertext); one it never read (sent before it was
+    /// added) keeps an empty `content`.
+    pub fn open_history(&self, community: CommunityId, page: &mut HistoryPage) {
+        self.with(|s| {
+            let Some(plain) = s.plain.get(&community) else {
+                return;
+            };
+            for m in &mut page.messages {
+                if m.sealed.is_some()
+                    && let Some(body) = plain.get(&m.message_id)
+                {
+                    m.content.clone_from(&body.content);
+                    m.embeds.clone_from(&body.embeds);
+                }
+            }
+        });
     }
 }

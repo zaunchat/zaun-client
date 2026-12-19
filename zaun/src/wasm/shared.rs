@@ -68,6 +68,8 @@ pub(super) struct Shared {
     pub(super) pins: crate::pins::Book,
     /// The host's voice events for each voice stay, filled by the driver.
     pub(super) routes: crate::voice::Routes,
+    /// Encrypted channels' state, shared with the driver: what this member read, for history.
+    pub(super) e2ee: crate::e2ee::Shared,
     /// The voice stays, by community.
     pub(super) voices: RefCell<
         std::collections::BTreeMap<
@@ -100,7 +102,7 @@ impl Shared {
         events: Receiver<Event>,
         (timeout_ms, join_timeout_ms, transfer_timeout_ms): (i64, i64, i64),
         upload_servers: Vec<simplex_client::xftp::XftpServer>,
-        (pins, routes): (crate::pins::Book, crate::voice::Routes),
+        (pins, routes, e2ee): (crate::pins::Book, crate::voice::Routes, crate::e2ee::Shared),
     ) -> Self {
         Self {
             sx: port.0.handle(),
@@ -123,6 +125,7 @@ impl Shared {
             uploads: RefCell::default(),
             pins,
             routes,
+            e2ee,
             voices: RefCell::new(std::collections::BTreeMap::new()),
             restored: Cell::new(false),
             busy: Cell::new(false),

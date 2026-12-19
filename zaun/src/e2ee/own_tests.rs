@@ -5,7 +5,10 @@ use zaun_community_protocol::crypto::SecretKey;
 use zaun_community_protocol::crypto::mls::SealedBody;
 use zaun_community_protocol::ids::{ChannelId, CommunityId, MemberId, MessageId};
 
-use super::{Groups, SENT_KEPT, Sent, State};
+use zaun_community_protocol::command::message::HistoryPage;
+use zaun_community_protocol::command::object::{Mentions, Message, Opaque};
+
+use super::{Groups, SENT_KEPT, Sent, Shared, State};
 
 const COMMUNITY: CommunityId = CommunityId::from_bytes([3; 32]);
 const CH: ChannelId = ChannelId::from_bytes([7; 16]);
@@ -73,4 +76,54 @@ fn sent_keeps_at_most_its_bound_oldest_out() {
     assert!(sent.take(&SENT_KEPT.to_le_bytes()).is_some());
     // Taken once: its echo reads it, a replay doesn't.
     assert!(sent.take(&SENT_KEPT.to_le_bytes()).is_none());
+}
+
+fn sealed_message(id: MessageId, sealed: &Opaque) -> Message {
+    Message {
+        message_id: id,
+        channel_id: CH,
+        sequence: 1,
+        author_id: ME,
+        created_at: 1,
+        edited_at: None,
+        content: String::new(),
+        embeds: Vec::new(),
+        components: Vec::new(),
+        flags: 0,
+        interaction_metadata: None,
+        reply_to: None,
+        mentions: Mentions::default(),
+        attachments: Vec::new(),
+        sticker_ids: Vec::new(),
+        reactions: Vec::new(),
+        kind: Default::default(),
+        reference: None,
+        pinned: false,
+        sealed: Some(sealed.clone()),
+    }
+}
+
+#[test]
+fn history_reads_what_was_kept_and_leaves_the_unread_empty() {
+    let shared = Shared::default();
+    let (kept, never) = (MSG, MessageId::from_bytes([6; 16]));
+    let sealed = shared.with(|s| {
+        let me = Groups::load(ME, SecretKey::generate().unwrap(), None);
+        me.create(CH).unwrap();
+        s.groups.insert(COMMUNITY, me);
+        let sealed = s.seal(COMMUNITY, CH, &text("hi")).unwrap().unwrap();
+        s.open(COMMUNITY, CH, kept, ME, &sealed.0).unwrap().unwrap();
+        sealed
+    });
+    let mut page = HistoryPage {
+        messages: vec![
+            sealed_message(kept, &sealed),
+            sealed_message(never, &sealed),
+        ],
+        has_more: false,
+        floor: 0,
+    };
+    shared.open_history(COMMUNITY, &mut page);
+    assert_eq!(page.messages[0].content, "hi");
+    assert_eq!(page.messages[1].content, "");
 }

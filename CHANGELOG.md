@@ -360,6 +360,14 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.17.2 (zaun-v0.17.2, 2026-12-19: the `zaun` crate and its JS package, since zaun-v0.17.1)
+
+zaun-client 0.17.2 fixes encrypted channels' history in the browser. It works with zaun-host 0.8.0 or later.
+
+#### Fixed
+
+- **WebAssembly: an encrypted channel's history reads back with its text.** The host keeps only the ciphertext of a sealed message, and MLS opens it once, so history pages are filled in from the plaintext this member kept when it read them. The native client did; `history` and `historyAround` in WebAssembly returned the host's pages as they came, so after a reload every message there showed as one this member couldn't open. Both now fill them in (`e2ee::Shared::open_history`, one place for both builds).
+
 ### zaun-client 0.17.1 (zaun-v0.17.1, 2026-12-19: the `zaun` crate and its JS package, since zaun-v0.17.0)
 
 zaun-client 0.17.1 fixes this member's own messages in end-to-end encrypted channels, which came back with no text. It works with zaun-host 0.8.0 or later.

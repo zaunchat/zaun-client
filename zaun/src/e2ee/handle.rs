@@ -88,21 +88,8 @@ impl Client {
         }
     }
 
-    /// Fills in the sealed messages of a history page with what this member read when they
-    /// arrived; one it never read (sent before it was added) keeps an empty `content`.
+    /// Fills in the sealed messages of a history page ([`crate::e2ee::Shared::open_history`]).
     pub(crate) fn open_history(&self, community: CommunityId, page: &mut HistoryPage) {
-        self.e2ee_share().with(|s| {
-            let Some(plain) = s.plain.get(&community) else {
-                return;
-            };
-            for m in &mut page.messages {
-                if m.sealed.is_some()
-                    && let Some(body) = plain.get(&m.message_id)
-                {
-                    m.content.clone_from(&body.content);
-                    m.embeds.clone_from(&body.embeds);
-                }
-            }
-        });
+        self.e2ee_share().open_history(community, page);
     }
 }
