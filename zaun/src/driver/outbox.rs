@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use zaun_community_protocol::client::Prepared;
-use zaun_community_protocol::command::object::Embed;
+use zaun_community_protocol::command::object::{Embed, Opaque};
+use zaun_community_protocol::crypto::mls::{SEALED_BODY_V1, SealedBody};
 use zaun_community_protocol::ids::{CommunityId, MemberId};
 
 use super::run::Driver;
@@ -30,9 +31,22 @@ pub(crate) struct Item {
     /// the group has moved on or the host refused it for its epoch.
     #[serde(default)]
     pub(crate) sealed_epoch: Option<u64>,
+    /// Encrypted channels: what `text` carries sealed, so its echo reads after a restart too.
+    #[serde(default)]
+    pub(crate) sealed: Option<Opaque>,
 }
 
 impl Item {
+    /// What this post says, as sealed.
+    pub(crate) fn sealed_body(&self) -> SealedBody {
+        SealedBody {
+            v: SEALED_BODY_V1,
+            content: self.entry.content.clone(),
+            embeds: self.embeds.clone(),
+            files: Vec::new(),
+        }
+    }
+
     /// Its prepared command, when the stored text still reads.
     pub(crate) fn prepared(&self) -> Option<Prepared> {
         Prepared::parse(&self.text)
@@ -54,15 +68,24 @@ impl Driver {
         };
         match serde_json::from_slice::<Vec<Item>>(&bytes) {
             // A hold was for the session it was saved in: the next one learns its own.
-            Ok(items) => self
-                .outbox
-                .items
-                .extend(items.into_iter().map(|mut i: Item| {
-                    if let OutboxState::Sending { hold, .. } = &mut i.entry.state {
-                        *hold = None;
+            Ok(items) => {
+                // A sealed post's echo reads from what it sealed (MLS never opens one's own).
+                self.e2ee.with(|s| {
+                    for i in &items {
+                        if let Some(sealed) = &i.sealed {
+                            s.sent.keep(&sealed.0, i.sealed_body());
+                        }
                     }
-                    i
-                })),
+                });
+                self.outbox
+                    .items
+                    .extend(items.into_iter().map(|mut i: Item| {
+                        if let OutboxState::Sending { hold, .. } = &mut i.entry.state {
+                            *hold = None;
+                        }
+                        i
+                    }));
+            }
             Err(e) => self.emit(Event::Warning(format!("unreadable outbox: {e}"))),
         }
         self.outbox_publish();

@@ -42,6 +42,7 @@ impl Driver {
             embeds: post.embeds,
             text: prepared.text.to_string(),
             sealed_epoch: None,
+            sealed: None,
         });
         self.outbox_save(community);
         // The host ends this member's typing with the post; the next start goes at once.
@@ -137,6 +138,16 @@ impl Driver {
         let item = self.outbox.items.remove(i);
         let community = item.entry.community;
         self.outbox_save(community);
+        // A sealed post reads in the history by its id, echo or not.
+        if item.sealed.is_some() && self.e2ee_load(community) {
+            self.e2ee.with(|s| {
+                s.plain
+                    .entry(community)
+                    .or_default()
+                    .keep(sent.message_id, item.sealed_body());
+            });
+            self.e2ee_save(community);
+        }
         let is_dm = crate::dm::in_dm(&self.cache, community, item.entry.channel);
         self.emit(Event::Sent {
             pending,

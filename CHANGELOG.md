@@ -360,6 +360,14 @@ zaun-host 0.11.0's `members.lazy`; with an older host everything works as before
   and an event forgets the copies of its own community only (a store write, `change`, none):
   before, every event made the next read serialize the whole community, members included.
 
+### zaun-client 0.17.1 (zaun-v0.17.1, 2026-12-19: the `zaun` crate and its JS package, since zaun-v0.17.0)
+
+zaun-client 0.17.1 fixes this member's own messages in end-to-end encrypted channels, which came back with no text. It works with zaun-host 0.8.0 or later.
+
+#### Fixed
+
+- **This member's own messages in an encrypted channel read back with their text.** MLS never opens what its sender sealed, and nothing kept it, so the host's echo of a post or an edit arrived with an empty `content` (applications showed it as sent before the member had the keys), and so did the history. What this member seals is now kept until its echo comes back (by its sealed bytes, and only for an echo naming this member as author), the echo keeps its text for the history like any opened message, and a post's text is kept by its id when the host accepts it. A post still in the outbox across a restart is read the same way.
+
 ### zaun-client 0.17.0 (zaun-v0.17.0, 2026-12-18: the `zaun` crate and its JS package, since zaun-v0.16.0)
 
 zaun-client 0.17.0 adds direct messages between people as ordinary SimpleX contacts, personas that show one friend only a name and picture, and relay timing controls for slow or unreliable links. It works with zaun-host 0.8.0 or later.

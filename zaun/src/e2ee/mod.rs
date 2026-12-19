@@ -8,9 +8,13 @@
 mod groups;
 #[cfg(not(target_arch = "wasm32"))]
 mod handle;
+mod own;
+#[cfg(test)]
+mod own_tests;
 mod shared;
 #[cfg(test)]
 mod tests;
 
 pub use groups::{Applied, E2eeError, Groups};
+pub use own::{Opened, SENT_KEPT, Sent};
 pub use shared::{PLAIN_KEPT, Plain, Shared, State};

@@ -48,7 +48,7 @@ pub(crate) enum E2eeWait {
 impl Driver {
     /// Loads `community`'s MLS state into the share if it is not there yet; `false` when the
     /// member key or the member id is not known.
-    fn e2ee_load(&self, community: CommunityId) -> bool {
+    pub(crate) fn e2ee_load(&self, community: CommunityId) -> bool {
         if self.e2ee.with(|s| s.groups.contains_key(&community)) {
             return true;
         }
@@ -78,7 +78,7 @@ impl Driver {
     }
 
     /// Saves `community`'s MLS state (after every change: a lost key cannot be recovered).
-    fn e2ee_save(&self, community: CommunityId) {
+    pub(crate) fn e2ee_save(&self, community: CommunityId) {
         let (state, plain) = self.e2ee.with(|s| {
             (
                 s.groups.get(&community).and_then(Groups::to_bytes),
@@ -427,8 +427,9 @@ impl Driver {
         }
     }
 
-    /// Opens a sealed message and keeps its plaintext; `None` when it does not open here
-    /// (sent before this member was added) or names another author than the host says.
+    /// Opens a sealed message and keeps its plaintext ([`crate::e2ee::State::open`]); `None`
+    /// when it does not open here (sent before this member was added) or names another author
+    /// than the host says.
     fn e2ee_open(
         &mut self,
         community: CommunityId,
@@ -436,29 +437,13 @@ impl Driver {
         message: zaun_community_protocol::ids::MessageId,
         author: MemberId,
         sealed: &[u8],
-    ) -> Option<(String, Vec<zaun_community_protocol::command::object::Embed>)> {
+    ) -> Option<crate::e2ee::Opened> {
         if !self.e2ee_load(community) {
             return None;
         }
-        let opened = self.e2ee.with(|s| {
-            let g = s.groups.get(&community)?;
-            match g.open(ch, sealed) {
-                Ok((sender, body)) if sender == author => {
-                    let out = (body.content.clone(), body.embeds.clone());
-                    s.plain.entry(community).or_default().keep(message, body);
-                    Some(Ok(out))
-                }
-                Ok(_) => Some(Err(
-                    "the sealed author is not the message's author".to_owned()
-                )),
-                // Its key was used already: what this member read before.
-                Err(_) => s
-                    .plain
-                    .get(&community)
-                    .and_then(|p| p.get(&message))
-                    .map(|b| Ok((b.content.clone(), b.embeds.clone()))),
-            }
-        });
+        let opened = self
+            .e2ee
+            .with(|s| s.open(community, ch, message, author, sealed));
         self.e2ee_save(community);
         match opened {
             Some(Ok(out)) => Some(out),
@@ -537,9 +522,7 @@ impl Driver {
             embeds: item.embeds.clone(),
             files: Vec::new(),
         };
-        let sealed = self
-            .e2ee
-            .with(|s| s.groups.get(&community).map(|g| g.seal(ch, &body)));
+        let sealed = self.e2ee.with(|s| s.seal(community, ch, &body));
         let Some(Ok(sealed)) = sealed else {
             return false;
         };
@@ -554,7 +537,7 @@ impl Driver {
             sticker_ids: item.entry.stickers.clone(),
             components: Vec::new(),
             flags: None,
-            sealed: Some(sealed),
+            sealed: Some(sealed.clone()),
         };
         let Ok(prepared) =
             zaun_community_protocol::client::Prepared::new(&send, Some(community), Some(ch))
@@ -564,6 +547,7 @@ impl Driver {
         let item = &mut self.outbox.items[i];
         item.text = prepared.text.to_string();
         item.sealed_epoch = Some(epoch);
+        item.sealed = Some(sealed);
         self.outbox_save(community);
         true
     }

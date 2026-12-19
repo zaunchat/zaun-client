@@ -1,5 +1,5 @@
-//! The MLS state the driver and the client handle share: each community's [`Groups`] and the
-//! plaintext of the sealed messages this member opened.
+//! The MLS state the driver and the client handle share: each community's [`Groups`], the
+//! plaintext of the sealed messages this member opened, and what it sealed itself.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,6 +8,7 @@ use zaun_community_protocol::crypto::mls::SealedBody;
 use zaun_community_protocol::ids::{CommunityId, MessageId};
 
 use super::Groups;
+use super::own::Sent;
 
 /// How many opened messages a community keeps. MLS keys open a message once, so what is not
 /// kept here shows as unreadable when the history is read again.
@@ -47,6 +48,8 @@ pub struct State {
     pub groups: HashMap<CommunityId, Groups>,
     /// Each community's opened messages.
     pub plain: HashMap<CommunityId, Plain>,
+    /// What this member sealed, until its echo comes back.
+    pub sent: Sent,
 }
 
 /// [`State`], shared.
